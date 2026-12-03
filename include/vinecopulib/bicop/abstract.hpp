@@ -121,6 +121,10 @@ protected:
   Eigen::VectorXd pdf(const Eigen::MatrixXd& u,
                       const Eigen::MatrixXd& parameters);
 
+  // `pdf` before its values are trimmed to [DBL_MIN, DBL_MAX]
+  Eigen::VectorXd pdf_untrimmed(const Eigen::MatrixXd& u,
+                                const Eigen::MatrixXd& parameters);
+
   Eigen::VectorXd hfunc1(const Eigen::MatrixXd& u,
                          const Eigen::MatrixXd& parameters);
 
@@ -241,6 +245,9 @@ protected:
 
   double loglik(const Eigen::MatrixXd& u,
                 const Eigen::VectorXd& weights = Eigen::VectorXd());
+
+  static double loglik_from_pdf(const Eigen::VectorXd& pdf,
+                                const Eigen::VectorXd& weights);
 
   // Data members
   BicopFamily family_;

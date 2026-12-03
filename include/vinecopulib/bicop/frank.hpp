@@ -24,6 +24,10 @@ public:
   // constructor
   FrankBicop();
 
+  // link between Kendall's tau and the par_bicop parameter (also used for the
+  // starting values of the BB8 family)
+  Eigen::MatrixXd tau_to_parameters(const double& tau) override;
+
 private:
   // generator, its inverse and derivatives for the archimedean copula
   double generator(
@@ -73,16 +77,13 @@ private:
     return { T(0.0), t[0] / t[1] };
   }
 
-  // link between Kendall's tau and the par_bicop parameter
-  Eigen::MatrixXd tau_to_parameters(const double& tau) override;
-
   double parameters_to_tau(const Eigen::MatrixXd& par) override;
 
   // the Frank copula has no tail dependence in any corner
   Eigen::MatrixXd parameters_to_taildep(
     const Eigen::MatrixXd& parameters) override;
 
-  Eigen::VectorXd get_start_parameters(const double tau) override;
+  Eigen::MatrixXd get_start_parameters(const double tau) override;
 };
 
 double

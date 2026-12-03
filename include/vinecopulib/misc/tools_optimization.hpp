@@ -13,35 +13,39 @@ namespace vinecopulib {
 
 //! @brief Utilities for numerical optimization.
 //!
-//! A small optimizer used for parametric maximum likelihood: Brent's
-//! derivative-free bracketing search for one-dimensional problems, and BFGS
-//! for higher dimensions. For BFGS, bound constraints are handled by
-//! optimizing over an unconstrained space and mapping back with
-//! tools_transforms, so the objective always sees natural parameters.
+//! A small box-constrained maximizer used for parametric maximum likelihood:
+//! Brent's derivative-free search for one free parameter, and a projected
+//! quasi-Newton method (BFGS) for more.
 namespace tools_optimization {
 
-//! @brief Controls for the BFGS optimizer.
+//! @brief Controls for the optimizer.
 struct Controls
 {
   size_t maxeval = 1000; //!< maximal number of objective evaluations per run
-  double gtol = 1e-6;    //!< convergence: max-norm of the (eta-)gradient
-  double ftol = 1e-9;    //!< convergence: relative change in the objective
-  double xtol = 1e-8;    //!< convergence: relative change in eta
-  double eta_max = 30.0; //!< clamp on `|eta|` for bounded coordinates
+  //! convergence: max-norm of the projected gradient, with each finite box
+  //! scaled to the unit interval
+  double gtol = 1e-6;
 };
 
-//! @brief The objective in the natural parameter space.
+//! @brief Why the optimizer stopped.
+enum class Status
+{
+  converged,       //!< the convergence criterion is met
+  stalled,         //!< no acceptable step, although the criterion is not met
+  max_evaluations, //!< the evaluation budget is exhausted
+  nonfinite        //!< no finite value or gradient at the starting point
+};
+
+//! @brief The objective.
 //!
 //! Returns the value `f(theta)`. If `grad` has non-zero size on entry (equal
 //! to `theta`), it must be filled with the gradient `df/dtheta`; the optimizer
-//! passes an empty `grad` when only the value is needed (1-d Brent search and
-//! backtracked line-search trials) and a sized `grad` where the gradient is
-//! consumed.
+//! passes an empty `grad` when only the value is needed. A non-finite value,
+//! or an exception, marks `theta` as infeasible.
 using Objective =
   std::function<double(const Eigen::VectorXd& theta, Eigen::VectorXd& grad)>;
 
-//! @brief A box-constrained maximizer: Brent in 1-d, BFGS with automatic
-//! bound transforms otherwise.
+//! @brief A box-constrained maximizer.
 class Optimizer
 {
 public:
@@ -51,30 +55,57 @@ public:
 
   //! @brief maximizes `objective` over the box `[lower_bounds, upper_bounds]`.
   //!
-  //! @param initial_parameters starting values, in natural coordinates.
+  //! Coordinates whose two bounds coincide are held fixed.
+  //!
+  //! @param initial_parameters starting values.
   //! @param lower_bounds lower bounds (finite or `-inf`).
   //! @param upper_bounds upper bounds (finite or `+inf`).
   //! @param objective the objective (value and gradient), see Objective.
-  //! @return the maximizing parameters, in natural coordinates.
+  //! @param hessian optional positive definite approximation of the Hessian
+  //!   of `-objective` at the starting values, such as the outer product of
+  //!   the scores of a log-likelihood; it scales the first quasi-Newton steps.
+  //! @return the maximizing parameters.
   Eigen::VectorXd optimize(const Eigen::VectorXd& initial_parameters,
                            const Eigen::VectorXd& lower_bounds,
                            const Eigen::VectorXd& upper_bounds,
-                           const Objective& objective);
+                           const Objective& objective,
+                           const Eigen::MatrixXd& hessian = Eigen::MatrixXd());
 
   //! @brief the number of objective evaluations (cumulative over calls).
   size_t get_objective_calls() const;
 
+  //! @brief the number of evaluations that included the gradient
+  //! (cumulative over calls).
+  size_t get_gradient_calls() const;
+
   //! @brief the objective value at the maximum found by the last call.
   double get_objective_max() const;
+
+  //! @brief why the last call stopped.
+  Status get_status() const;
 
 private:
   void check_parameters_size(const Eigen::VectorXd& initial_parameters,
                              const Eigen::VectorXd& lower_bounds,
                              const Eigen::VectorXd& upper_bounds) const;
 
+  double brent(double x0,
+               double lower,
+               double upper,
+               const std::function<double(double)>& f);
+
+  Eigen::VectorXd bfgs(const Eigen::VectorXd& initial_parameters,
+                       const Eigen::VectorXd& lower_bounds,
+                       const Eigen::VectorXd& upper_bounds,
+                       const Objective& objective,
+                       const Eigen::MatrixXd& hessian);
+
   Controls controls_{};
   size_t objective_calls_{ 0 };
+  size_t gradient_calls_{ 0 };
+  size_t run_calls_{ 0 };
   double objective_max_{ 0 };
+  Status status_{ Status::converged };
 };
 
 } // namespace tools_optimization

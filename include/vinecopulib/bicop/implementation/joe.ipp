@@ -100,7 +100,7 @@ JoeBicop::parameters_to_taildep(const Eigen::MatrixXd& par)
   return taildep;
 }
 
-inline Eigen::VectorXd
+inline Eigen::MatrixXd
 JoeBicop::get_start_parameters(const double tau)
 {
   Eigen::VectorXd par = tau_to_parameters(tau);

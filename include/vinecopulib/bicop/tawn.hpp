@@ -144,7 +144,7 @@ private:
 
   Eigen::MatrixXd tau_to_parameters(const double& tau) override;
 
-  Eigen::VectorXd get_start_parameters(const double) override;
+  Eigen::MatrixXd get_start_parameters(const double) override;
 
   void flip() override;
 };

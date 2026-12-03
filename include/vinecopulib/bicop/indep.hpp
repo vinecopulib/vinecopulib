@@ -54,7 +54,7 @@ private:
 
   void flip() override;
 
-  Eigen::VectorXd get_start_parameters(const double tau) override;
+  Eigen::MatrixXd get_start_parameters(const double tau) override;
 };
 }
 

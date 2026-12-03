@@ -18,18 +18,22 @@ inline Bb1Bicop::Bb1Bicop()
   parameters_upper_bounds_ << 7, 7;
 }
 
+// theta -> 0 (the Gumbel limit) is a 0/0 form: theta is clamped off zero as in
+// the density and derivative leaves, and u^(-theta) - 1 is evaluated with expm1
 inline double
 Bb1Bicop::generator(const double& u,
                     const Eigen::Ref<const Eigen::VectorXd>& parameters)
 {
-  return std::pow(std::pow(u, -parameters(0)) - 1, parameters(1));
+  double theta = std::fmax(parameters(0), 1e-10);
+  return std::pow(std::expm1(-theta * std::log(u)), parameters(1));
 }
 
 inline double
 Bb1Bicop::generator_inv(const double& u,
                         const Eigen::Ref<const Eigen::VectorXd>& parameters)
 {
-  return std::pow(std::pow(u, 1 / parameters(1)) + 1, -1 / parameters(0));
+  double theta = std::fmax(parameters(0), 1e-10);
+  return std::exp(-std::log1p(std::pow(u, 1 / parameters(1))) / theta);
 }
 
 inline double
@@ -37,53 +41,10 @@ Bb1Bicop::generator_derivative(
   const double& u,
   const Eigen::Ref<const Eigen::VectorXd>& parameters)
 {
-  double theta = parameters(0);
+  double theta = std::fmax(parameters(0), 1e-10);
   double delta = parameters(1);
   double res = -delta * theta * std::pow(u, -(1 + theta));
-  return res * std::pow(std::pow(u, -theta) - 1, delta - 1);
-}
-
-inline Eigen::VectorXd
-Bb1Bicop::pdf_raw(const Eigen::MatrixXd& u, const Eigen::MatrixXd& parameters)
-{
-  auto f = [](const double& u1,
-              const double& u2,
-              const Eigen::Ref<const Eigen::VectorXd>& par) {
-    double theta = par(0);
-    double delta = par(1);
-    double t1 = std::pow(u1, -theta);
-    double t2 = t1 - 1.0;
-    double t3 = std::pow(t2, delta);
-    double t16 = 1.0 / u1;
-    double t17 = 1.0 / t2;
-    double t38 = t1 * t16;
-    double t39 = t38 * t17;
-    double t4 = std::pow(u2, -theta);
-    double t5 = t4 - 1.0;
-    double t6 = std::pow(t5, delta);
-    double t7 = t3 + t6;
-    double t9 = std::pow(t7, 1.0 / delta);
-    double t10 = 1.0 + t9;
-    double t12 = std::pow(t10, -1.0 / theta);
-    double t13 = t12 * t9;
-    double t20 = 1.0 / t10;
-    double t24 = t9 * t9;
-    double t25 = t12 * t24;
-    double t27 = 1.0 / u2;
-    double t29 = 1.0 / t5;
-    double t32 = t7 * t7;
-    double t33 = 1.0 / t32;
-    double t34 = t10 * t10;
-    double t36 = t33 / t34;
-    double t43 = t4 * theta;
-    double t59 = t43 * t27 * t29;
-
-    return t25 * t6 * t27 * t4 * t29 * t36 * t3 * t39 -
-           t13 * t6 * t43 * t27 * t29 * t33 * t3 * t38 * t17 * t20 +
-           t13 * t3 * t38 * t17 * t33 * t20 * t6 * delta * t59 +
-           t25 * t3 * t39 * t36 * t6 * t59;
-  };
-  return tools_eigen::binaryExpr_or_nan(u, parameters, f);
+  return res * std::pow(std::expm1(-theta * std::log(u)), delta - 1);
 }
 
 // [BEGIN generated derivative leaves]
@@ -93,6 +54,36 @@ Bb1Bicop::pdf_raw(const Eigen::MatrixXd& u, const Eigen::MatrixXd& parameters)
 // (not taken to their exact limits) in each leaf head: BB8 delta->1,
 // Tawn psi_i->0, BB1 theta->0. Upgrade path: emit the continuous-limit
 // branches per tools/derivs/bb_tawn_analytic_derivatives.tex.
+
+inline Eigen::VectorXd
+Bb1Bicop::pdf_raw(const Eigen::MatrixXd& u, const Eigen::MatrixXd& parameters)
+{
+  auto f = [](const double& u1,
+              const double& u2,
+              const Eigen::Ref<const Eigen::VectorXd>& par) {
+    double theta = std::fmax(par(0), 1e-10), delta = par(1);
+    double L_u = std::log(u1);
+    double L_v = std::log(u2);
+    double B_u = std::expm1(-theta * L_u);
+    double B_v = std::expm1(-theta * L_v);
+    double LB_u = std::log(B_u);
+    double LB_v = std::log(B_v);
+    double lsu = delta * LB_u;
+    double lsv = delta * LB_v;
+    double lsmax = std::fmax(lsu, lsv);
+    double LB_w =
+      (lsmax + std::log1p(std::exp(std::fmin(lsu, lsv) - lsmax))) / delta;
+    double B_w = std::exp(LB_w);
+    double A_w = 1.0 + B_w;
+    double L_w = -std::log1p(B_w) / theta;
+    double t0 = A_w * theta;
+    return std::exp(LB_u * delta - LB_u + LB_v * delta - LB_v -
+                    2 * LB_w * delta + LB_w - L_u * theta - L_u - L_v * theta -
+                    L_v + 2 * L_w * theta + L_w +
+                    std::log(B_w * theta + B_w + delta * t0 - t0));
+  };
+  return tools_eigen::binaryExpr_or_nan(u, parameters, f);
+}
 
 inline Eigen::VectorXd
 Bb1Bicop::pdf_deriv_raw(const Eigen::MatrixXd& u,
@@ -107,64 +98,73 @@ Bb1Bicop::pdf_deriv_raw(const Eigen::MatrixXd& u,
                 const double& u2,
                 const Eigen::Ref<const Eigen::VectorXd>& par) {
       double theta = std::fmax(par(0), 1e-10), delta = par(1);
-      double Pu = std::pow(u1, -theta), Pv = std::pow(u2, -theta);
-      double su = std::pow(Pu - 1.0, delta), sv = std::pow(Pv - 1.0, delta);
-      double w = std::pow(std::pow(su + sv, 1.0 / delta) + 1.0, -1.0 / theta);
-      double Pw = std::pow(w, -theta);
-      double t0 = Pw - 1;
-      double t1 = -t0;
-      double t2 = 1.0 / t1;
-      double t3 = Pw * t2;
-      double t4 = theta + 1;
-      double t5 = -Pw * delta * t2 * theta + t3 * theta + t4;
-      double t6 = -t5;
-      double t7 = (Pw * Pw);
+      double b_u = u1;
+      double b_v = u2;
+      double L_u = std::log(u1);
+      double L_v = std::log(u2);
+      double A_u = std::exp(-theta * L_u);
+      double A_v = std::exp(-theta * L_v);
+      double B_u = std::expm1(-theta * L_u);
+      double B_v = std::expm1(-theta * L_v);
+      double LB_u = std::log(B_u);
+      double LB_v = std::log(B_v);
+      double lsu = delta * LB_u;
+      double lsv = delta * LB_v;
+      double lsmax = std::fmax(lsu, lsv);
+      double LB_w =
+        (lsmax + std::log1p(std::exp(std::fmin(lsu, lsv) - lsmax))) / delta;
+      double B_w = std::exp(LB_w);
+      double A_w = 1.0 + B_w;
+      double L_w = -std::log1p(B_w) / theta;
+      double b_w = std::exp(L_w);
+      double t0 = 1.0 / B_w;
+      double t1 = A_w * t0;
+      double t2 = t1 * theta;
+      double t3 = theta + 1;
+      double t4 = -A_w * t0 * theta + delta * t2 + t3;
+      double t5 = -t4;
+      double t6 = (A_w * A_w);
+      double t7 = (B_w * B_w);
       double t8 = 2 * delta;
       double t9 = 1.0 / theta;
-      double t10 = Pu - 1;
-      double t11 = -1 / t10;
-      double t12 = std::log(u1);
-      double t13 = t12 * theta;
-      double t14 = Pu * t11 * t13;
-      double t15 = Pv - 1;
-      double t16 = -1 / t15;
-      double t17 = std::log(u2);
-      double t18 = t17 * theta;
-      double t19 = Pv * t16 * t18;
-      double t20 = std::log(w);
-      double t21 = t20 * theta;
-      double t22 = t21 * t3;
-      double t23 = delta * t22;
-      double t24 = std::pow(t0, delta);
-      double t25 = Pu * std::pow(t10, delta) / t10;
-      double t26 = Pv * std::pow(t15, delta) / t15;
-      double t27 =
-        (Pw * delta * t20 * t24 / t0 - delta * t12 * t25 - delta * t17 * t26) /
-        (Pw * delta * t24);
-      double t28 = 1.0 / t6;
-      double t29 = 2 * theta;
-      double t30 = t29 * t3;
-      double t31 = (theta * theta);
-      double t32 = t7 / (t1 * t1);
-      double t33 = t31 * t32;
-      double t34 = 3 * theta;
-      double t35 = t3 * t34;
-      double t36 = 3 * t31;
-      double t37 = t3 * t36;
-      return (t0 * t0 * t0) * std::pow(t0, -t8) * t2 * t25 * t26 * t6 * w *
-             (-3 * (t0 * t0) * t2 * t27 * t6 * t9 +
-              3 * t0 * t2 * t9 * (-t21 - t22 + t23 + 1) -
-              t0 * t27 * t28 * t9 *
-                ((delta * delta) * t33 - delta * t32 * t36 - delta * t35 -
-                 delta * t37 + 2 * t31 * t32 + t31 + t34 + t35 + t37 + 2) -
-              t10 * t11 * t9 * (delta * t14 - t13 - t14 + 1) -
-              t15 * t16 * t9 * (delta * t19 - t18 - t19 + 1) +
-              t28 * t9 *
-                (2 * Pw * delta * t2 * theta + 2 * Pw * t2 * t20 * t31 +
-                 Pw * t2 * t20 * theta * (t30 + t4) - t20 * t3 * t31 * t8 -
-                 t20 * t33 * t8 + t20 * t4 * theta - t23 * t5 - t29 - t30 -
-                 1)) /
-             (t7 * u1 * u2);
+      double t10 = L_u * theta;
+      double t11 = 1.0 / B_u;
+      double t12 = A_u * t11;
+      double t13 = L_v * theta;
+      double t14 = 1.0 / B_v;
+      double t15 = A_v * t14;
+      double t16 = L_w * theta;
+      double t17 = t1 * t16;
+      double t18 = 3 * t9;
+      double t19 = std::pow(B_w, delta);
+      double t20 = std::pow(B_u, delta) * t12;
+      double t21 = std::pow(B_v, delta) * t15;
+      double t22 =
+        B_w *
+        (A_w * L_w * delta * t0 * t19 - L_u * delta * t20 - L_v * delta * t21) /
+        (A_w * delta * t19);
+      double t23 = 2 * theta;
+      double t24 = -t1 * t23;
+      double t25 = (theta * theta);
+      double t26 = t1 * t25;
+      double t27 = t25 * t6 / t7;
+      double t28 = t9 / t5;
+      double t29 = 3 * theta;
+      double t30 = t1 * t29;
+      double t31 = 3 * t26;
+      return -std::pow(B_w, -t8) * b_w * t20 * t21 * t5 * t7 *
+             (t18 * t22 * t5 -
+              t18 * (A_w * L_w * t0 * theta - delta * t17 - t16 + 1) -
+              t22 * t28 *
+                ((delta * delta) * t27 - 3 * delta * t27 + delta * t30 +
+                 delta * t31 + t25 + 2 * t27 + t29 - t30 - t31 + 2) +
+              t28 * (2 * A_w * L_w * delta * t0 * t25 +
+                     A_w * L_w * delta * t0 * t4 * theta - 2 * L_w * t26 -
+                     L_w * t27 * t8 + L_w * t3 * theta - t17 * (t24 + t3) -
+                     t2 * t8 - t23 - t24 - 1) +
+              t9 * (A_u * L_u * t11 * theta - delta * t10 * t12 - t10 + 1) +
+              t9 * (A_v * L_v * t14 * theta - delta * t13 * t15 - t13 + 1)) /
+             (b_u * b_v * t6);
     };
     return tools_eigen::binaryExpr_or_nan(u, parameters, f);
   } else if (deriv == "par2") {
@@ -172,45 +172,58 @@ Bb1Bicop::pdf_deriv_raw(const Eigen::MatrixXd& u,
                 const double& u2,
                 const Eigen::Ref<const Eigen::VectorXd>& par) {
       double theta = std::fmax(par(0), 1e-10), delta = par(1);
-      double Pu = std::pow(u1, -theta), Pv = std::pow(u2, -theta);
-      double su = std::pow(Pu - 1.0, delta), sv = std::pow(Pv - 1.0, delta);
-      double w = std::pow(std::pow(su + sv, 1.0 / delta) + 1.0, -1.0 / theta);
-      double Pw = std::pow(w, -theta);
-      double t0 = (Pw * Pw);
-      double t1 = Pu - 1;
-      double t2 = std::pow(t1, delta);
-      double t3 = Pv - 1;
-      double t4 = std::pow(t3, delta);
-      double t5 = Pw - 1;
-      double t6 = -t5;
-      double t7 = 1.0 / t6;
-      double t8 = Pw * t7;
-      double t9 = t8 * theta + theta + 1;
-      double t10 = -Pw * delta * t7 * theta + t9;
-      double t11 = -t10;
-      double t12 = 1.0 / delta;
-      double t13 = std::log(t1);
-      double t14 = std::log(t3);
-      double t15 = std::log(t5);
-      double t16 = delta * t15;
-      double t17 = std::pow(t5, delta);
-      double t18 = (t13 * t2 + t14 * t4 - t15 * t17) / (Pw * t17 * theta);
-      double t19 = 1.0 / t11;
-      double t20 = 3 * theta;
-      double t21 = (theta * theta);
-      double t22 = t20 * t8;
-      double t23 = 3 * t21 * t8;
-      double t24 = t0 * t21 / (t6 * t6);
-      return Pu * Pv * t11 * t2 * t4 * (t5 * t5 * t5) *
-             std::pow(t5, -2 * delta) * t7 * w *
-             (-3 * t11 * t12 * t18 * (t5 * t5) * t7 -
-              t12 * t18 * t19 * t5 *
-                ((delta * delta) * t24 - delta * t22 - delta * t23 -
-                 3 * delta * t24 + t20 + t21 + t22 + t23 + 2 * t24 + 2) +
-              t12 * t19 * (2 * Pw * delta * t7 * theta - t10 * t16 - t9) +
-              3 * t12 * t5 * t7 * (t16 + 1) + t12 * (delta * t13 + 1) +
-              t12 * (delta * t14 + 1)) /
-             (t0 * t1 * t3 * u1 * u2);
+      double b_u = u1;
+      double b_v = u2;
+      double L_u = std::log(u1);
+      double L_v = std::log(u2);
+      double A_u = std::exp(-theta * L_u);
+      double A_v = std::exp(-theta * L_v);
+      double B_u = std::expm1(-theta * L_u);
+      double B_v = std::expm1(-theta * L_v);
+      double LB_u = std::log(B_u);
+      double LB_v = std::log(B_v);
+      double lsu = delta * LB_u;
+      double lsv = delta * LB_v;
+      double lsmax = std::fmax(lsu, lsv);
+      double LB_w =
+        (lsmax + std::log1p(std::exp(std::fmin(lsu, lsv) - lsmax))) / delta;
+      double B_w = std::exp(LB_w);
+      double A_w = 1.0 + B_w;
+      double L_w = -std::log1p(B_w) / theta;
+      double b_w = std::exp(L_w);
+      double t0 = (A_w * A_w);
+      double t1 = std::pow(B_u, delta);
+      double t2 = std::pow(B_v, delta);
+      double t3 = (B_w * B_w);
+      double t4 = 2 * delta;
+      double t5 = 1.0 / B_w;
+      double t6 = A_w * t5;
+      double t7 = t6 * theta;
+      double t8 = -A_w * t5 * theta + theta + 1;
+      double t9 = delta * t7 + t8;
+      double t10 = -t9;
+      double t11 = 1.0 / delta;
+      double t12 = LB_w * delta;
+      double t13 = 3 * t11;
+      double t14 = std::pow(B_w, delta);
+      double t15 =
+        B_w * (LB_u * t1 + LB_v * t2 - LB_w * t14) / (A_w * t14 * theta);
+      double t16 = t11 / t10;
+      double t17 = 3 * theta;
+      double t18 = (theta * theta);
+      double t19 = t17 * t6;
+      double t20 = 3 * t18;
+      double t21 = t20 * t6;
+      double t22 = t0 / t3;
+      double t23 = t18 * t22;
+      return -A_u * A_v * std::pow(B_w, -t4) * b_w * t1 * t10 * t2 * t3 *
+             (t10 * t13 * t15 + t11 * (LB_u * delta + 1) +
+              t11 * (LB_v * delta + 1) - t13 * (t12 + 1) -
+              t15 * t16 *
+                ((delta * delta) * t23 + delta * t19 - delta * t20 * t22 +
+                 delta * t21 + t17 + t18 - t19 - t21 + 2 * t23 + 2) +
+              t16 * (-t12 * t9 - t4 * t7 - t8)) /
+             (B_u * B_v * b_u * b_v * t0);
     };
     return tools_eigen::binaryExpr_or_nan(u, parameters, f);
   } else if (deriv == "u1") {
@@ -218,38 +231,53 @@ Bb1Bicop::pdf_deriv_raw(const Eigen::MatrixXd& u,
                 const double& u2,
                 const Eigen::Ref<const Eigen::VectorXd>& par) {
       double theta = std::fmax(par(0), 1e-10), delta = par(1);
-      double Pu = std::pow(u1, -theta), Pv = std::pow(u2, -theta);
-      double su = std::pow(Pu - 1.0, delta), sv = std::pow(Pv - 1.0, delta);
-      double w = std::pow(std::pow(su + sv, 1.0 / delta) + 1.0, -1.0 / theta);
-      double Pw = std::pow(w, -theta);
-      double t0 = (Pw * Pw);
-      double t1 = Pv - 1;
-      double t2 = Pw - 1;
-      double t3 = 1.0 / u1;
-      double t4 = Pu - 1;
-      double t5 = -1 / t4;
-      double t6 = theta + 1;
-      double t7 = Pu * t3 * std::pow(t4, delta) / t4;
-      double t8 = std::pow(t2, -delta) * t7 / Pw;
-      double t9 = -t2;
-      double t10 = 1.0 / t9;
-      double t11 = Pw * t10;
-      double t12 = Pw * delta * t10 * theta - t11 * theta - t6;
-      double t13 = t10 * t12;
-      double t14 = 3 * theta;
-      double t15 = (theta * theta);
-      double t16 = t11 * t14;
-      double t17 = 3 * t11 * t15;
-      double t18 = t0 * t15 / (t9 * t9);
-      return Pv * std::pow(t1, delta) * t13 * (t2 * t2 * t2) *
-             std::pow(t2, -2 * delta) * t7 * w *
-             (3 * t13 * (t2 * t2) * t8 -
-              t3 * t4 * t5 * (Pu * delta * t5 * theta - Pu * t5 * theta - t6) +
-              t2 * t8 *
-                ((delta * delta) * t18 - delta * t16 - delta * t17 -
-                 3 * delta * t18 + t14 + t15 + t16 + t17 + 2 * t18 + 2) /
-                t12) /
-             (t0 * t1 * u2);
+      double b_u = u1;
+      double b_v = u2;
+      double L_u = std::log(u1);
+      double L_v = std::log(u2);
+      double A_u = std::exp(-theta * L_u);
+      double A_v = std::exp(-theta * L_v);
+      double B_u = std::expm1(-theta * L_u);
+      double B_v = std::expm1(-theta * L_v);
+      double LB_u = std::log(B_u);
+      double LB_v = std::log(B_v);
+      double lsu = delta * LB_u;
+      double lsv = delta * LB_v;
+      double lsmax = std::fmax(lsu, lsv);
+      double LB_w =
+        (lsmax + std::log1p(std::exp(std::fmin(lsu, lsv) - lsmax))) / delta;
+      double B_w = std::exp(LB_w);
+      double A_w = 1.0 + B_w;
+      double L_w = -std::log1p(B_w) / theta;
+      double b_w = std::exp(L_w);
+      double t0 = (A_w * A_w);
+      double t1 = (B_w * B_w);
+      double t2 = 1.0 / b_u;
+      double t3 = 1.0 / B_u;
+      double t4 = A_u * t3;
+      double t5 = theta + 1;
+      double t6 = std::pow(B_u, delta);
+      double t7 = 1.0 / B_w;
+      double t8 = A_w * t7;
+      double t9 = A_w * t7 * theta - delta * t8 * theta - t5;
+      double t10 = t2 * t4 * t6 * t9;
+      double t11 = B_w * std::pow(B_w, -delta) / A_w;
+      double t12 = 3 * theta;
+      double t13 = (theta * theta);
+      double t14 = t12 * t8;
+      double t15 = 3 * t13;
+      double t16 = t15 * t8;
+      double t17 = t0 / t1;
+      double t18 = t13 * t17;
+      return -A_v * std::pow(B_v, delta) * std::pow(B_w, -2 * delta) * b_w *
+             t1 * t10 *
+             (-3 * t10 * t11 +
+              t11 * t2 * t4 * t6 *
+                ((delta * delta) * t18 + delta * t14 - delta * t15 * t17 +
+                 delta * t16 + t12 + t13 - t14 - t16 + 2 * t18 + 2) /
+                t9 +
+              t2 * (A_u * t3 * theta - delta * t4 * theta - t5)) /
+             (B_v * b_v * t0);
     };
     return tools_eigen::binaryExpr_or_nan(u, parameters, f);
   }
@@ -269,203 +297,182 @@ Bb1Bicop::pdf_deriv2_raw(const Eigen::MatrixXd& u,
                 const double& u2,
                 const Eigen::Ref<const Eigen::VectorXd>& par) {
       double theta = std::fmax(par(0), 1e-10), delta = par(1);
-      double Pu = std::pow(u1, -theta), Pv = std::pow(u2, -theta);
-      double su = std::pow(Pu - 1.0, delta), sv = std::pow(Pv - 1.0, delta);
-      double w = std::pow(std::pow(su + sv, 1.0 / delta) + 1.0, -1.0 / theta);
-      double Pw = std::pow(w, -theta);
-      double t0 = Pw - 1;
-      double t1 = -t0;
-      double t2 = 1.0 / t1;
-      double t3 = Pw * t2;
-      double t4 = t3 * theta;
-      double t5 = theta + 1;
-      double t6 = -Pw * delta * t2 * theta + t4 + t5;
-      double t7 = -t6;
+      double b_u = u1;
+      double b_v = u2;
+      double L_u = std::log(u1);
+      double L_v = std::log(u2);
+      double A_u = std::exp(-theta * L_u);
+      double A_v = std::exp(-theta * L_v);
+      double B_u = std::expm1(-theta * L_u);
+      double B_v = std::expm1(-theta * L_v);
+      double LB_u = std::log(B_u);
+      double LB_v = std::log(B_v);
+      double lsu = delta * LB_u;
+      double lsv = delta * LB_v;
+      double lsmax = std::fmax(lsu, lsv);
+      double LB_w =
+        (lsmax + std::log1p(std::exp(std::fmin(lsu, lsv) - lsmax))) / delta;
+      double B_w = std::exp(LB_w);
+      double A_w = 1.0 + B_w;
+      double L_w = -std::log1p(B_w) / theta;
+      double b_w = std::exp(L_w);
+      double t0 = 1.0 / B_w;
+      double t1 = A_w * t0;
+      double t2 = t1 * theta;
+      double t3 = theta + 1;
+      double t4 = -A_w * t0 * theta + delta * t2 + t3;
+      double t5 = -t4;
+      double t6 = std::pow(B_u, delta);
+      double t7 = std::pow(B_v, delta);
       double t8 = (theta * theta);
       double t9 = 1.0 / t8;
-      double t10 = Pu - 1;
-      double t11 = -t10;
-      double t12 = std::pow(t11, -2);
-      double t13 = std::log(u1);
-      double t14 = t13 * theta;
-      double t15 = 1.0 / t11;
-      double t16 = Pu * t15;
-      double t17 = t14 * t16;
-      double t18 = delta * t16;
-      double t19 = t14 * t18;
-      double t20 = -t14 - t17 + t19 + 1;
-      double t21 = Pv - 1;
-      double t22 = -t21;
-      double t23 = std::pow(t22, -2);
-      double t24 = std::log(u2);
-      double t25 = t24 * theta;
-      double t26 = 1.0 / t22;
-      double t27 = Pv * t26;
-      double t28 = t25 * t27;
-      double t29 = delta * t27;
-      double t30 = t25 * t29;
-      double t31 = -t25 - t28 + t30 + 1;
-      double t32 = (t0 * t0);
-      double t33 = std::pow(t1, -2);
-      double t34 = std::log(w);
-      double t35 = t34 * theta;
-      double t36 = t3 * t35;
-      double t37 = delta * t3;
+      double t10 = L_u * theta;
+      double t11 = 1.0 / B_u;
+      double t12 = A_u * t11;
+      double t13 = delta * t12;
+      double t14 = t10 * t13;
+      double t15 = A_u * L_u * t11 * theta - t10 - t14 + 1;
+      double t16 = L_v * theta;
+      double t17 = 1.0 / B_v;
+      double t18 = A_v * t17;
+      double t19 = delta * t18;
+      double t20 = t16 * t19;
+      double t21 = A_v * L_v * t17 * theta - t16 - t20 + 1;
+      double t22 = L_w * theta;
+      double t23 = delta * t1;
+      double t24 = t22 * t23;
+      double t25 = A_w * L_w * t0 * theta - t22 - t24 + 1;
+      double t26 = 3 * t9;
+      double t27 = 1.0 / theta;
+      double t28 = 2 * delta;
+      double t29 = (A_u * A_u) * t10 / (B_u * B_u);
+      double t30 = 3 * delta;
+      double t31 = (delta * delta);
+      double t32 = (A_v * A_v) * t16 / (B_v * B_v);
+      double t33 = t1 * t28;
+      double t34 = t1 * t22;
+      double t35 = (A_w * A_w);
+      double t36 = (B_w * B_w);
+      double t37 = 1.0 / t36;
       double t38 = t35 * t37;
-      double t39 = -t35 - t36 + t38 + 1;
-      double t40 = 2 * delta;
-      double t41 = 2 * theta;
-      double t42 = (Pu * Pu) * t12;
-      double t43 = t14 * t42;
-      double t44 = 3 * delta;
-      double t45 = (delta * delta);
-      double t46 = 1.0 / theta;
-      double t47 = t10 * t15 * t46;
-      double t48 = (Pv * Pv) * t23;
-      double t49 = t25 * t48;
-      double t50 = t21 * t26 * t46;
-      double t51 = 2 * t3;
-      double t52 = t3 * t40;
-      double t53 = (Pw * Pw);
-      double t54 = t33 * t53;
-      double t55 = t41 * t54;
-      double t56 = t35 * t54;
-      double t57 = (t7 * t7);
-      double t58 = 1.0 / t57;
-      double t59 = t3 * t41;
-      double t60 = t3 * t8;
-      double t61 = t34 * t40;
-      double t62 = t54 * t8;
-      double t63 = t5 + t59;
-      double t64 = 2 * Pw * delta * t2 * theta + Pw * t2 * t34 * t63 * theta +
-                   2 * Pw * t2 * t34 * t8 + t34 * t5 * theta - t38 * t6 - t41 -
-                   t59 - t60 * t61 - t61 * t62 - 1;
-      double t65 = (w * w);
-      double t66 = 1.0 / t65;
-      double t67 = t32 * t33;
-      double t68 = 3 * t60;
-      double t69 = 3 * t37 * t8;
-      double t70 = 3 * theta;
-      double t71 = t70 + 2;
-      double t72 = t71 + t8;
-      double t73 = t3 * t70;
-      double t74 = t37 * t70;
-      double t75 = t73 - t74;
-      double t76 =
-        -3 * delta * t62 + t45 * t62 + 2 * t62 + t68 - t69 + t72 + t75;
-      double t77 = t0 * t2;
-      double t78 = 1.0 / t45;
-      double t79 = std::pow(t10, delta);
-      double t80 = Pu * t79 / t10;
-      double t81 = std::pow(t21, delta);
-      double t82 = Pv * t81 / t21;
-      double t83 = std::pow(t0, delta);
-      double t84 =
-        Pw * delta * t34 * t83 / t0 - delta * t13 * t80 - delta * t24 * t82;
-      double t85 = (t84 * t84);
-      double t86 = t32 * t85;
-      double t87 = 1.0 / t53;
-      double t88 = std::pow(t0, -t40);
-      double t89 = t87 * t88;
-      double t90 = 1.0 / Pw;
-      double t91 = 1.0 / delta;
-      double t92 = 1.0 / t83;
-      double t93 = 1.0 / w;
-      double t94 = t46 * t7;
-      double t95 = t46 * t77;
-      double t96 = t64 * t93;
-      double t97 = (t34 * t34);
-      double t98 = 2 * t84;
-      double t99 = t90 * t91 * t92;
-      double t100 = t2 * t94;
-      double t101 = t100 * t99;
-      double t102 =
-        -t101 * t86 + (t13 * t13) * t18 * t79 * (Pu * delta * t15 - t16 - 1) +
-        (t24 * t24) * t29 * t81 * (Pv * delta * t26 - t27 - 1) -
-        t37 * t83 * t97 * (Pw * delta * t2 - t3 - 1) + t39 * t95 * t98;
-      double t103 = 3 * t32;
-      double t104 = 1.0 / t7;
-      double t105 = t97 * theta;
-      double t106 = t8 * t97;
-      double t107 = 12 * t54;
-      double t108 = 7 * t3;
-      double t109 = (Pw * Pw * Pw);
-      double t110 = std::pow(t1, -3);
-      double t111 = t109 * t110;
-      double t112 = 6 * t106;
-      double t113 = t111 * t112;
-      double t114 = t45 * t54;
-      double t115 = (delta * delta * delta);
-      double t116 = t104 * t46;
-      double t117 = t116 * t76;
-      double t118 = t0 * t99;
-      double t119 = 11 * theta;
-      double t120 = (theta * theta * theta);
-      double t121 = 6 * t8;
-      double t122 = 6 * t120;
-      double t123 = t111 * t122;
-      double t124 = t121 * t54;
-      double t125 = t84 * t99;
-      double t126 = t121 * t3;
-      double t127 = t34 * t68;
-      double t128 = delta * t34;
-      double t129 = t34 * t69;
-      double t130 = 3 * t128 * t62;
-      return (t0 * t0 * t0) * t2 * t7 * t80 * t82 * t89 * w *
-             (3 * t0 * t2 * t34 * t46 *
-                (t34 * t55 + t35 + 3 * t36 - 3 * t38 - t44 * t56 + t45 * t56 -
-                 t51 + t52 - 2) +
-              6 * t0 * t46 * t84 * t90 * t91 * t92 * w *
-                (-t39 * t67 * t93 * t94 - t95 * t96) -
-              (t10 * t10) * t12 * (t20 * t20) * t9 - t101 * t102 * t103 -
-              t102 * t117 * t118 +
-              t104 * t46 *
-                (7 * Pw * delta * t2 * t8 * t97 +
-                 3 * Pw * delta * t2 * t97 * theta + 2 * Pw * delta * t2 +
-                 12 * Pw * t2 * t34 * theta + 2 * Pw * t2 * t34 -
-                 delta * t107 * t35 + 11 * delta * t109 * t110 * t8 * t97 +
-                 18 * delta * t33 * t53 * t8 * t97 +
-                 3 * delta * t33 * t53 * t97 * theta - t105 * t114 - t105 -
-                 t106 * t107 - t106 * t108 - t106 +
-                 t109 * t110 * t115 * t8 * t97 - t112 * t114 - t113 * t45 -
-                 t113 + 4 * t33 * t34 * t45 * t53 * theta +
-                 8 * t33 * t34 * t53 * theta - t34 * t52 + 4 * t34 * theta +
-                 2 * t34 - 12 * t38 - t51 - t55 * t97 - t73 * t97 - 2) -
-              t118 * t46 * t98 * w *
-                (t116 * t93 *
-                   (-delta * t124 - t121 * t37 + t122 * t128 * t54 + t126 -
-                    t127 * t5 - t127 * t63 + t129 * t5 + t129 * t6 + t130 * t6 +
-                    t130 * t63 - t35 * t72 -
-                    t36 * (t124 + t126 + 6 * t4 + t72) + t38 * t76 + t5 * t70 -
-                    t6 * t74 + t63 * t73 + t71 + t75) -
-                 t46 * t58 * t76 * t96) -
-              t13 * t47 *
-                (t13 * t41 * t42 + t14 + t16 * t40 - 2 * t16 + 3 * t17 -
-                 3 * t19 - t43 * t44 + t43 * t45 - 2) -
-              (t21 * t21) * t23 * (t31 * t31) * t9 -
-              t24 * t50 *
-                (t24 * t41 * t48 + t25 + t27 * t40 - 2 * t27 + 3 * t28 -
-                 3 * t30 - t44 * t49 + t45 * t49 - 2) +
-              3 * t32 * t33 * (t39 * t39) * t9 +
-              t32 * t65 * t78 * t85 * t87 * t88 * t9 *
-                (t104 * t66 *
-                   (7 * Pw * delta * t120 * t2 + 18 * Pw * delta * t2 * t8 +
-                    11 * Pw * delta * t2 * theta +
-                    11 * delta * t109 * t110 * t120 +
-                    18 * delta * t120 * t33 * t53 +
-                    18 * delta * t33 * t53 * t8 - t107 * t120 - t108 * t120 +
-                    t109 * t110 * t115 * t120 - t114 * t122 - t119 * t3 - t119 -
-                    t120 - t121 - t123 * t45 - t123 - t124 * t45 - 18 * t60 -
-                    12 * t62 - 6) -
-                 t58 * t66 * (t76 * t76)) -
-              t58 * (t64 * t64) * t9 -
-              3 * t65 * t78 * t86 * t89 * t9 *
-                (-t57 * t66 * t67 - t66 * t76 * t77) +
-              std::pow(-t0 * t117 * t125 + 3 * t0 * t2 * t39 * t46 -
-                         t100 * t103 * t125 + t104 * t46 * t64 - t20 * t47 -
-                         t31 * t50,
+      double t39 = t22 * t38;
+      double t40 = 3 * t27;
+      double t41 = (t5 * t5);
+      double t42 = 1.0 / t41;
+      double t43 = 2 * theta;
+      double t44 = -t1 * t43;
+      double t45 = 2 * L_w;
+      double t46 = t1 * t8;
+      double t47 = t38 * t8;
+      double t48 = t3 + t44;
+      double t49 = A_w * L_w * delta * t0 * t4 * theta +
+                   2 * A_w * L_w * delta * t0 * t8 - L_w * t28 * t47 +
+                   L_w * t3 * theta - t2 * t28 - t34 * t48 - t43 - t44 -
+                   t45 * t46 - 1;
+      double t50 = (b_w * b_w);
+      double t51 = 1.0 / t50;
+      double t52 = 3 * t46;
+      double t53 = 3 * delta * t47;
+      double t54 = t23 * t8;
+      double t55 = 3 * t54;
+      double t56 = 3 * theta;
+      double t57 = t56 + 2;
+      double t58 = t57 + t8;
+      double t59 = t1 * t56;
+      double t60 = t23 * t56;
+      double t61 = -t59 + t60;
+      double t62 = t31 * t47 + 2 * t47 - t52 - t53 + t55 + t58 + t61;
+      double t63 = t13 * t6;
+      double t64 = t19 * t7;
+      double t65 = std::pow(B_w, delta);
+      double t66 = A_w * L_w * delta * t0 * t65 - L_u * t63 - L_v * t64;
+      double t67 = (t66 * t66);
+      double t68 = std::pow(B_w, -t28) * t36 / t35;
+      double t69 = t50 * t67 * t68 / t31;
+      double t70 = 1.0 / b_w;
+      double t71 = t27 * t70;
+      double t72 = t27 * t66;
+      double t73 = 1.0 / A_w;
+      double t74 = 1.0 / t65;
+      double t75 = 1.0 / delta;
+      double t76 = B_w * t73 * t74 * t75;
+      double t77 = b_w * t76;
+      double t78 = (L_w * L_w);
+      double t79 = 2 * t72;
+      double t80 = A_w * delta * t0 * t65 * t78 * (A_w * t0 - t23 - 1) +
+                   B_w * t27 * t5 * t67 * t73 * t74 * t75 -
+                   (L_u * L_u) * t63 * (A_u * t11 - t13 - 1) -
+                   (L_v * L_v) * t64 * (A_v * t17 - t19 - 1) - t25 * t79;
+      double t81 = t40 * t5 * t76;
+      double t82 = t78 * theta;
+      double t83 = t78 * t8;
+      double t84 = 12 * t38;
+      double t85 = 7 * t23;
+      double t86 = (A_w * A_w * A_w);
+      double t87 = std::pow(B_w, -3);
+      double t88 = t31 * t38;
+      double t89 = t86 * t87;
+      double t90 = (delta * delta * delta) * t89;
+      double t91 = 1.0 / t5;
+      double t92 = t27 * t91;
+      double t93 = t62 * t76 * t92;
+      double t94 = 11 * theta;
+      double t95 = (theta * theta * theta);
+      double t96 = 6 * t8;
+      double t97 = t38 * t96;
+      double t98 = 6 * t95;
+      double t99 = -t1 * t96;
+      double t100 = L_w * t52;
+      double t101 = L_w * t55;
+      double t102 = L_w * t53;
+      return -b_w * t12 * t18 * t5 * t6 * t68 * t7 *
+             (L_u * t27 *
+                (-3 * t10 * t12 + t10 - t12 * t28 + 2 * t12 + 3 * t14 -
+                 t29 * t30 + t29 * t31 + 2 * t29 - 2) +
+              L_v * t27 *
+                (-3 * t16 * t18 + t16 - t18 * t28 + 2 * t18 + 3 * t20 -
+                 t30 * t32 + t31 * t32 + 2 * t32 - 2) -
+              L_w * t40 *
+                (2 * t1 + t22 + 3 * t24 - t30 * t39 + t31 * t39 - t33 -
+                 3 * t34 + 2 * t39 - 2) -
+              (t15 * t15) * t9 - (t21 * t21) * t9 + (t25 * t25) * t26 -
+              t26 * t69 * (-t41 * t51 + t51 * t62) - t42 * (t49 * t49) * t9 +
+              t69 * t9 *
+                (-t42 * t51 * (t62 * t62) +
+                 t51 * t91 *
+                   (18 * A_w * t0 * t8 + 7 * A_w * t0 * t95 +
+                    11 * A_w * t0 * theta + 18 * delta * t35 * t37 * t8 +
+                    18 * delta * t35 * t37 * t95 - 11 * delta * t89 * t95 -
+                    t23 * t94 + 6 * t31 * t86 * t87 * t95 - t31 * t97 -
+                    12 * t47 - 18 * t54 - t84 * t95 - t85 * t95 +
+                    6 * t86 * t87 * t95 - t88 * t98 - t90 * t95 - t94 - t95 -
+                    t96 - 6)) +
+              6 * t72 * t77 * (-t25 * t5 * t71 + t27 * t49 * t70) -
+              t77 * t79 *
+                (-t42 * t49 * t62 * t71 +
+                 t70 * t92 *
+                   (L_w * delta * t38 * t98 - delta * t97 + t100 * t3 +
+                    t100 * t48 - t101 * t3 - t101 * t4 + t102 * t4 +
+                    t102 * t48 - t22 * t58 + t23 * t96 - t24 * t62 + t3 * t56 +
+                    t34 * (-6 * t2 + t58 + t97 + t99) + t4 * t60 - t48 * t59 +
+                    t57 + t61 + t99)) +
+              t80 * t81 - t80 * t93 +
+              t92 *
+                (12 * A_w * L_w * delta * t0 * theta +
+                 2 * A_w * L_w * delta * t0 + 7 * A_w * t0 * t78 * t8 +
+                 3 * A_w * t0 * t78 * theta + 2 * A_w * t0 +
+                 4 * L_w * t31 * t35 * t37 * theta +
+                 8 * L_w * t35 * t37 * theta + 4 * L_w * theta + 2 * L_w -
+                 delta * t22 * t84 + 18 * delta * t35 * t37 * t78 * t8 +
+                 3 * delta * t35 * t37 * t78 * theta - 11 * delta * t83 * t89 -
+                 t1 * t45 + 6 * t31 * t78 * t8 * t86 * t87 - t33 - 12 * t34 -
+                 t38 * t43 * t78 - t60 * t78 + 6 * t78 * t8 * t86 * t87 -
+                 t82 * t88 - t82 - t83 * t84 - t83 * t85 - 6 * t83 * t88 -
+                 t83 * t90 - t83 - 2) +
+              std::pow(t15 * t27 + t21 * t27 - t25 * t40 + t49 * t92 +
+                         t66 * t81 - t66 * t93,
                        2)) /
-             (u1 * u2);
+             (b_u * b_v);
     };
     return tools_eigen::binaryExpr_or_nan(u, parameters, f);
   } else if (deriv == "par1par2") {
@@ -473,214 +480,188 @@ Bb1Bicop::pdf_deriv2_raw(const Eigen::MatrixXd& u,
                 const double& u2,
                 const Eigen::Ref<const Eigen::VectorXd>& par) {
       double theta = std::fmax(par(0), 1e-10), delta = par(1);
-      double Pu = std::pow(u1, -theta), Pv = std::pow(u2, -theta);
-      double su = std::pow(Pu - 1.0, delta), sv = std::pow(Pv - 1.0, delta);
-      double w = std::pow(std::pow(su + sv, 1.0 / delta) + 1.0, -1.0 / theta);
-      double Pw = std::pow(w, -theta);
-      double t0 = Pu - 1;
-      double t1 = std::pow(t0, delta);
-      double t2 = Pv - 1;
-      double t3 = std::pow(t2, delta);
-      double t4 = Pw - 1;
-      double t5 = 1.0 / theta;
-      double t6 = std::log(u1);
-      double t7 = t6 * theta;
-      double t8 = -t0;
-      double t9 = 1.0 / t8;
-      double t10 = Pu * t9;
-      double t11 = t10 * t7;
-      double t12 = -t11 - t7;
-      double t13 = delta * t11 + t12 + 1;
-      double t14 = 1.0 / delta;
-      double t15 = std::log(t0);
-      double t16 = delta * t15;
-      double t17 = t16 + 1;
-      double t18 = t14 * t17;
-      double t19 = std::log(u2);
-      double t20 = t19 * theta;
-      double t21 = -t2;
-      double t22 = 1.0 / t21;
-      double t23 = Pv * t22;
-      double t24 = t20 * t23;
-      double t25 = -t20 - t24;
-      double t26 = delta * t24 + t25 + 1;
-      double t27 = std::log(t2);
-      double t28 = delta * t27;
+      double b_u = u1;
+      double b_v = u2;
+      double L_u = std::log(u1);
+      double L_v = std::log(u2);
+      double A_u = std::exp(-theta * L_u);
+      double A_v = std::exp(-theta * L_v);
+      double B_u = std::expm1(-theta * L_u);
+      double B_v = std::expm1(-theta * L_v);
+      double LB_u = std::log(B_u);
+      double LB_v = std::log(B_v);
+      double lsu = delta * LB_u;
+      double lsv = delta * LB_v;
+      double lsmax = std::fmax(lsu, lsv);
+      double LB_w =
+        (lsmax + std::log1p(std::exp(std::fmin(lsu, lsv) - lsmax))) / delta;
+      double B_w = std::exp(LB_w);
+      double A_w = 1.0 + B_w;
+      double L_w = -std::log1p(B_w) / theta;
+      double b_w = std::exp(L_w);
+      double t0 = 1.0 / B_w;
+      double t1 = A_w * t0;
+      double t2 = t1 * theta;
+      double t3 = delta * t2;
+      double t4 = theta + 1;
+      double t5 = -t2 + t4;
+      double t6 = t3 + t5;
+      double t7 = -t6;
+      double t8 = 1.0 / delta;
+      double t9 = LB_u * delta;
+      double t10 = t9 + 1;
+      double t11 = t10 * t8;
+      double t12 = 1.0 / theta;
+      double t13 = L_u * theta;
+      double t14 = 1.0 / B_u;
+      double t15 = A_u * t14;
+      double t16 = t13 * t15;
+      double t17 = -A_u * L_u * t14 * theta + t13 - 1;
+      double t18 = t12 * (-delta * t16 - t17);
+      double t19 = LB_v * delta;
+      double t20 = t19 + 1;
+      double t21 = t20 * t8;
+      double t22 = L_v * theta;
+      double t23 = 1.0 / B_v;
+      double t24 = A_v * t23;
+      double t25 = t22 * t24;
+      double t26 = -A_v * L_v * t23 * theta + t22 - 1;
+      double t27 = t12 * (-delta * t25 - t26);
+      double t28 = LB_w * delta;
       double t29 = t28 + 1;
-      double t30 = t14 * t29;
-      double t31 = (t4 * t4);
-      double t32 = -t4;
-      double t33 = std::pow(t32, -2);
-      double t34 = std::log(t4);
-      double t35 = delta * t34;
-      double t36 = t35 + 1;
-      double t37 = std::log(w);
-      double t38 = t37 * theta;
-      double t39 = 1.0 / t32;
-      double t40 = Pw * t39;
-      double t41 = t38 * t40;
-      double t42 = delta * t41;
-      double t43 = -t38 - t41;
-      double t44 = t42 + t43 + 1;
-      double t45 = 2 * delta;
-      double t46 = (delta * delta);
-      double t47 = t0 * t9;
-      double t48 = t47 * t5;
-      double t49 = t2 * t22;
-      double t50 = t49 * t5;
-      double t51 = t35 * t38;
-      double t52 = t41 * t45;
-      double t53 = t34 * t46;
-      double t54 = t41 * t53;
-      double t55 = t35 * t41;
-      double t56 = 1.0 / Pw;
-      double t57 = std::pow(t4, delta);
-      double t58 = 1.0 / t57;
-      double t59 = t1 * t6;
-      double t60 = Pu / t0;
-      double t61 = t19 * t3;
-      double t62 = Pv / t2;
-      double t63 =
-        Pw * delta * t37 * t57 / t4 - delta * t59 * t60 - delta * t61 * t62;
-      double t64 = t31 * t33;
-      double t65 = t14 * t36;
-      double t66 = 1.0 / w;
-      double t67 = t40 * theta;
-      double t68 = theta + 1;
-      double t69 = t67 + t68;
-      double t70 = -Pw * delta * t39 * theta + t69;
-      double t71 = -t70;
-      double t72 = t66 * t71;
-      double t73 = -2 * Pw * delta * t39 * theta;
-      double t74 = -t35 * t70 - t69 - t73;
-      double t75 = t14 * t74;
-      double t76 = t39 * t4;
-      double t77 = t66 * t76;
-      double t78 = 2 * theta;
-      double t79 = t40 * t78;
-      double t80 = (theta * theta);
-      double t81 = t37 * t80;
-      double t82 = t40 * t81;
-      double t83 = (Pw * Pw);
-      double t84 = t33 * t83;
-      double t85 = t81 * t84;
-      double t86 = t68 + t79;
-      double t87 = 2 * Pw * t37 * t39 * t80 + Pw * t37 * t39 * t86 * theta +
-                   t37 * t68 * theta - t42 * t70 - t45 * t82 - t45 * t85 - t73 -
-                   t78 - t79 - 1;
-      double t88 = t5 * t87;
-      double t89 = (t71 * t71);
-      double t90 = 1.0 / t89;
-      double t91 = t75 * t90;
-      double t92 = (w * w);
-      double t93 = 1.0 / t92;
-      double t94 = 3 * theta;
-      double t95 = t40 * t94;
-      double t96 = t80 * t84;
-      double t97 = delta * t95;
-      double t98 = -t97;
-      double t99 = t40 * t80;
-      double t100 = 3 * t99;
-      double t101 = t94 + 2;
-      double t102 = t101 + t80;
-      double t103 = t100 + t102 + 2 * t96;
-      double t104 =
-        -delta * t100 - 3 * delta * t96 + t103 + t46 * t96 + t95 + t98;
-      double t105 = t1 * t15 + t27 * t3 - t34 * t57;
-      double t106 = t105 * t31;
-      double t107 = 3 * t106;
-      double t108 = 1.0 / t46;
-      double t109 = 1.0 / t80;
-      double t110 = 1.0 / t83;
-      double t111 = std::pow(t4, -t45);
-      double t112 = t110 * t111;
-      double t113 = t44 * t5;
-      double t114 = 1.0 / t71;
-      double t115 = t34 * t45;
-      double t116 = t35 * t81;
-      double t117 = 3 * t82;
-      double t118 = 6 * delta;
-      double t119 = 3 * t85;
-      double t120 = (delta * delta * delta);
-      double t121 = t14 * t5;
-      double t122 = t56 * t58;
-      double t123 = t39 * t71;
-      double t124 = t121 * t122 * t123;
-      double t125 = t124 * t63;
-      double t126 = t10 * t17 * t59 + t105 * t113 * t76 - t106 * t125 +
-                    t23 * t29 * t61 - t36 * t37 * t40 * t57 + t63 * t65 * t76;
-      double t127 = 3 * t31;
-      double t128 = t122 * t4;
-      double t129 = t114 * t14;
-      double t130 = t104 * t129 * t5;
-      double t131 = t104 * t66;
-      double t132 = -t70 * t97 + t95;
-      double t133 = t128 * t63;
-      double t134 = t121 * w;
-      double t135 = 11 * theta;
-      double t136 = (theta * theta * theta);
-      double t137 = 6 * t80;
-      double t138 = t136 * t84;
-      double t139 = (Pw * Pw * Pw);
-      double t140 = std::pow(t32, -3);
-      double t141 = 6 * t136 * t139 * t140;
-      double t142 = t137 * t84;
-      double t143 = 6 * t138;
-      double t144 = t137 * t40;
-      double t145 = t117 * t68;
-      double t146 = delta * t70;
-      double t147 = t105 * t128;
-      return t1 * t112 * t123 * t3 * (t4 * t4 * t4) * t60 * t62 * w *
-             (-(t0 * t0) * t13 * t18 * t5 / (t8 * t8) +
-              t105 * t108 * t109 * t110 * t111 * t31 * t63 * t92 *
-                (-(t104 * t104) * t90 * t93 +
-                 t114 * t93 *
-                   (7 * Pw * delta * t136 * t39 + 18 * Pw * delta * t39 * t80 +
-                    11 * Pw * delta * t39 * theta +
-                    11 * delta * t136 * t139 * t140 +
-                    18 * delta * t136 * t33 * t83 +
-                    18 * delta * t33 * t80 * t83 + t120 * t136 * t139 * t140 -
-                    t135 * t40 - t135 - 7 * t136 * t40 - t136 - t137 -
-                    12 * t138 - t141 * t46 - t141 - t142 * t46 - t143 * t46 -
-                    12 * t96 - 18 * t99 - 6)) +
-              3 * t105 * t14 * t4 * t5 * t56 * t58 * w *
-                (-t113 * t64 * t72 - t77 * t88) -
-              t107 * t108 * t109 * t112 * t63 * t92 *
-                (-t104 * t76 * t93 - t64 * t89 * t93) +
-              t114 * t14 * t5 *
-                (4 * delta * t67 - t115 * t67 + t115 * t85 - t115 * theta +
-                 3 * t116 * t40 + t116 - t117 * t53 + t117 - t118 * t82 -
-                 t118 * t85 + t119 * t46 - t119 * t53 + t120 * t34 * t85 - t35 +
-                 t38 + t41 + t51 - t52 + t53 * t79 - t54 + t55 - t78 - t79 +
-                 2 * t81 * t84 + t81 - 1) -
-              t124 * t126 * t127 - t126 * t128 * t130 -
-              t133 * t134 *
-                (t129 * t66 * (t103 + t104 * t35 + t132 - t69 * t97) -
-                 t131 * t91) -
-              t134 * t147 *
-                (t114 * t5 * t66 *
-                   (delta * t119 * t86 - delta * t142 + delta * t143 * t37 -
-                    delta * t144 + delta * t145 + t101 - t102 * t38 +
-                    t104 * t42 + t117 * t146 - t117 * t86 + t119 * t146 + t132 +
-                    t144 - t145 - t41 * (t102 + t142 + t144 + 6 * t67) +
-                    t68 * t94 + t86 * t95 + t98) -
-                 t131 * t88 * t90) +
-              3 * t14 * t31 * t33 * t36 * t44 * t5 +
-              3 * t14 * t39 * t4 * t5 * (t36 + t43 - t51 + t52 + t54 - t55) +
-              3 * t14 * t4 * t5 * t56 * t58 * t63 * w *
-                (-t64 * t65 * t72 - t75 * t77) -
-              t14 * t48 *
-                (t11 * t15 * t46 - t11 * t16 + t11 * t45 + t12 - t16 * t7 +
-                 t17) -
-              t14 * t50 *
-                (-t20 * t28 + t24 * t27 * t46 - t24 * t28 + t24 * t45 + t25 +
-                 t29) -
-              (t2 * t2) * t26 * t30 * t5 / (t21 * t21) - t88 * t91 +
-              (-t107 * t124 + t114 * t14 * t74 - t130 * t147 +
-               3 * t14 * t36 * t39 * t4 - t18 * t47 - t30 * t49) *
-                (t114 * t5 * t87 - t125 * t127 - t13 * t48 - t130 * t133 -
-                 t26 * t50 + 3 * t39 * t4 * t44 * t5)) /
-             (u1 * u2);
+      double t30 = t29 * t8;
+      double t31 = 3 * t30;
+      double t32 = L_w * theta;
+      double t33 = t1 * t32;
+      double t34 = delta * t33;
+      double t35 = t32 - t33 - 1;
+      double t36 = t12 * (-t34 - t35);
+      double t37 = 2 * delta;
+      double t38 = (delta * delta);
+      double t39 = t12 * t8;
+      double t40 = LB_w * t38;
+      double t41 = t28 * t32 - t28 * t33 - t28 + t33 * t37 + t33 * t40 + t35;
+      double t42 = 3 * t39;
+      double t43 = 1.0 / b_w;
+      double t44 = t43 * t7;
+      double t45 = t2 * t37;
+      double t46 = -t28 * t6 - t45 - t5;
+      double t47 = std::pow(B_u, delta);
+      double t48 = t15 * t47;
+      double t49 = L_u * t48;
+      double t50 = std::pow(B_v, delta);
+      double t51 = t24 * t50;
+      double t52 = L_v * t51;
+      double t53 = std::pow(B_w, delta);
+      double t54 = A_w * L_w * delta * t0 * t53 - delta * t49 - delta * t52;
+      double t55 = 1.0 / A_w;
+      double t56 = 1.0 / t53;
+      double t57 = B_w * t55 * t56;
+      double t58 = t54 * t57;
+      double t59 = b_w * t58;
+      double t60 = (t7 * t7);
+      double t61 = 1.0 / t60;
+      double t62 = t46 * t8;
+      double t63 = 2 * theta;
+      double t64 = t1 * t63;
+      double t65 = -t64;
+      double t66 = (theta * theta);
+      double t67 = L_w * t66;
+      double t68 = t1 * t67;
+      double t69 = (A_w * A_w);
+      double t70 = (B_w * B_w);
+      double t71 = 1.0 / t70;
+      double t72 = t69 * t71;
+      double t73 = t67 * t72;
+      double t74 = t4 + t65;
+      double t75 = A_w * L_w * delta * t0 * t6 * theta +
+                   2 * A_w * L_w * delta * t0 * t66 + L_w * t4 * theta -
+                   t33 * t74 - t37 * t73 - t45 - t63 - t65 - 2 * t68 - 1;
+      double t76 = t12 * t75;
+      double t77 = (b_w * b_w);
+      double t78 = 1.0 / t77;
+      double t79 = 3 * theta;
+      double t80 = t1 * t79;
+      double t81 = -t80;
+      double t82 = t66 * t72;
+      double t83 = delta * t80;
+      double t84 = t1 * t66;
+      double t85 = 3 * t84;
+      double t86 = t79 + 2;
+      double t87 = t66 + t86;
+      double t88 = 2 * t82 - t85 + t87;
+      double t89 = -3 * delta * t82 + delta * t85 + t38 * t82 + t81 + t83 + t88;
+      double t90 = LB_u * t47 + LB_v * t50 - LB_w * t53;
+      double t91 = std::pow(B_w, -t37) * t70 / t69;
+      double t92 = t54 * t77 * t90 * t91 / (t38 * t66);
+      double t93 = t57 * t90;
+      double t94 = t42 * t7;
+      double t95 = t57 * (A_w * L_w * t0 * t29 * t53 +
+                          B_w * t12 * t54 * t55 * t56 * t7 * t8 * t90 -
+                          t10 * t49 - t20 * t52 - t30 * t54 - t36 * t90);
+      double t96 = LB_w * t37;
+      double t97 = t28 * t67;
+      double t98 = 3 * t68;
+      double t99 = 6 * delta;
+      double t100 = 3 * t73;
+      double t101 = (delta * delta * delta);
+      double t102 = 1.0 / t7;
+      double t103 = t102 * t39;
+      double t104 = t103 * t89;
+      double t105 = t61 * t89;
+      double t106 = t6 * t83 + t81;
+      double t107 = t102 * t43;
+      double t108 = 11 * theta;
+      double t109 = (theta * theta * theta);
+      double t110 = 6 * t66;
+      double t111 = t109 * t72;
+      double t112 = (A_w * A_w * A_w);
+      double t113 = std::pow(B_w, -3);
+      double t114 = t109 * t112 * t113;
+      double t115 = t110 * t72;
+      double t116 = 6 * t111;
+      double t117 = t1 * t110;
+      double t118 = -t117;
+      double t119 = t4 * t98;
+      double t120 = delta * t6;
+      return -b_w * t48 * t51 * t7 * t91 *
+             (-b_w * t39 * t93 *
+                (-t105 * t43 * t76 +
+                 t107 * t12 *
+                   (L_w * delta * t116 + delta * t100 * t74 - delta * t115 +
+                    delta * t117 - delta * t119 + t100 * t120 + t106 + t118 +
+                    t119 - t120 * t98 - t32 * t87 +
+                    t33 * (t115 + t118 - 6 * t2 + t87) - t34 * t89 + t4 * t79 -
+                    t74 * t80 + t74 * t98 + t83 + t86)) +
+              b_w * t42 * t93 * (t12 * t43 * t75 - t36 * t44) +
+              t103 * (LB_w * t101 * t73 - 3 * t1 * t97 + t100 * t38 -
+                      t100 * t40 + t2 * t96 - 4 * t3 - t40 * t64 + t40 * t98 +
+                      t41 - t63 + t64 + t67 + t68 * t99 + t73 * t96 -
+                      t73 * t99 + 2 * t73 - t96 * theta + t97 - t98) -
+              t104 * t95 - t11 * t18 - t21 * t27 + t31 * t36 -
+              t39 * t59 *
+                (-t105 * t43 * t62 +
+                 t107 * t8 * (t106 + t28 * t89 + t5 * t83 + t88)) +
+              t39 * (A_u * LB_u * L_u * delta * t14 * theta + LB_u * delta -
+                     LB_u * t16 * t38 - t13 * t9 - t16 * t37 - t17) +
+              t39 * (A_v * LB_v * L_v * delta * t23 * theta + LB_v * delta -
+                     LB_v * t25 * t38 - t19 * t22 - t25 * t37 - t26) +
+              t41 * t42 + t42 * t59 * (-t30 * t44 + t43 * t46 * t8) -
+              t61 * t62 * t76 - 3 * t92 * (-t60 * t78 + t78 * t89) +
+              t92 * (t102 * t78 *
+                       (7 * A_w * t0 * t109 + 18 * A_w * t0 * t66 +
+                        11 * A_w * t0 * theta - delta * t1 * t108 -
+                        7 * delta * t1 * t109 + 18 * delta * t109 * t69 * t71 -
+                        11 * delta * t114 + 18 * delta * t66 * t69 * t71 -
+                        18 * delta * t84 - t101 * t114 - t108 +
+                        6 * t109 * t112 * t113 * t38 + 6 * t109 * t112 * t113 -
+                        t109 - t110 - 12 * t111 - t115 * t38 - t116 * t38 -
+                        12 * t82 - 6) -
+                     t61 * t78 * (t89 * t89)) +
+              t94 * t95 +
+              (t102 * t62 - t104 * t93 + t11 + t21 - t31 + t93 * t94) *
+                (t102 * t76 - t104 * t58 + t18 + t27 - 3 * t36 + t58 * t94)) /
+             (b_u * b_v);
     };
     return tools_eigen::binaryExpr_or_nan(u, parameters, f);
   } else if (deriv == "par2par2") {
@@ -688,128 +669,118 @@ Bb1Bicop::pdf_deriv2_raw(const Eigen::MatrixXd& u,
                 const double& u2,
                 const Eigen::Ref<const Eigen::VectorXd>& par) {
       double theta = std::fmax(par(0), 1e-10), delta = par(1);
-      double Pu = std::pow(u1, -theta), Pv = std::pow(u2, -theta);
-      double su = std::pow(Pu - 1.0, delta), sv = std::pow(Pv - 1.0, delta);
-      double w = std::pow(std::pow(su + sv, 1.0 / delta) + 1.0, -1.0 / theta);
-      double Pw = std::pow(w, -theta);
-      double t0 = Pu - 1;
-      double t1 = std::pow(t0, delta);
-      double t2 = Pv - 1;
-      double t3 = std::pow(t2, delta);
-      double t4 = Pw - 1;
-      double t5 = -t4;
-      double t6 = 1.0 / t5;
-      double t7 = Pw * t6;
-      double t8 = t7 * theta;
-      double t9 = t8 + theta + 1;
-      double t10 = -Pw * delta * t6 * theta + t9;
-      double t11 = -t10;
-      double t12 = (delta * delta);
-      double t13 = 1.0 / t12;
-      double t14 = -t0;
-      double t15 = std::log(t0);
-      double t16 = delta * t15;
-      double t17 = t16 + 1;
-      double t18 = -t2;
-      double t19 = std::log(t2);
-      double t20 = delta * t19;
-      double t21 = t20 + 1;
-      double t22 = 1.0 / delta;
-      double t23 = t0 * t22 / t14;
-      double t24 = t2 * t22 / t18;
-      double t25 = (t4 * t4);
-      double t26 = std::pow(t5, -2);
-      double t27 = std::log(t4);
-      double t28 = delta * t27;
-      double t29 = t28 + 1;
-      double t30 = (t11 * t11);
-      double t31 = 1.0 / t30;
-      double t32 = 2 * Pw * delta * t6 * theta - t10 * t28 - t9;
-      double t33 = 1.0 / t11;
-      double t34 = 2 * t27;
-      double t35 = (t27 * t27);
-      double t36 = delta * t10;
-      double t37 = 1.0 / Pw;
-      double t38 = 1.0 / theta;
-      double t39 = std::pow(t4, delta);
-      double t40 = 1.0 / t39;
-      double t41 = t1 * t15 + t19 * t3 - t27 * t39;
-      double t42 = 1.0 / w;
-      double t43 = t25 * t26;
-      double t44 = t11 * t22;
-      double t45 = t4 * t6;
-      double t46 = t22 * t45;
-      double t47 = t32 * t42;
-      double t48 = (w * w);
-      double t49 = 1.0 / t48;
-      double t50 = (theta * theta);
-      double t51 = (Pw * Pw);
-      double t52 = t26 * t51;
-      double t53 = t50 * t52;
-      double t54 = 3 * theta;
-      double t55 = t54 * t7;
-      double t56 = delta * t55;
-      double t57 = t50 * t7;
-      double t58 = 3 * t57;
-      double t59 = t50 + 2 * t53 + t54 + t55 + t58 + 2;
-      double t60 = -3 * delta * t53 - delta * t58 + t12 * t53 - t56 + t59;
-      double t61 = 1.0 / t50;
-      double t62 = (t41 * t41);
-      double t63 = t25 * t62;
-      double t64 = 1.0 / t51;
-      double t65 = std::pow(t4, -2 * delta);
-      double t66 = t64 * t65;
-      double t67 = 2 * t41;
-      double t68 = t37 * t38 * t40;
-      double t69 = t44 * t6;
-      double t70 = t68 * t69;
-      double t71 = t1 * (t15 * t15) + (t19 * t19) * t3 + t29 * t46 * t67 -
-                   t35 * t39 - t63 * t70;
-      double t72 = 3 * t25;
-      double t73 = t22 * t33;
-      double t74 = t60 * t73;
-      double t75 = t4 * t68;
-      double t76 = t41 * t68;
-      double t77 = 11 * theta;
-      double t78 = (theta * theta * theta);
-      double t79 = 6 * t50;
-      double t80 = t52 * t78;
-      double t81 = (Pw * Pw * Pw);
-      double t82 = std::pow(t5, -3);
-      double t83 = 6 * t78 * t81 * t82;
-      return Pu * Pv * t1 * t11 * t3 * (t4 * t4 * t4) * t6 * t66 * w *
-             (-(t0 * t0) * t13 * (t17 * t17) / (t14 * t14) +
-              3 * t13 * t25 * t26 * (t29 * t29) +
-              t13 * t25 * t48 * t61 * t62 * t64 * t65 *
-                (-t31 * t49 * (t60 * t60) +
-                 t33 * t49 *
-                   (18 * Pw * delta * t50 * t6 + 7 * Pw * delta * t6 * t78 +
-                    11 * Pw * delta * t6 * theta +
-                    (delta * delta * delta) * t78 * t81 * t82 +
-                    18 * delta * t26 * t50 * t51 +
-                    18 * delta * t26 * t51 * t78 +
-                    11 * delta * t78 * t81 * t82 - t12 * t52 * t79 -
-                    6 * t12 * t80 - t12 * t83 - 12 * t53 - 18 * t57 - t7 * t77 -
-                    7 * t7 * t78 - t77 - t78 - t79 - 12 * t80 - t83 - 6)) -
-              t13 * t31 * (t32 * t32) -
-              3 * t13 * t48 * t61 * t63 * t66 *
-                (-t30 * t43 * t49 - t45 * t49 * t60) -
-              t13 * (t2 * t2) * (t21 * t21) / (t18 * t18) -
-              t15 * t23 * (t16 + 2) - t19 * t24 * (t20 + 2) +
-              3 * t22 * t27 * t4 * t6 * (t28 + 2) +
-              t22 * t33 *
-                (4 * Pw * delta * t27 * t6 * theta + 2 * Pw * t6 * theta -
-                 t34 * t8 - t34 * theta - t34 - t35 * t36) +
-              6 * t22 * t37 * t38 * t4 * t40 * t41 * w *
-                (-t29 * t42 * t43 * t44 - t46 * t47) -
-              t22 * t67 * t75 * w *
-                (-t22 * t31 * t47 * t60 +
-                 t42 * t73 * (t28 * t60 - t36 * t55 - t56 * t9 + t59)) -
-              t70 * t71 * t72 - t71 * t74 * t75 +
-              std::pow(-t17 * t23 - t21 * t24 + 3 * t22 * t29 * t4 * t6 +
-                         t22 * t32 * t33 - t4 * t74 * t76 - t69 * t72 * t76,
+      double b_u = u1;
+      double b_v = u2;
+      double L_u = std::log(u1);
+      double L_v = std::log(u2);
+      double A_u = std::exp(-theta * L_u);
+      double A_v = std::exp(-theta * L_v);
+      double B_u = std::expm1(-theta * L_u);
+      double B_v = std::expm1(-theta * L_v);
+      double LB_u = std::log(B_u);
+      double LB_v = std::log(B_v);
+      double lsu = delta * LB_u;
+      double lsv = delta * LB_v;
+      double lsmax = std::fmax(lsu, lsv);
+      double LB_w =
+        (lsmax + std::log1p(std::exp(std::fmin(lsu, lsv) - lsmax))) / delta;
+      double B_w = std::exp(LB_w);
+      double A_w = 1.0 + B_w;
+      double L_w = -std::log1p(B_w) / theta;
+      double b_w = std::exp(L_w);
+      double t0 = std::pow(B_u, delta);
+      double t1 = std::pow(B_v, delta);
+      double t2 = 1.0 / B_w;
+      double t3 = A_w * t2;
+      double t4 = t3 * theta;
+      double t5 = -t4 + theta + 1;
+      double t6 = delta * t4 + t5;
+      double t7 = -t6;
+      double t8 = 1.0 / delta;
+      double t9 = LB_u * delta;
+      double t10 = LB_v * delta;
+      double t11 = LB_w * delta;
+      double t12 = 3 * t8;
+      double t13 = (delta * delta);
+      double t14 = 1.0 / t13;
+      double t15 = t9 + 1;
+      double t16 = t10 + 1;
+      double t17 = t11 + 1;
+      double t18 = 3 * t14;
+      double t19 = (t7 * t7);
+      double t20 = 1.0 / t19;
+      double t21 = 2 * delta;
+      double t22 = -t11 * t6 - t21 * t4 - t5;
+      double t23 = 2 * LB_w;
+      double t24 = (LB_w * LB_w);
+      double t25 = delta * t6;
+      double t26 = 1.0 / t7;
+      double t27 = t26 * t8;
+      double t28 = 1.0 / b_w;
+      double t29 = t28 * t8;
+      double t30 = std::pow(B_w, delta);
+      double t31 = LB_u * t0 + LB_v * t1 - LB_w * t30;
+      double t32 = t31 * t8;
+      double t33 = B_w / (A_w * t30 * theta);
+      double t34 = b_w * t33;
+      double t35 = 2 * t32;
+      double t36 = (t31 * t31);
+      double t37 = t33 * t7;
+      double t38 = (LB_u * LB_u) * t0 + (LB_v * LB_v) * t1 - t17 * t35 -
+                   t24 * t30 + t36 * t37 * t8;
+      double t39 = t12 * t37;
+      double t40 = (b_w * b_w);
+      double t41 = 1.0 / t40;
+      double t42 = (theta * theta);
+      double t43 = (A_w * A_w);
+      double t44 = (B_w * B_w);
+      double t45 = 1.0 / t44;
+      double t46 = t43 * t45;
+      double t47 = t42 * t46;
+      double t48 = 3 * theta;
+      double t49 = t3 * t48;
+      double t50 = delta * t49;
+      double t51 = t3 * t42;
+      double t52 = 3 * t51;
+      double t53 = t42 + 2 * t47 + t48 - t49 - t52 + 2;
+      double t54 = -3 * delta * t47 + delta * t52 + t13 * t47 + t50 + t53;
+      double t55 = std::pow(B_w, -t21) * t44 / t43;
+      double t56 = t36 * t40 * t55 / t42;
+      double t57 = t27 * t33 * t54;
+      double t58 = 11 * theta;
+      double t59 = (theta * theta * theta);
+      double t60 = 6 * t42;
+      double t61 = t46 * t59;
+      double t62 = (A_w * A_w * A_w);
+      double t63 = std::pow(B_w, -3);
+      double t64 = t59 * t62 * t63;
+      return -A_u * A_v * b_w * t0 * t1 * t55 * t7 *
+             (LB_u * t8 * (t9 + 2) + LB_v * t8 * (t10 + 2) -
+              LB_w * t12 * (t11 + 2) - t14 * (t15 * t15) - t14 * (t16 * t16) -
+              t14 * t20 * (t22 * t22) +
+              t14 * t56 *
+                (-t20 * t41 * (t54 * t54) +
+                 t26 * t41 *
+                   (18 * A_w * t2 * t42 + 7 * A_w * t2 * t59 +
+                    11 * A_w * t2 * theta - (delta * delta * delta) * t64 -
+                    delta * t3 * t58 - 7 * delta * t3 * t59 +
+                    18 * delta * t42 * t43 * t45 +
+                    18 * delta * t43 * t45 * t59 - 18 * delta * t51 -
+                    11 * delta * t64 - t13 * t46 * t60 +
+                    6 * t13 * t59 * t62 * t63 - 6 * t13 * t61 - 12 * t47 - t58 +
+                    6 * t59 * t62 * t63 - t59 - t60 - 12 * t61 - 6)) +
+              (t17 * t17) * t18 - t18 * t56 * (-t19 * t41 + t41 * t54) +
+              t27 * (2 * A_w * LB_w * t2 * theta - 4 * t11 * t4 - t23 * theta -
+                     t23 - t24 * t25 - 2 * t4) +
+              6 * t32 * t34 * (-t17 * t29 * t7 + t22 * t28 * t8) -
+              t34 * t35 *
+                (-t20 * t22 * t29 * t54 +
+                 t27 * t28 * (t11 * t54 + t25 * t49 + t5 * t50 + t53)) +
+              t38 * t39 - t38 * t57 +
+              std::pow(-t12 * t17 + t15 * t8 + t16 * t8 + t22 * t27 +
+                         t31 * t39 - t31 * t57,
                        2)) /
-             (t0 * t2 * u1 * u2);
+             (B_u * B_v * b_u * b_v);
     };
     return tools_eigen::binaryExpr_or_nan(u, parameters, f);
   } else if (deriv == "par1u1") {
@@ -817,159 +788,155 @@ Bb1Bicop::pdf_deriv2_raw(const Eigen::MatrixXd& u,
                 const double& u2,
                 const Eigen::Ref<const Eigen::VectorXd>& par) {
       double theta = std::fmax(par(0), 1e-10), delta = par(1);
-      double Pu = std::pow(u1, -theta), Pv = std::pow(u2, -theta);
-      double su = std::pow(Pu - 1.0, delta), sv = std::pow(Pv - 1.0, delta);
-      double w = std::pow(std::pow(su + sv, 1.0 / delta) + 1.0, -1.0 / theta);
-      double Pw = std::pow(w, -theta);
-      double t0 = Pw - 1;
-      double t1 = -t0;
-      double t2 = 1.0 / t1;
-      double t3 = Pw * t2;
-      double t4 = t3 * theta;
-      double t5 = theta + 1;
-      double t6 = -Pw * delta * t2 * theta + t4 + t5;
-      double t7 = -t6;
-      double t8 = 1.0 / theta;
-      double t9 = std::log(u1);
-      double t10 = t9 * theta;
-      double t11 = Pu - 1;
-      double t12 = -t11;
-      double t13 = 1.0 / t12;
-      double t14 = Pu * t13;
-      double t15 = t10 * t14;
-      double t16 = delta * t15;
-      double t17 = -t10 - t15 + t16 + 1;
-      double t18 = std::pow(t12, -2);
-      double t19 = 1.0 / u1;
-      double t20 = -Pu * delta * t13 * theta + t14 * theta + t5;
-      double t21 = -t19 * t20;
-      double t22 = 2 * theta;
-      double t23 = t14 * t22;
-      double t24 = (theta * theta);
-      double t25 = 2 * delta;
-      double t26 = t24 * t25;
-      double t27 = t22 + 1;
-      double t28 = t11 * t13;
-      double t29 = t28 * t8;
-      double t30 = (Pw * Pw);
-      double t31 = 1.0 / t30;
-      double t32 = 1.0 / delta;
-      double t33 = (w * w);
-      double t34 = 1.0 / t11;
-      double t35 = std::pow(t11, delta);
-      double t36 = (t0 * t0);
-      double t37 = std::pow(t0, -t25);
-      double t38 = delta * t35;
-      double t39 = Pu * t34;
-      double t40 = t38 * t39;
-      double t41 = std::log(u2);
-      double t42 = Pv - 1;
-      double t43 = Pv * std::pow(t42, delta) / t42;
-      double t44 = std::log(w);
-      double t45 = std::pow(t0, delta);
-      double t46 = Pw * delta * t44 * t45 / t0 - delta * t41 * t43 - t40 * t9;
-      double t47 = 1.0 / t33;
-      double t48 = (t7 * t7);
-      double t49 = std::pow(t1, -2);
-      double t50 = t36 * t49;
-      double t51 = t30 * t49;
-      double t52 = t24 * t3;
-      double t53 = 3 * t52;
-      double t54 = (delta * delta);
-      double t55 = t24 * t51;
-      double t56 = delta * t53;
-      double t57 = 3 * delta * t55;
-      double t58 = 3 * theta;
-      double t59 = t58 + 2;
-      double t60 = t24 + t59;
-      double t61 = t3 * t58;
-      double t62 = delta * t61;
-      double t63 = t61 - t62;
-      double t64 = 2 * t24 * t51 + t53 + t54 * t55 - t56 - t57 + t60 + t63;
-      double t65 = t0 * t2;
-      double t66 = 1.0 / w;
-      double t67 = t44 * theta;
-      double t68 = t3 * t67;
-      double t69 = delta * t68;
-      double t70 = -t67 - t68 + t69 + 1;
-      double t71 = t7 * t8;
-      double t72 = t22 * t3;
-      double t73 = t5 + t72;
-      double t74 = t25 * t44;
-      double t75 = 2 * Pw * delta * t2 * theta + 2 * Pw * t2 * t24 * t44 +
-                   Pw * t2 * t44 * t73 * theta - t27 + t44 * t5 * theta -
-                   t52 * t74 - t55 * t74 - t6 * t69 - t72;
-      double t76 = t66 * t75;
-      double t77 = 1.0 / Pw;
-      double t78 = 1.0 / t45;
-      double t79 = t77 * t78;
-      double t80 = t0 * t79;
-      double t81 = t19 * t35 * t39;
-      double t82 = t81 * w;
-      double t83 = t2 * t79;
-      double t84 = t7 * t81 * t83;
-      double t85 =
-        t32 * (t14 * t17 * t19 * t38 - t19 * t40 * t65 * t70 + t36 * t46 * t84);
-      double t86 = t71 * t83;
-      double t87 = 3 * t36;
-      double t88 = 1.0 / t7;
-      double t89 = t8 * t88;
-      double t90 = t64 * t80;
-      double t91 = t89 * t90;
-      double t92 = 1.0 / t48;
-      double t93 = 11 * theta;
-      double t94 = (theta * theta * theta);
-      double t95 = 6 * t24;
-      double t96 = t51 * t94;
-      double t97 = (Pw * Pw * Pw);
-      double t98 = std::pow(t1, -3);
-      double t99 = 6 * t94 * t97 * t98;
-      double t100 = t51 * t95;
-      double t101 = 6 * t96;
-      double t102 = t32 * t46;
-      double t103 = t102 * t36;
-      double t104 = t31 * t37;
-      double t105 = t3 * t95;
-      double t106 = t44 * t53;
-      double t107 = t44 * t56;
-      double t108 = t44 * t57;
-      double t109 = -1 / t42;
-      double t110 = t41 * theta;
-      double t111 = Pv * t109 * t110;
-      return (t0 * t0 * t0) * t104 * t2 * t43 * t7 * t82 *
-             (Pu * t0 * t19 * t34 * t35 * t77 * t78 * w *
-                (-t64 * t76 * t8 * t92 +
-                 t66 * t89 *
-                   (-delta * t100 + delta * t101 * t44 - delta * t105 + t105 -
-                    t106 * t5 - t106 * t73 + t107 * t5 + t107 * t6 + t108 * t6 +
-                    t108 * t73 + t5 * t58 + t59 - t6 * t62 - t60 * t67 +
-                    t61 * t73 + t63 + t64 * t69 -
-                    t68 * (t100 + t105 + 6 * t4 + t60))) +
-              3 * Pu * t19 * t31 * t32 * t33 * t34 * t35 * t36 * t37 * t46 *
-                t8 * (-t47 * t48 * t50 - t47 * t64 * t65) -
-              t103 * t104 * t33 * t8 * t81 *
-                (-t47 * (t64 * t64) * t92 +
-                 t47 * t88 *
-                   (18 * Pw * delta * t2 * t24 + 7 * Pw * delta * t2 * t94 +
-                    11 * Pw * delta * t2 * theta +
-                    (delta * delta * delta) * t94 * t97 * t98 +
-                    18 * delta * t24 * t30 * t49 +
-                    18 * delta * t30 * t49 * t94 +
-                    11 * delta * t94 * t97 * t98 - t100 * t54 - t101 * t54 -
-                    t3 * t93 - 7 * t3 * t94 - 18 * t52 - t54 * t99 - 12 * t55 -
-                    t93 - t94 - t95 - 12 * t96 - t99 - 6)) -
-              (t11 * t11) * t17 * t18 * t21 * t8 -
-              t19 * t29 *
-                (-(Pu * Pu) * t18 * t26 * t9 + 2 * Pu * delta * t13 * theta +
-                 2 * Pu * t13 * t24 * t9 + Pu * t13 * t9 * theta * (t23 + t5) -
-                 t14 * t26 * t9 - t16 * t20 - t23 - t27 + t5 * t9 * theta) -
-              3 * t80 * t82 * (-t50 * t66 * t70 * t71 - t65 * t76 * t8) -
-              t85 * t86 * t87 - t85 * t91 +
-              (-t21 * t28 + t81 * t88 * t90 + t84 * t87) *
-                (3 * t0 * t2 * t70 * t8 - t102 * t91 - 3 * t103 * t86 -
-                 t109 * t42 * t8 * (delta * t111 - t110 - t111 + 1) -
-                 t17 * t29 + t75 * t8 * t88)) /
-             u2;
+      double b_u = u1;
+      double b_v = u2;
+      double L_u = std::log(u1);
+      double L_v = std::log(u2);
+      double A_u = std::exp(-theta * L_u);
+      double A_v = std::exp(-theta * L_v);
+      double B_u = std::expm1(-theta * L_u);
+      double B_v = std::expm1(-theta * L_v);
+      double LB_u = std::log(B_u);
+      double LB_v = std::log(B_v);
+      double lsu = delta * LB_u;
+      double lsv = delta * LB_v;
+      double lsmax = std::fmax(lsu, lsv);
+      double LB_w =
+        (lsmax + std::log1p(std::exp(std::fmin(lsu, lsv) - lsmax))) / delta;
+      double B_w = std::exp(LB_w);
+      double A_w = 1.0 + B_w;
+      double L_w = -std::log1p(B_w) / theta;
+      double b_w = std::exp(L_w);
+      double t0 = 1.0 / B_w;
+      double t1 = A_w * t0;
+      double t2 = t1 * theta;
+      double t3 = theta + 1;
+      double t4 = -A_w * t0 * theta + delta * t2 + t3;
+      double t5 = -t4;
+      double t6 = 1.0 / b_u;
+      double t7 = 1.0 / B_u;
+      double t8 = A_u * t7;
+      double t9 = t8 * theta;
+      double t10 = -A_u * t7 * theta + delta * t9 + t3;
+      double t11 = -t10 * t6;
+      double t12 = 1.0 / theta;
+      double t13 = L_u * theta;
+      double t14 = t13 * t8;
+      double t15 = A_u * L_u * t7 * theta - delta * t14 - t13 + 1;
+      double t16 = t12 * t15;
+      double t17 = 2 * theta;
+      double t18 = -t17 * t8;
+      double t19 = (theta * theta);
+      double t20 = 2 * t19;
+      double t21 = L_u * t8;
+      double t22 = 2 * delta;
+      double t23 = t17 + 1;
+      double t24 = t12 * t6;
+      double t25 = (b_w * b_w);
+      double t26 = 1.0 / t25;
+      double t27 = (t5 * t5);
+      double t28 = t1 * t19;
+      double t29 = 3 * t28;
+      double t30 = (A_w * A_w);
+      double t31 = (B_w * B_w);
+      double t32 = 1.0 / t31;
+      double t33 = t30 * t32;
+      double t34 = (delta * delta);
+      double t35 = t19 * t33;
+      double t36 = 3 * delta * t35;
+      double t37 = delta * t29;
+      double t38 = 3 * theta;
+      double t39 = t38 + 2;
+      double t40 = t19 + t39;
+      double t41 = t1 * t38;
+      double t42 = delta * t41;
+      double t43 = -t41 + t42;
+      double t44 = t20 * t33 - t29 + t34 * t35 - t36 + t37 + t40 + t43;
+      double t45 = 1.0 / delta;
+      double t46 = std::pow(B_u, delta);
+      double t47 = delta * t46;
+      double t48 = 1.0 / B_v;
+      double t49 = A_v * t48;
+      double t50 = std::pow(B_v, delta) * t49;
+      double t51 = std::pow(B_w, delta);
+      double t52 = A_w * L_w * delta * t0 * t51 - L_v * delta * t50 - t21 * t47;
+      double t53 = t45 * t52;
+      double t54 = 3 * t53;
+      double t55 = std::pow(B_w, -t22) * t31 / t30;
+      double t56 = t24 * t25 * t46 * t55 * t8;
+      double t57 = B_w / (A_w * t51);
+      double t58 = t5 * t57;
+      double t59 = t12 * t58;
+      double t60 = t6 * t8;
+      double t61 = L_w * theta;
+      double t62 = t1 * t61;
+      double t63 = delta * t62;
+      double t64 = A_w * L_w * t0 * theta - t61 - t63 + 1;
+      double t65 = t46 * t60;
+      double t66 = t58 * t65;
+      double t67 =
+        t45 * (A_u * delta * t46 * t6 * t64 * t7 - t15 * t47 * t60 - t52 * t66);
+      double t68 = 1.0 / b_w;
+      double t69 = t12 * t64;
+      double t70 = -t1 * t17;
+      double t71 = t3 + t70;
+      double t72 = 2 * A_w * L_w * delta * t0 * t19 +
+                   A_w * L_w * delta * t0 * t4 * theta - L_w * t22 * t35 -
+                   2 * L_w * t28 + L_w * t3 * theta - t2 * t22 - t23 -
+                   t62 * t71 - t70;
+      double t73 = b_w * t65;
+      double t74 = t57 * t73;
+      double t75 = 1.0 / t5;
+      double t76 = t12 * t75;
+      double t77 = t44 * t57;
+      double t78 = t76 * t77;
+      double t79 = 1.0 / t27;
+      double t80 = 11 * theta;
+      double t81 = (theta * theta * theta);
+      double t82 = 6 * t19;
+      double t83 = t33 * t81;
+      double t84 = (A_w * A_w * A_w);
+      double t85 = std::pow(B_w, -3);
+      double t86 = t81 * t84 * t85;
+      double t87 = t33 * t82;
+      double t88 = 6 * t83;
+      double t89 = L_v * theta;
+      double t90 = t12 * t72;
+      double t91 = t1 * t82;
+      double t92 = -t91;
+      double t93 = L_w * t29;
+      double t94 = L_w * t37;
+      double t95 = L_w * t36;
+      return -t5 * t50 * t55 * t73 *
+             (-t11 * t16 +
+              t24 * (-(A_u * A_u) * L_u * t19 * t22 / (B_u * B_u) +
+                     A_u * L_u * delta * t10 * t7 * theta +
+                     2 * A_u * L_u * delta * t19 * t7 + L_u * t3 * theta -
+                     t14 * (t18 + t3) - t18 - t20 * t21 - t22 * t9 - t23) -
+              t53 * t56 *
+                (-t26 * (t44 * t44) * t79 +
+                 t26 * t75 *
+                   (18 * A_w * t0 * t19 + 7 * A_w * t0 * t81 +
+                    11 * A_w * t0 * theta - (delta * delta * delta) * t86 -
+                    delta * t1 * t80 - 7 * delta * t1 * t81 +
+                    18 * delta * t19 * t30 * t32 - 18 * delta * t28 +
+                    18 * delta * t30 * t32 * t81 - 11 * delta * t86 +
+                    6 * t34 * t81 * t84 * t85 - t34 * t87 - t34 * t88 -
+                    12 * t35 - t80 + 6 * t81 * t84 * t85 - t81 - t82 -
+                    12 * t83 - 6)) +
+              t54 * t56 * (-t26 * t27 + t26 * t44) + 3 * t59 * t67 - t67 * t78 -
+              3 * t74 * (t12 * t68 * t72 - t5 * t68 * t69) +
+              t74 * (-t44 * t68 * t79 * t90 +
+                     t68 * t76 *
+                       (L_w * delta * t88 - delta * t87 + delta * t91 +
+                        t3 * t38 + t3 * t93 - t3 * t94 + t39 + t4 * t42 -
+                        t4 * t94 + t4 * t95 - t40 * t61 - t41 * t71 + t43 -
+                        t44 * t63 + t62 * (-6 * t2 + t40 + t87 + t92) +
+                        t71 * t93 + t71 * t95 + t92)) +
+              (t11 + t65 * t75 * t77 - 3 * t66) *
+                (t12 * (A_v * L_v * t48 * theta - delta * t49 * t89 - t89 + 1) +
+                 t16 - t53 * t78 + t54 * t59 - 3 * t69 + t75 * t90)) /
+             b_v;
     };
     return tools_eigen::binaryExpr_or_nan(u, parameters, f);
   } else if (deriv == "par2u1") {
@@ -977,124 +944,121 @@ Bb1Bicop::pdf_deriv2_raw(const Eigen::MatrixXd& u,
                 const double& u2,
                 const Eigen::Ref<const Eigen::VectorXd>& par) {
       double theta = std::fmax(par(0), 1e-10), delta = par(1);
-      double Pu = std::pow(u1, -theta), Pv = std::pow(u2, -theta);
-      double su = std::pow(Pu - 1.0, delta), sv = std::pow(Pv - 1.0, delta);
-      double w = std::pow(std::pow(su + sv, 1.0 / delta) + 1.0, -1.0 / theta);
-      double Pw = std::pow(w, -theta);
-      double t0 = Pv - 1;
-      double t1 = std::pow(t0, delta);
-      double t2 = Pw - 1;
-      double t3 = -t2;
-      double t4 = 1.0 / t3;
-      double t5 = Pw * t4;
-      double t6 = theta + 1;
-      double t7 = t5 * theta + t6;
-      double t8 = -Pw * delta * t4 * theta + t7;
-      double t9 = -t8;
-      double t10 = 1.0 / delta;
-      double t11 = Pu - 1;
-      double t12 = std::log(t11);
-      double t13 = delta * t12;
-      double t14 = t13 + 1;
-      double t15 = -t11;
-      double t16 = 1.0 / u1;
-      double t17 = 1.0 / t15;
-      double t18 = Pu * theta;
-      double t19 = t17 * t18;
-      double t20 = t19 + t6;
-      double t21 = -Pu * delta * t17 * theta + t20;
-      double t22 = -t16 * t21;
-      double t23 = t11 * t17;
-      double t24 = t10 * t23;
-      double t25 = 1.0 / w;
-      double t26 = std::log(t2);
-      double t27 = delta * t26;
-      double t28 = t27 + 1;
-      double t29 = std::pow(t3, -2);
-      double t30 = (t2 * t2);
-      double t31 = t29 * t30;
-      double t32 = t10 * t9;
-      double t33 = t2 * t4;
-      double t34 = 2 * Pw * delta * t4 * theta - t27 * t8 - t7;
-      double t35 = t25 * t34;
-      double t36 = 1.0 / Pw;
-      double t37 = std::pow(t2, delta);
-      double t38 = 1.0 / t37;
-      double t39 = t36 * t38;
-      double t40 = t2 * t39;
-      double t41 = 1.0 / t11;
-      double t42 = std::pow(t11, delta);
-      double t43 = t16 * t42;
-      double t44 = t41 * t43;
-      double t45 = Pu * t44;
-      double t46 = t45 * w;
-      double t47 = 1.0 / theta;
-      double t48 = std::log(t0);
-      double t49 = t1 * t48 + t12 * t42 - t26 * t37;
-      double t50 = t39 * t4;
-      double t51 = t45 * t50 * t9;
-      double t52 =
-        t47 * (t14 * t19 * t43 - t18 * t28 * t33 * t44 + t30 * t49 * t51);
-      double t53 = t32 * t50;
-      double t54 = 3 * t30;
-      double t55 = (Pw * Pw);
-      double t56 = 1.0 / t55;
-      double t57 = (w * w);
-      double t58 = std::pow(t2, -2 * delta);
-      double t59 = 1.0 / t57;
-      double t60 = (t9 * t9);
-      double t61 = (delta * delta);
-      double t62 = (theta * theta);
-      double t63 = t29 * t55;
-      double t64 = t62 * t63;
-      double t65 = 3 * theta;
-      double t66 = t5 * t65;
-      double t67 = delta * t66;
-      double t68 = t5 * t62;
-      double t69 = 3 * t68;
-      double t70 = t62 + 2 * t64 + t65 + t66 + t69 + 2;
-      double t71 = -3 * delta * t64 - delta * t69 + t61 * t64 - t67 + t70;
-      double t72 = 1.0 / t9;
-      double t73 = t10 * t72;
-      double t74 = t40 * t71;
-      double t75 = t73 * t74;
-      double t76 = 1.0 / t60;
-      double t77 = 11 * theta;
-      double t78 = (theta * theta * theta);
-      double t79 = 6 * t62;
-      double t80 = t63 * t78;
-      double t81 = (Pw * Pw * Pw);
-      double t82 = std::pow(t3, -3);
-      double t83 = 6 * t78 * t81 * t82;
-      double t84 = t47 * t49;
-      double t85 = t30 * t84;
-      double t86 = t56 * t58;
-      return Pv * t1 * (t2 * t2 * t2) * t4 * t46 * t86 * t9 *
-             (3 * Pu * t10 * t16 * t30 * t41 * t42 * t47 * t49 * t56 * t57 *
-                t58 * (-t31 * t59 * t60 - t33 * t59 * t71) +
-              Pu * t16 * t2 * t36 * t38 * t41 * t42 * w *
-                (-t10 * t35 * t71 * t76 +
-                 t25 * t73 * (t27 * t71 - t67 * t7 - t67 * t8 + t70)) -
-              t10 * (t11 * t11) * t14 * t22 / (t15 * t15) -
-              t10 * t45 * t57 * t85 * t86 *
-                (-t59 * (t71 * t71) * t76 +
-                 t59 * t72 *
-                   (18 * Pw * delta * t4 * t62 + 7 * Pw * delta * t4 * t78 +
-                    11 * Pw * delta * t4 * theta +
-                    (delta * delta * delta) * t78 * t81 * t82 +
-                    18 * delta * t29 * t55 * t62 +
-                    18 * delta * t29 * t55 * t78 +
-                    11 * delta * t78 * t81 * t82 - t5 * t77 - 7 * t5 * t78 -
-                    t61 * t63 * t79 - 6 * t61 * t80 - t61 * t83 - 12 * t64 -
-                    18 * t68 - t77 - t78 - t79 - 12 * t80 - t83 - 6)) -
-              t16 * t24 * (2 * Pu * delta * t17 * theta - t13 * t21 - t20) -
-              3 * t40 * t46 * (-t10 * t33 * t35 - t25 * t28 * t31 * t32) -
-              t52 * t53 * t54 - t52 * t75 +
-              (-t22 * t23 + t45 * t72 * t74 + t51 * t54) *
-                (3 * t10 * t2 * t28 * t4 + t10 * t34 * t72 +
-                 t10 * (delta * t48 + 1) - t14 * t24 - 3 * t53 * t85 -
-                 t75 * t84)) /
-             (t0 * u2);
+      double b_u = u1;
+      double b_v = u2;
+      double L_u = std::log(u1);
+      double L_v = std::log(u2);
+      double A_u = std::exp(-theta * L_u);
+      double A_v = std::exp(-theta * L_v);
+      double B_u = std::expm1(-theta * L_u);
+      double B_v = std::expm1(-theta * L_v);
+      double LB_u = std::log(B_u);
+      double LB_v = std::log(B_v);
+      double lsu = delta * LB_u;
+      double lsv = delta * LB_v;
+      double lsmax = std::fmax(lsu, lsv);
+      double LB_w =
+        (lsmax + std::log1p(std::exp(std::fmin(lsu, lsv) - lsmax))) / delta;
+      double B_w = std::exp(LB_w);
+      double A_w = 1.0 + B_w;
+      double L_w = -std::log1p(B_w) / theta;
+      double b_w = std::exp(L_w);
+      double t0 = std::pow(B_v, delta);
+      double t1 = 1.0 / B_w;
+      double t2 = A_w * t1;
+      double t3 = t2 * theta;
+      double t4 = theta + 1;
+      double t5 = -t3 + t4;
+      double t6 = delta * t3 + t5;
+      double t7 = -t6;
+      double t8 = 1.0 / b_u;
+      double t9 = 1.0 / B_u;
+      double t10 = A_u * t9;
+      double t11 = t10 * theta;
+      double t12 = -A_u * t9 * theta + t4;
+      double t13 = delta * t11 + t12;
+      double t14 = -t13 * t8;
+      double t15 = 1.0 / delta;
+      double t16 = LB_u * delta;
+      double t17 = t16 + 1;
+      double t18 = t15 * t17;
+      double t19 = 2 * delta;
+      double t20 = t15 * t8;
+      double t21 = 1.0 / b_w;
+      double t22 = LB_w * delta;
+      double t23 = t22 + 1;
+      double t24 = t15 * t23;
+      double t25 = -t19 * t3 - t22 * t6 - t5;
+      double t26 = std::pow(B_w, delta);
+      double t27 = B_w / (A_w * t26);
+      double t28 = std::pow(B_u, delta);
+      double t29 = t28 * t8;
+      double t30 = t10 * t29;
+      double t31 = b_w * t30;
+      double t32 = t27 * t31;
+      double t33 = t27 * t7;
+      double t34 = t15 * t33;
+      double t35 = 1.0 / theta;
+      double t36 = LB_u * t28 + LB_v * t0 - LB_w * t26;
+      double t37 = t30 * t33;
+      double t38 =
+        t35 * (A_u * t23 * t28 * t8 * t9 * theta - t11 * t17 * t29 - t36 * t37);
+      double t39 = (b_w * b_w);
+      double t40 = 1.0 / t39;
+      double t41 = (t7 * t7);
+      double t42 = (delta * delta);
+      double t43 = (theta * theta);
+      double t44 = (A_w * A_w);
+      double t45 = (B_w * B_w);
+      double t46 = 1.0 / t45;
+      double t47 = t44 * t46;
+      double t48 = t43 * t47;
+      double t49 = 3 * theta;
+      double t50 = t2 * t49;
+      double t51 = delta * t50;
+      double t52 = t2 * t43;
+      double t53 = 3 * t52;
+      double t54 = t43 + 2 * t48 + t49 - t50 - t53 + 2;
+      double t55 = -3 * delta * t48 + delta * t53 + t42 * t48 + t51 + t54;
+      double t56 = t35 * t36;
+      double t57 = 3 * t56;
+      double t58 = std::pow(B_w, -t19) * t45 / t44;
+      double t59 = t10 * t20 * t28 * t39 * t58;
+      double t60 = 1.0 / t7;
+      double t61 = t15 * t60;
+      double t62 = t27 * t55;
+      double t63 = t61 * t62;
+      double t64 = 1.0 / t41;
+      double t65 = t15 * t25;
+      double t66 = 11 * theta;
+      double t67 = (theta * theta * theta);
+      double t68 = 6 * t43;
+      double t69 = t47 * t67;
+      double t70 = (A_w * A_w * A_w);
+      double t71 = std::pow(B_w, -3);
+      double t72 = t67 * t70 * t71;
+      return -A_v * t0 * t31 * t58 * t7 *
+             (-t14 * t18 + t20 * (-t11 * t19 - t12 - t13 * t16) -
+              3 * t32 * (t15 * t21 * t25 - t21 * t24 * t7) +
+              t32 * (-t21 * t55 * t64 * t65 +
+                     t21 * t61 * (t22 * t55 + t5 * t51 + t51 * t6 + t54)) +
+              3 * t34 * t38 - t38 * t63 -
+              t56 * t59 *
+                (-t40 * (t55 * t55) * t64 +
+                 t40 * t60 *
+                   (18 * A_w * t1 * t43 + 7 * A_w * t1 * t67 +
+                    11 * A_w * t1 * theta - (delta * delta * delta) * t72 -
+                    delta * t2 * t66 - 7 * delta * t2 * t67 +
+                    18 * delta * t43 * t44 * t46 +
+                    18 * delta * t44 * t46 * t67 - 18 * delta * t52 -
+                    11 * delta * t72 - t42 * t47 * t68 +
+                    6 * t42 * t67 * t70 * t71 - 6 * t42 * t69 - 12 * t48 - t66 +
+                    6 * t67 * t70 * t71 - t67 - t68 - 12 * t69 - 6)) +
+              t57 * t59 * (-t40 * t41 + t40 * t55) +
+              (t14 + t30 * t60 * t62 - 3 * t37) *
+                (t15 * (LB_v * delta + 1) + t18 - 3 * t24 + t34 * t57 -
+                 t56 * t63 + t60 * t65)) /
+             (B_v * b_v);
     };
     return tools_eigen::binaryExpr_or_nan(u, parameters, f);
   } else if (deriv == "u1u1") {
@@ -1102,99 +1066,95 @@ Bb1Bicop::pdf_deriv2_raw(const Eigen::MatrixXd& u,
                 const double& u2,
                 const Eigen::Ref<const Eigen::VectorXd>& par) {
       double theta = std::fmax(par(0), 1e-10), delta = par(1);
-      double Pu = std::pow(u1, -theta), Pv = std::pow(u2, -theta);
-      double su = std::pow(Pu - 1.0, delta), sv = std::pow(Pv - 1.0, delta);
-      double w = std::pow(std::pow(su + sv, 1.0 / delta) + 1.0, -1.0 / theta);
-      double Pw = std::pow(w, -theta);
-      double t0 = Pv - 1;
-      double t1 = Pw - 1;
-      double t2 = std::pow(u1, -2);
-      double t3 = Pu - 1;
-      double t4 = (t3 * t3);
-      double t5 = -t3;
-      double t6 = std::pow(t5, -2);
-      double t7 = 1.0 / t5;
-      double t8 = Pu * t7;
-      double t9 = theta + 1;
-      double t10 = Pu * delta * t7 * theta - t8 * theta - t9;
+      double b_u = u1;
+      double b_v = u2;
+      double L_u = std::log(u1);
+      double L_v = std::log(u2);
+      double A_u = std::exp(-theta * L_u);
+      double A_v = std::exp(-theta * L_v);
+      double B_u = std::expm1(-theta * L_u);
+      double B_v = std::expm1(-theta * L_v);
+      double LB_u = std::log(B_u);
+      double LB_v = std::log(B_v);
+      double lsu = delta * LB_u;
+      double lsv = delta * LB_v;
+      double lsmax = std::fmax(lsu, lsv);
+      double LB_w =
+        (lsmax + std::log1p(std::exp(std::fmin(lsu, lsv) - lsmax))) / delta;
+      double B_w = std::exp(LB_w);
+      double A_w = 1.0 + B_w;
+      double L_w = -std::log1p(B_w) / theta;
+      double b_w = std::exp(L_w);
+      double t0 = 1.0 / B_w;
+      double t1 = A_w * t0;
+      double t2 = theta + 1;
+      double t3 = A_w * t0 * theta - delta * t1 * theta - t2;
+      double t4 = std::pow(b_u, -2);
+      double t5 = 1.0 / B_u;
+      double t6 = A_u * t5;
+      double t7 = delta * t6 * theta;
+      double t8 = A_u * t5 * theta - t2 - t7;
+      double t9 = 3 * theta;
+      double t10 = t6 * t9;
       double t11 = (theta * theta);
-      double t12 = 2 * t11;
-      double t13 = (Pu * Pu);
-      double t14 = t13 * t6;
-      double t15 = 3 * theta;
-      double t16 = t15 * t8;
-      double t17 = 3 * t11;
-      double t18 = t17 * t8;
-      double t19 = (delta * delta);
-      double t20 = t11 * t19;
-      double t21 = delta * t17;
-      double t22 = t11 + t15 + 2;
-      double t23 = t3 * t7;
-      double t24 = std::pow(t3, delta);
-      double t25 = std::pow(t1, -delta) / Pw;
-      double t26 = -t1;
-      double t27 = 1.0 / t26;
-      double t28 = Pw * t27;
-      double t29 = Pw * delta * t27 * theta - t28 * theta - t9;
-      double t30 = t27 * t29;
-      double t31 = t25 * t30;
-      double t32 = (t1 * t1);
-      double t33 = 1.0 / t4;
-      double t34 = 2 * delta;
-      double t35 = std::pow(t3, t34);
-      double t36 = (Pu * delta * t10 * t2 * t24 * t7 * theta -
-                    delta * t13 * t2 * t31 * t32 * t33 * t35 * theta) /
-                   (delta * theta);
-      double t37 = 3 * t32;
-      double t38 = t31 * t37;
-      double t39 = (w * w);
-      double t40 = 1.0 / t39;
-      double t41 = std::pow(t26, -2);
-      double t42 = (t29 * t29);
-      double t43 = (Pw * Pw);
-      double t44 = t41 * t43;
-      double t45 = t15 * t28;
-      double t46 = t17 * t28;
-      double t47 = -delta * t45 - delta * t46 + t12 * t44 + t20 * t44 -
-                   t21 * t44 + t22 + t45 + t46;
-      double t48 = t1 * t47;
-      double t49 = 1.0 / t43;
-      double t50 = std::pow(t1, -t34);
-      double t51 = t49 * t50;
-      double t52 = 1.0 / t29;
-      double t53 = t25 * t48 * t52;
-      double t54 = 1.0 / u1;
-      double t55 = Pu * t24 * t54 / t3;
-      double t56 = 11 * theta;
-      double t57 = (theta * theta * theta);
-      double t58 = 6 * t11;
-      double t59 = 12 * t44;
-      double t60 = 6 * t57;
-      double t61 = (Pw * Pw * Pw);
-      double t62 = std::pow(t26, -3);
-      double t63 = t60 * t61 * t62;
-      double t64 = t19 * t44;
-      return Pv * std::pow(t0, delta) * (t1 * t1 * t1) * t30 * t51 * t55 * w *
-             (-(t10 * t10) * t2 * t4 * t6 +
-              t13 * t2 * t32 * t33 * t35 * t39 * t49 * t50 *
-                (t40 * t52 *
-                   (18 * Pw * delta * t11 * t27 + 7 * Pw * delta * t27 * t57 +
-                    11 * Pw * delta * t27 * theta +
-                    (delta * delta * delta) * t57 * t61 * t62 +
-                    18 * delta * t11 * t41 * t43 +
-                    18 * delta * t41 * t43 * t57 +
-                    11 * delta * t57 * t61 * t62 - 18 * t11 * t28 - t11 * t59 -
-                    t19 * t63 - t28 * t56 - 7 * t28 * t57 - t56 - t57 * t59 -
-                    t57 - t58 * t64 - t58 - t60 * t64 - t63 - 6) -
-                 t40 * (t47 * t47) / t42) -
-              t13 * t2 * t33 * t35 * t37 * t39 * t51 *
-                (-t27 * t40 * t48 - t32 * t40 * t41 * t42) -
-              t2 * t23 *
-                (-delta * t16 - delta * t18 + t12 * t14 + t14 * t20 -
-                 t14 * t21 + t16 + t18 + t22) -
-              t36 * t38 - t36 * t53 +
-              std::pow(-t10 * t23 * t54 + t38 * t55 + t53 * t55, 2)) /
-             (t0 * u2);
+      double t12 = 3 * t11;
+      double t13 = t12 * t6;
+      double t14 = 2 * t11;
+      double t15 = (A_u * A_u) / (B_u * B_u);
+      double t16 = (delta * delta);
+      double t17 = t11 * t16;
+      double t18 = delta * t12;
+      double t19 = t11 + t9 + 2;
+      double t20 = B_w * std::pow(B_w, -delta) / A_w;
+      double t21 = t20 * t3;
+      double t22 = 3 * t21;
+      double t23 = std::pow(B_u, delta);
+      double t24 = 2 * delta;
+      double t25 = std::pow(B_u, t24) * t15 * t4;
+      double t26 =
+        (delta * t21 * t25 * theta - t23 * t4 * t7 * t8) / (delta * theta);
+      double t27 = (b_w * b_w);
+      double t28 = 1.0 / t27;
+      double t29 = (t3 * t3);
+      double t30 = t1 * t9;
+      double t31 = t1 * t12;
+      double t32 = (A_w * A_w);
+      double t33 = (B_w * B_w);
+      double t34 = 1.0 / t33;
+      double t35 = t32 * t34;
+      double t36 = delta * t30 + delta * t31 + t14 * t35 + t17 * t35 -
+                   t18 * t35 + t19 - t30 - t31;
+      double t37 = std::pow(B_w, -t24) * t33 / t32;
+      double t38 = t25 * t27 * t37;
+      double t39 = 1.0 / b_u;
+      double t40 = t23 * t39 * t6;
+      double t41 = 1.0 / t3;
+      double t42 = t20 * t36 * t41;
+      double t43 = 11 * theta;
+      double t44 = (theta * theta * theta);
+      double t45 = 6 * t11;
+      double t46 = 12 * t35;
+      double t47 = (A_w * A_w * A_w);
+      double t48 = std::pow(B_w, -3);
+      double t49 = t44 * t47 * t48;
+      double t50 = t16 * t35;
+      return -A_v * std::pow(B_v, delta) * b_w * t3 * t37 * t40 *
+             (t22 * t26 - t26 * t42 - 3 * t38 * (-t28 * t29 + t28 * t36) +
+              t38 * (t28 * t41 *
+                       (18 * A_w * t0 * t11 + 7 * A_w * t0 * t44 +
+                        11 * A_w * t0 * theta - (delta * delta * delta) * t49 -
+                        18 * delta * t1 * t11 - delta * t1 * t43 -
+                        7 * delta * t1 * t44 + 18 * delta * t11 * t32 * t34 +
+                        18 * delta * t32 * t34 * t44 - 11 * delta * t49 -
+                        t11 * t46 + 6 * t16 * t44 * t47 * t48 - t43 -
+                        t44 * t46 + 6 * t44 * t47 * t48 - 6 * t44 * t50 - t44 -
+                        t45 * t50 - t45 - 6) -
+                     t28 * (t36 * t36) / t29) -
+              t4 * (t8 * t8) +
+              t4 * (delta * t10 + delta * t13 - t10 - t13 + t14 * t15 +
+                    t15 * t17 - t15 * t18 + t19) +
+              std::pow(-t22 * t40 + t39 * t8 + t40 * t42, 2)) /
+             (B_v * b_v);
     };
     return tools_eigen::binaryExpr_or_nan(u, parameters, f);
   } else if (deriv == "u1u2") {
@@ -1202,80 +1162,86 @@ Bb1Bicop::pdf_deriv2_raw(const Eigen::MatrixXd& u,
                 const double& u2,
                 const Eigen::Ref<const Eigen::VectorXd>& par) {
       double theta = std::fmax(par(0), 1e-10), delta = par(1);
-      double Pu = std::pow(u1, -theta), Pv = std::pow(u2, -theta);
-      double su = std::pow(Pu - 1.0, delta), sv = std::pow(Pv - 1.0, delta);
-      double w = std::pow(std::pow(su + sv, 1.0 / delta) + 1.0, -1.0 / theta);
-      double Pw = std::pow(w, -theta);
-      double t0 = Pw - 1;
-      double t1 = -t0;
-      double t2 = std::pow(t1, -2);
-      double t3 = 1.0 / t1;
-      double t4 = Pw * t3;
-      double t5 = theta + 1;
-      double t6 = Pw * delta * t3 * theta - t4 * theta - t5;
-      double t7 = (t6 * t6);
-      double t8 = t2 * t7;
-      double t9 = 1.0 / u1;
-      double t10 = Pu - 1;
-      double t11 = Pu * std::pow(t10, delta) * t9 / t10;
-      double t12 = 1.0 / u2;
-      double t13 = Pv - 1;
-      double t14 = Pv * t12 * std::pow(t13, delta) / t13;
-      double t15 = 3 * t14;
-      double t16 = (Pw * Pw);
-      double t17 = std::pow(t0, -2 * delta) / t16;
+      double b_u = u1;
+      double b_v = u2;
+      double L_u = std::log(u1);
+      double L_v = std::log(u2);
+      double A_u = std::exp(-theta * L_u);
+      double A_v = std::exp(-theta * L_v);
+      double B_u = std::expm1(-theta * L_u);
+      double B_v = std::expm1(-theta * L_v);
+      double LB_u = std::log(B_u);
+      double LB_v = std::log(B_v);
+      double lsu = delta * LB_u;
+      double lsv = delta * LB_v;
+      double lsmax = std::fmax(lsu, lsv);
+      double LB_w =
+        (lsmax + std::log1p(std::exp(std::fmin(lsu, lsv) - lsmax))) / delta;
+      double B_w = std::exp(LB_w);
+      double A_w = 1.0 + B_w;
+      double L_w = -std::log1p(B_w) / theta;
+      double b_w = std::exp(L_w);
+      double t0 = 1.0 / B_w;
+      double t1 = A_w * t0;
+      double t2 = theta + 1;
+      double t3 = A_w * t0 * theta - delta * t1 * theta - t2;
+      double t4 = (t3 * t3);
+      double t5 = 1.0 / b_u;
+      double t6 = 1.0 / B_u;
+      double t7 = A_u * t6;
+      double t8 = std::pow(B_u, delta) * t5 * t7;
+      double t9 = 3 * t8;
+      double t10 = (A_w * A_w);
+      double t11 = (B_w * B_w);
+      double t12 = 1.0 / b_v;
+      double t13 = 1.0 / B_v;
+      double t14 = A_v * t13;
+      double t15 = std::pow(B_v, delta) * t12 * t14;
+      double t16 = std::pow(B_w, -2 * delta) * t11 * t15 / t10;
+      double t17 = t16 * t9;
       double t18 = 3 * theta;
       double t19 = (theta * theta);
-      double t20 = t18 * t4;
-      double t21 = t19 * t4;
+      double t20 = t1 * t18;
+      double t21 = t1 * t19;
       double t22 = 3 * t21;
-      double t23 = t16 * t2;
-      double t24 = t19 * t23;
-      double t25 = (delta * delta);
-      double t26 = -delta * t20 - delta * t22 - 3 * delta * t24 + t18 + t19 +
-                   t20 + t22 + t24 * t25 + 2 * t24 + 2;
-      double t27 = t14 * t17;
-      double t28 = (t0 * t0 * t0) * t11 * t27;
-      double t29 = (w * w);
+      double t23 = 1.0 / t11;
+      double t24 = t10 * t23;
+      double t25 = t19 * t24;
+      double t26 = (delta * delta);
+      double t27 = delta * t20 + delta * t22 - 3 * delta * t25 + t18 + t19 -
+                   t20 - t22 + t25 * t26 + 2 * t25 + 2;
+      double t28 = t27 * t8;
+      double t29 = (b_w * b_w);
       double t30 = 1.0 / t29;
-      double t31 = (t0 * t0);
-      double t32 = t0 * t26;
-      double t33 = t11 * t31;
-      double t34 = 3 * t33;
-      double t35 = t27 * t29;
-      double t36 = 1.0 / t6;
-      double t37 = 11 * theta;
-      double t38 = (theta * theta * theta);
-      double t39 = 6 * t19;
-      double t40 = t23 * t38;
-      double t41 = (Pw * Pw * Pw);
-      double t42 = std::pow(t1, -3);
-      double t43 = 6 * t38 * t41 * t42;
-      double t44 = -1 / t10;
-      double t45 = std::pow(t0, -delta) / Pw;
-      double t46 = t3 * t6;
-      double t47 = t45 * t46;
-      double t48 = t32 * t36 * t45;
-      double t49 = -1 / t13;
-      return t28 * t46 * w *
-             ((t0 * t0 * t0 * t0) * t11 * t15 * t17 * t8 + t26 * t28 * t3 +
-              t33 * t35 *
-                (-(t26 * t26) * t30 / t7 +
-                 t30 * t36 *
-                   (18 * Pw * delta * t19 * t3 + 7 * Pw * delta * t3 * t38 +
-                    11 * Pw * delta * t3 * theta +
-                    (delta * delta * delta) * t38 * t41 * t42 +
-                    18 * delta * t16 * t19 * t2 + 18 * delta * t16 * t2 * t38 +
-                    11 * delta * t38 * t41 * t42 - 18 * t21 - t23 * t25 * t39 -
-                    12 * t24 - 6 * t25 * t40 - t25 * t43 - t37 * t4 - t37 -
-                    7 * t38 * t4 - t38 - t39 - 12 * t40 - t43 - 6)) -
-              t34 * t35 * (-t3 * t30 * t32 - t30 * t31 * t8) +
-              (-t10 * t44 * t9 *
-                 (Pu * delta * t44 * theta - Pu * t44 * theta - t5) +
-               t11 * t48 + t34 * t47) *
-                (-t12 * t13 * t49 *
-                   (Pv * delta * t49 * theta - Pv * t49 * theta - t5) +
-                 t14 * t48 + t15 * t31 * t47));
+      double t31 = 1.0 / t3;
+      double t32 = 11 * theta;
+      double t33 = (theta * theta * theta);
+      double t34 = 6 * t19;
+      double t35 = t24 * t33;
+      double t36 = (A_w * A_w * A_w);
+      double t37 = std::pow(B_w, -3);
+      double t38 = t33 * t36 * t37;
+      double t39 = t16 * t8;
+      double t40 = B_w * std::pow(B_w, -delta) / A_w;
+      double t41 = t3 * t40;
+      double t42 = t31 * t40;
+      return -b_w * t3 * t39 *
+             (-t16 * t28 - t17 * t29 * (t27 * t30 - t30 * t4) + t17 * t4 +
+              t29 * t39 *
+                (-(t27 * t27) * t30 / t4 +
+                 t30 * t31 *
+                   (18 * A_w * t0 * t19 + 7 * A_w * t0 * t33 +
+                    11 * A_w * t0 * theta - (delta * delta * delta) * t38 -
+                    delta * t1 * t32 - 7 * delta * t1 * t33 +
+                    18 * delta * t10 * t19 * t23 +
+                    18 * delta * t10 * t23 * t33 - 18 * delta * t21 -
+                    11 * delta * t38 - t24 * t26 * t34 - 12 * t25 +
+                    6 * t26 * t33 * t36 * t37 - 6 * t26 * t35 - t32 +
+                    6 * t33 * t36 * t37 - t33 - t34 - 12 * t35 - 6)) +
+              (t12 * (A_v * t13 * theta - delta * t14 * theta - t2) +
+               t15 * t27 * t42 - 3 * t15 * t41) *
+                (t28 * t42 - t41 * t9 +
+                 t5 * (A_u * t6 * theta - delta * t7 * theta - t2)));
     };
     return tools_eigen::binaryExpr_or_nan(u, parameters, f);
   }
@@ -1292,34 +1258,42 @@ Bb1Bicop::hfunc1_deriv_raw(const Eigen::MatrixXd& u,
                 const double& u2,
                 const Eigen::Ref<const Eigen::VectorXd>& par) {
       double theta = std::fmax(par(0), 1e-10), delta = par(1);
-      double Pu = std::pow(u1, -theta), Pv = std::pow(u2, -theta);
-      double su = std::pow(Pu - 1.0, delta), sv = std::pow(Pv - 1.0, delta);
-      double w = std::pow(std::pow(su + sv, 1.0 / delta) + 1.0, -1.0 / theta);
-      double Pw = std::pow(w, -theta);
-      double t0 = Pw - 1;
-      double t1 = 1.0 / theta;
-      double t2 = Pu - 1;
-      double t3 = -1 / t2;
-      double t4 = std::log(u1);
-      double t5 = t4 * theta;
-      double t6 = Pu * t3 * t5;
-      double t7 = -1 / t0;
-      double t8 = std::log(w);
-      double t9 = t8 * theta;
-      double t10 = Pw * t7;
-      double t11 = t10 * t9;
-      double t12 = Pu * std::pow(t2, delta) / t2;
-      double t13 = Pv - 1;
-      double t14 = std::pow(t0, delta);
-      double t15 = 1 / (Pw * t14);
-      return t0 * t12 * t15 * w *
-             (t0 * t1 * t7 * (delta * t11 - t11 - t9 + 1) -
-              t1 * t2 * t3 * (delta * t6 - t5 - t6 + 1) -
-              (t0 * t0) * t1 * t15 * t7 *
-                (-Pv * delta * std::pow(t13, delta) * std::log(u2) / t13 +
-                 Pw * delta * t14 * t8 / t0 - delta * t12 * t4) *
-                (Pw * delta * t7 * theta - t10 * theta - theta - 1) / delta) /
-             u1;
+      double b_u = u1;
+      double L_u = std::log(u1);
+      double L_v = std::log(u2);
+      double A_u = std::exp(-theta * L_u);
+      double A_v = std::exp(-theta * L_v);
+      double B_u = std::expm1(-theta * L_u);
+      double B_v = std::expm1(-theta * L_v);
+      double LB_u = std::log(B_u);
+      double LB_v = std::log(B_v);
+      double lsu = delta * LB_u;
+      double lsv = delta * LB_v;
+      double lsmax = std::fmax(lsu, lsv);
+      double LB_w =
+        (lsmax + std::log1p(std::exp(std::fmin(lsu, lsv) - lsmax))) / delta;
+      double B_w = std::exp(LB_w);
+      double A_w = 1.0 + B_w;
+      double L_w = -std::log1p(B_w) / theta;
+      double b_w = std::exp(L_w);
+      double t0 = 1.0 / theta;
+      double t1 = L_u * theta;
+      double t2 = 1.0 / B_u;
+      double t3 = A_u * t2;
+      double t4 = L_w * theta;
+      double t5 = 1.0 / B_w;
+      double t6 = A_w * t5;
+      double t7 = std::pow(B_u, delta) * t3;
+      double t8 = std::pow(B_w, delta);
+      double t9 = B_w / (A_w * t8);
+      return b_w * t7 * t9 *
+             (t0 * (A_u * L_u * t2 * theta - delta * t1 * t3 - t1 + 1) -
+              t0 * (A_w * L_w * t5 * theta - delta * t4 * t6 - t4 + 1) +
+              t0 * t9 *
+                (-A_v * std::pow(B_v, delta) * L_v * delta / B_v +
+                 A_w * L_w * delta * t5 * t8 - L_u * delta * t7) *
+                (A_w * t5 * theta - delta * t6 * theta - theta - 1) / delta) /
+             b_u;
     };
     return tools_eigen::binaryExpr_or_nan(u, parameters, f);
   } else if (deriv == "par2") {
@@ -1327,27 +1301,34 @@ Bb1Bicop::hfunc1_deriv_raw(const Eigen::MatrixXd& u,
                 const double& u2,
                 const Eigen::Ref<const Eigen::VectorXd>& par) {
       double theta = std::fmax(par(0), 1e-10), delta = par(1);
-      double Pu = std::pow(u1, -theta), Pv = std::pow(u2, -theta);
-      double su = std::pow(Pu - 1.0, delta), sv = std::pow(Pv - 1.0, delta);
-      double w = std::pow(std::pow(su + sv, 1.0 / delta) + 1.0, -1.0 / theta);
-      double Pw = std::pow(w, -theta);
-      double t0 = Pu - 1;
-      double t1 = std::pow(t0, delta);
-      double t2 = Pw - 1;
-      double t3 = 1.0 / delta;
-      double t4 = std::log(t0);
-      double t5 = -1 / t2;
-      double t6 = std::log(t2);
-      double t7 = Pv - 1;
-      double t8 = std::pow(t2, delta);
-      double t9 = 1 / (Pw * t8);
-      return Pu * t1 * t2 * t9 * w *
-             (-(t2 * t2) * t3 * t5 * t9 *
-                (t1 * t4 - t6 * t8 + std::pow(t7, delta) * std::log(t7)) *
-                (Pw * delta * t5 * theta - Pw * t5 * theta - theta - 1) /
+      double b_u = u1;
+      double L_u = std::log(u1);
+      double L_v = std::log(u2);
+      double A_u = std::exp(-theta * L_u);
+      double B_u = std::expm1(-theta * L_u);
+      double B_v = std::expm1(-theta * L_v);
+      double LB_u = std::log(B_u);
+      double LB_v = std::log(B_v);
+      double lsu = delta * LB_u;
+      double lsv = delta * LB_v;
+      double lsmax = std::fmax(lsu, lsv);
+      double LB_w =
+        (lsmax + std::log1p(std::exp(std::fmin(lsu, lsv) - lsmax))) / delta;
+      double B_w = std::exp(LB_w);
+      double A_w = 1.0 + B_w;
+      double L_w = -std::log1p(B_w) / theta;
+      double b_w = std::exp(L_w);
+      double t0 = std::pow(B_u, delta);
+      double t1 = 1.0 / delta;
+      double t2 = std::pow(B_w, delta);
+      double t3 = 1.0 / B_w;
+      double t4 = B_w / (A_w * t2);
+      return A_u * b_w * t0 * t4 *
+             (t1 * t4 * (std::pow(B_v, delta) * LB_v + LB_u * t0 - LB_w * t2) *
+                (-A_w * delta * t3 * theta + A_w * t3 * theta - theta - 1) /
                 theta +
-              t2 * t3 * t5 * (delta * t6 + 1) + t3 * (delta * t4 + 1)) /
-             (t0 * u1);
+              t1 * (LB_u * delta + 1) - t1 * (LB_w * delta + 1)) /
+             (B_u * b_u);
     };
     return tools_eigen::binaryExpr_or_nan(u, parameters, f);
   } else if (deriv == "u1") {
@@ -1355,22 +1336,33 @@ Bb1Bicop::hfunc1_deriv_raw(const Eigen::MatrixXd& u,
                 const double& u2,
                 const Eigen::Ref<const Eigen::VectorXd>& par) {
       double theta = std::fmax(par(0), 1e-10), delta = par(1);
-      double Pu = std::pow(u1, -theta), Pv = std::pow(u2, -theta);
-      double su = std::pow(Pu - 1.0, delta), sv = std::pow(Pv - 1.0, delta);
-      double w = std::pow(std::pow(su + sv, 1.0 / delta) + 1.0, -1.0 / theta);
-      double Pw = std::pow(w, -theta);
-      double t0 = Pw - 1;
-      double t1 = 1.0 / u1;
-      double t2 = Pu - 1;
-      double t3 = -1 / t2;
-      double t4 = theta + 1;
-      double t5 = -1 / t0;
-      double t6 =
-        Pu * std::pow(t0, -delta) * t1 * std::pow(t2, delta) / (Pw * t2);
-      return t0 * t6 * w *
-             ((t0 * t0) * t5 * t6 *
-                (Pw * delta * t5 * theta - Pw * t5 * theta - t4) -
-              t1 * t2 * t3 * (Pu * delta * t3 * theta - Pu * t3 * theta - t4));
+      double b_u = u1;
+      double L_u = std::log(u1);
+      double L_v = std::log(u2);
+      double A_u = std::exp(-theta * L_u);
+      double B_u = std::expm1(-theta * L_u);
+      double B_v = std::expm1(-theta * L_v);
+      double LB_u = std::log(B_u);
+      double LB_v = std::log(B_v);
+      double lsu = delta * LB_u;
+      double lsv = delta * LB_v;
+      double lsmax = std::fmax(lsu, lsv);
+      double LB_w =
+        (lsmax + std::log1p(std::exp(std::fmin(lsu, lsv) - lsmax))) / delta;
+      double B_w = std::exp(LB_w);
+      double A_w = 1.0 + B_w;
+      double L_w = -std::log1p(B_w) / theta;
+      double b_w = std::exp(L_w);
+      double t0 = 1.0 / b_u;
+      double t1 = 1.0 / B_u;
+      double t2 = A_u * t1;
+      double t3 = theta + 1;
+      double t4 = 1.0 / B_w;
+      double t5 =
+        std::pow(B_u, delta) * B_w * std::pow(B_w, -delta) * t0 * t2 / A_w;
+      return b_w * t5 *
+             (t0 * (A_u * t1 * theta - delta * t2 * theta - t3) -
+              t5 * (-A_w * delta * t4 * theta + A_w * t4 * theta - t3));
     };
     return tools_eigen::binaryExpr_or_nan(u, parameters, f);
   }
@@ -1387,105 +1379,104 @@ Bb1Bicop::hfunc1_deriv2_raw(const Eigen::MatrixXd& u,
                 const double& u2,
                 const Eigen::Ref<const Eigen::VectorXd>& par) {
       double theta = std::fmax(par(0), 1e-10), delta = par(1);
-      double Pu = std::pow(u1, -theta), Pv = std::pow(u2, -theta);
-      double su = std::pow(Pu - 1.0, delta), sv = std::pow(Pv - 1.0, delta);
-      double w = std::pow(std::pow(su + sv, 1.0 / delta) + 1.0, -1.0 / theta);
-      double Pw = std::pow(w, -theta);
-      double t0 = (theta * theta);
-      double t1 = 1.0 / t0;
-      double t2 = std::log(w);
-      double t3 = t2 * theta;
-      double t4 = Pw - 1;
-      double t5 = -t4;
-      double t6 = 1.0 / t5;
-      double t7 = Pw * t6;
-      double t8 = t3 * t7;
-      double t9 = delta * t7;
-      double t10 = t3 * t9;
-      double t11 = t10 - t3 - t8 + 1;
-      double t12 = std::pow(t5, -2);
-      double t13 = (t4 * t4);
-      double t14 = t12 * t13;
-      double t15 = Pu - 1;
-      double t16 = -t15;
-      double t17 = std::pow(t16, -2);
-      double t18 = std::log(u1);
-      double t19 = t18 * theta;
-      double t20 = 1.0 / t16;
-      double t21 = Pu * t20;
-      double t22 = t19 * t21;
-      double t23 = delta * t21;
-      double t24 = t19 * t23;
-      double t25 = -t19 - t22 + t24 + 1;
-      double t26 = 2 * delta;
-      double t27 = t26 * t7;
-      double t28 = (Pw * Pw);
-      double t29 = t12 * t28;
-      double t30 = t29 * t3;
-      double t31 = 3 * delta;
-      double t32 = (delta * delta);
-      double t33 = 1.0 / theta;
-      double t34 = t4 * t6;
-      double t35 = t33 * t34;
-      double t36 = (Pu * Pu) * t17 * t19;
-      double t37 = t15 * t20 * t33;
-      double t38 = std::pow(t15, delta);
-      double t39 = Pu * t38 / t15;
-      double t40 = std::log(u2);
-      double t41 = Pv - 1;
-      double t42 = std::pow(t41, delta);
-      double t43 = std::pow(t4, delta);
-      double t44 = -Pv * delta * t40 * t42 / t41 + Pw * delta * t2 * t43 / t4 -
-                   delta * t18 * t39;
-      double t45 = theta + 1;
-      double t46 = -Pw * delta * t6 * theta + t45 + t7 * theta;
-      double t47 = -t46;
-      double t48 = 1 / (Pw * t43);
-      double t49 = t33 * t48 / delta;
-      double t50 = t13 * t47 * t49 * t6;
-      double t51 = (w * w);
-      double t52 = (t44 * t44);
-      double t53 = 1.0 / t51;
-      double t54 = 3 * theta;
-      double t55 = 3 * t0;
-      double t56 = t0 * t29;
-      double t57 = 1.0 / w;
-      double t58 = t11 * t33;
-      double t59 = 2 * theta;
-      double t60 = t59 * t7;
-      double t61 = 2 * t44;
-      double t62 = t4 * w;
-      double t63 = -1 / t41;
-      double t64 = Pv * t63;
-      return t39 * t48 * t62 *
-             (t1 * (t11 * t11) * t14 -
-              t1 * t13 * std::pow(t4, -t26) * t51 * t52 *
-                (-t14 * (t47 * t47) * t53 -
-                 t34 * t53 *
-                   (t0 - t31 * t56 + t32 * t56 + t54 * t7 - t54 * t9 + t54 +
-                    t55 * t7 - t55 * t9 + 2 * t56 + 2)) /
-                (t28 * t32) -
-              t1 * (t15 * t15) * t17 * (t25 * t25) -
-              t18 * t37 *
-                (t19 + t21 * t26 - 2 * t21 + 3 * t22 - 3 * t24 - t31 * t36 +
-                 t32 * t36 + 2 * t36 - 2) +
-              t2 * t35 *
-                (-3 * t10 + t27 + t3 - t30 * t31 + t30 * t32 + 2 * t30 -
-                 2 * t7 + 3 * t8 - 2) +
-              t49 * t61 * t62 *
-                (-t14 * t47 * t57 * t58 -
-                 t35 * t57 *
-                   (2 * Pw * delta * t6 * theta + 2 * Pw * t0 * t2 * t6 +
-                    Pw * t2 * t6 * theta * (t45 + t60) - t0 * t2 * t27 -
-                    t10 * t46 - t2 * t26 * t56 + t2 * t45 * theta - t59 - t60 -
-                    1)) -
-              t50 * (delta * (t40 * t40) * t42 * t64 *
-                       (Pv * delta * t63 - t64 - 1) +
-                     (t18 * t18) * t23 * t38 * (Pu * delta * t20 - t21 - 1) -
-                     (t2 * t2) * t43 * t9 * (Pw * delta * t6 - t7 - 1) +
-                     t34 * t58 * t61 - t50 * t52) +
-              std::pow(t11 * t33 * t4 * t6 - t25 * t37 - t44 * t50, 2)) /
-             u1;
+      double b_u = u1;
+      double L_u = std::log(u1);
+      double L_v = std::log(u2);
+      double A_u = std::exp(-theta * L_u);
+      double A_v = std::exp(-theta * L_v);
+      double B_u = std::expm1(-theta * L_u);
+      double B_v = std::expm1(-theta * L_v);
+      double LB_u = std::log(B_u);
+      double LB_v = std::log(B_v);
+      double lsu = delta * LB_u;
+      double lsv = delta * LB_v;
+      double lsmax = std::fmax(lsu, lsv);
+      double LB_w =
+        (lsmax + std::log1p(std::exp(std::fmin(lsu, lsv) - lsmax))) / delta;
+      double B_w = std::exp(LB_w);
+      double A_w = 1.0 + B_w;
+      double L_w = -std::log1p(B_w) / theta;
+      double b_w = std::exp(L_w);
+      double t0 = std::pow(B_u, delta);
+      double t1 = (theta * theta);
+      double t2 = 1.0 / t1;
+      double t3 = L_w * theta;
+      double t4 = 1.0 / B_w;
+      double t5 = A_w * t4;
+      double t6 = delta * t5;
+      double t7 = t3 * t6;
+      double t8 = A_w * L_w * t4 * theta - t3 - t7 + 1;
+      double t9 = L_u * theta;
+      double t10 = 1.0 / B_u;
+      double t11 = A_u * t10;
+      double t12 = delta * t11;
+      double t13 = t12 * t9;
+      double t14 = A_u * L_u * t10 * theta - t13 - t9 + 1;
+      double t15 = 1.0 / theta;
+      double t16 = 2 * delta;
+      double t17 = (A_u * A_u) * t9 / (B_u * B_u);
+      double t18 = 3 * delta;
+      double t19 = (delta * delta);
+      double t20 = 2 * t5;
+      double t21 = t3 * t5;
+      double t22 = (A_w * A_w);
+      double t23 = (B_w * B_w);
+      double t24 = t22 / t23;
+      double t25 = t24 * t3;
+      double t26 = t15 * t8;
+      double t27 = t0 * t12;
+      double t28 = 1.0 / B_v;
+      double t29 = A_v * delta * t28;
+      double t30 = std::pow(B_v, delta) * t29;
+      double t31 = std::pow(B_w, delta);
+      double t32 = A_w * L_w * delta * t31 * t4 - L_u * t27 - L_v * t30;
+      double t33 = t5 * theta;
+      double t34 = theta + 1;
+      double t35 = -A_w * t4 * theta + delta * t33 + t34;
+      double t36 = -t35;
+      double t37 = 1.0 / delta;
+      double t38 = 1.0 / A_w;
+      double t39 = 1.0 / t31;
+      double t40 = B_w * t38 * t39;
+      double t41 = t15 * t37 * t40;
+      double t42 = t36 * t41;
+      double t43 = (b_w * b_w);
+      double t44 = (t32 * t32);
+      double t45 = 1.0 / t43;
+      double t46 = 3 * theta;
+      double t47 = 3 * t1;
+      double t48 = t1 * t24;
+      double t49 = 1.0 / b_w;
+      double t50 = 2 * theta;
+      double t51 = -t5 * t50;
+      double t52 = 2 * t32;
+      return b_w * t0 * t11 * t40 *
+             (L_u * t15 *
+                (-t11 * t16 - 3 * t11 * t9 + 2 * t11 + 3 * t13 - t17 * t18 +
+                 t17 * t19 + 2 * t17 + t9 - 2) -
+              L_w * t15 *
+                (-t16 * t5 - t18 * t25 + t19 * t25 + t20 - 3 * t21 + 2 * t25 +
+                 t3 + 3 * t7 - 2) +
+              b_w * t41 * t52 *
+                (t15 * t49 *
+                   (2 * A_w * L_w * delta * t1 * t4 +
+                    A_w * L_w * delta * t35 * t4 * theta - L_w * t1 * t20 -
+                    L_w * t16 * t48 + L_w * t34 * theta - t16 * t33 -
+                    t21 * (t34 + t51) - t50 - t51 - 1) -
+                 t26 * t36 * t49) -
+              (t14 * t14) * t2 + t2 * (t8 * t8) +
+              t42 *
+                (A_w * (L_w * L_w) * delta * t31 * t4 * (A_w * t4 - t6 - 1) +
+                 B_w * t15 * t36 * t37 * t38 * t39 * t44 -
+                 (L_u * L_u) * t27 * (A_u * t10 - t12 - 1) -
+                 (L_v * L_v) * t30 * (A_v * t28 - t29 - 1) - t26 * t52) +
+              std::pow(t14 * t15 - t26 + t32 * t42, 2) -
+              std::pow(B_w, -t16) * t2 * t23 * t43 * t44 *
+                (-(t36 * t36) * t45 +
+                 t45 * (-delta * t24 * t47 + t1 + t19 * t48 - t46 * t5 +
+                        t46 * t6 + t46 - t47 * t5 + t47 * t6 + 2 * t48 + 2)) /
+                (t19 * t22)) /
+             b_u;
     };
     return tools_eigen::binaryExpr_or_nan(u, parameters, f);
   } else if (deriv == "par1par2") {
@@ -1493,116 +1484,105 @@ Bb1Bicop::hfunc1_deriv2_raw(const Eigen::MatrixXd& u,
                 const double& u2,
                 const Eigen::Ref<const Eigen::VectorXd>& par) {
       double theta = std::fmax(par(0), 1e-10), delta = par(1);
-      double Pu = std::pow(u1, -theta), Pv = std::pow(u2, -theta);
-      double su = std::pow(Pu - 1.0, delta), sv = std::pow(Pv - 1.0, delta);
-      double w = std::pow(std::pow(su + sv, 1.0 / delta) + 1.0, -1.0 / theta);
-      double Pw = std::pow(w, -theta);
-      double t0 = Pu - 1;
-      double t1 = std::pow(t0, delta);
-      double t2 = 1.0 / delta;
-      double t3 = Pw - 1;
-      double t4 = std::log(t3);
-      double t5 = delta * t4;
-      double t6 = t5 + 1;
-      double t7 = t2 * t6;
-      double t8 = -t3;
-      double t9 = std::pow(t8, -2);
-      double t10 = (t3 * t3);
-      double t11 = t10 * t9;
-      double t12 = t11 * t7;
-      double t13 = 1.0 / theta;
-      double t14 = std::log(w);
-      double t15 = t14 * theta;
-      double t16 = 1.0 / t8;
-      double t17 = Pw * t16;
-      double t18 = t15 * t17;
-      double t19 = delta * t18;
-      double t20 = -t15 - t18;
-      double t21 = t19 + t20 + 1;
-      double t22 = t13 * t21;
-      double t23 = std::log(u1);
-      double t24 = t23 * theta;
-      double t25 = -t0;
-      double t26 = 1.0 / t25;
-      double t27 = Pu * t26;
-      double t28 = t24 * t27;
-      double t29 = -t24 - t28;
-      double t30 = delta * t28 + t29 + 1;
-      double t31 = std::log(t0);
-      double t32 = delta * t31;
-      double t33 = t32 + 1;
-      double t34 = t2 * t33;
-      double t35 = 2 * delta;
-      double t36 = (delta * delta);
-      double t37 = t16 * t3;
-      double t38 = t13 * t37;
-      double t39 = t0 * t26;
-      double t40 = t13 * t39;
-      double t41 = t1 * t23;
-      double t42 = Pu / t0;
-      double t43 = Pv - 1;
-      double t44 = std::pow(t43, delta);
-      double t45 = Pv * t44 * std::log(u2);
-      double t46 = std::pow(t3, delta);
-      double t47 =
-        Pw * delta * t14 * t46 / t3 - delta * t41 * t42 - delta * t45 / t43;
-      double t48 = 1.0 / w;
-      double t49 = theta + 1;
-      double t50 = t17 * theta + t49;
-      double t51 = -Pw * delta * t16 * theta + t50;
-      double t52 = -t51;
-      double t53 = t48 * t52;
-      double t54 = -2 * Pw * delta * t16 * theta;
-      double t55 = 1 / (Pw * t46);
-      double t56 = t13 * t2 * t55;
-      double t57 = t3 * w;
-      double t58 = t56 * t57;
-      double t59 = (Pw * Pw);
-      double t60 = (theta * theta);
-      double t61 = (w * w);
-      double t62 = 1.0 / t61;
-      double t63 = 3 * theta;
-      double t64 = t17 * t63;
-      double t65 = 3 * t60;
-      double t66 = t17 * t65;
-      double t67 = t59 * t9;
-      double t68 = t60 * t67;
-      double t69 = std::log(t43);
-      double t70 = t1 * t31 - t4 * t46 + t44 * t69;
-      double t71 = t10 * t70;
-      double t72 = 2 * theta;
-      double t73 = t17 * t72;
-      double t74 = t16 * t52 * t56;
-      double t75 = t71 * t74;
-      double t76 = t10 * t74;
-      return t1 * t42 * t55 * t57 *
-             (-(t0 * t0) * t13 * t30 * t34 / (t25 * t25) + t12 * t22 +
-              t2 * t38 *
-                (-t15 * t5 + t18 * t35 + t18 * t36 * t4 - t18 * t5 + t20 + t6) -
-              t2 * t40 *
-                (-t24 * t32 + t28 * t31 * t36 - t28 * t32 + t28 * t35 + t29 +
-                 t33) +
-              t47 * t58 *
-                (-t12 * t53 - t2 * t37 * t48 * (-t5 * t51 - t50 - t54)) +
-              t58 * t70 *
-                (-t11 * t22 * t53 -
-                 t38 * t48 *
-                   (2 * Pw * t14 * t16 * t60 +
-                    Pw * t14 * t16 * theta * (t49 + t73) -
-                    t14 * t17 * t35 * t60 - t14 * t35 * t68 +
-                    t14 * t49 * theta - t19 * t51 - t54 - t72 - t73 - 1)) -
-              t76 *
-                (-t14 * t17 * t46 * t6 + t21 * t38 * t70 + t27 * t33 * t41 +
-                 t37 * t47 * t7 - t47 * t75 - t45 * (delta * t69 + 1) / t43) +
-              (t13 * t16 * t21 * t3 - t30 * t40 - t47 * t76) *
-                (t16 * t2 * t3 * t6 - t34 * t39 - t75) -
-              std::pow(t3, -t35) * t47 * t61 * t71 *
-                (-t11 * (t52 * t52) * t62 -
-                 t37 * t62 *
-                   (-delta * t64 - delta * t65 * t67 - delta * t66 + t36 * t68 +
-                    2 * t60 * t67 + t60 + t63 + t64 + t66 + 2)) /
-                (t36 * t59 * t60)) /
-             u1;
+      double b_u = u1;
+      double L_u = std::log(u1);
+      double L_v = std::log(u2);
+      double A_u = std::exp(-theta * L_u);
+      double A_v = std::exp(-theta * L_v);
+      double B_u = std::expm1(-theta * L_u);
+      double B_v = std::expm1(-theta * L_v);
+      double LB_u = std::log(B_u);
+      double LB_v = std::log(B_v);
+      double lsu = delta * LB_u;
+      double lsv = delta * LB_v;
+      double lsmax = std::fmax(lsu, lsv);
+      double LB_w =
+        (lsmax + std::log1p(std::exp(std::fmin(lsu, lsv) - lsmax))) / delta;
+      double B_w = std::exp(LB_w);
+      double A_w = 1.0 + B_w;
+      double L_w = -std::log1p(B_w) / theta;
+      double b_w = std::exp(L_w);
+      double t0 = 1.0 / delta;
+      double t1 = LB_w * delta;
+      double t2 = t1 + 1;
+      double t3 = t0 * t2;
+      double t4 = 1.0 / theta;
+      double t5 = L_w * theta;
+      double t6 = 1.0 / B_w;
+      double t7 = A_w * t6;
+      double t8 = t5 * t7;
+      double t9 = -A_w * L_w * t6 * theta + t5 - 1;
+      double t10 = t4 * (-delta * t8 - t9);
+      double t11 = LB_u * delta;
+      double t12 = t11 + 1;
+      double t13 = t0 * t12;
+      double t14 = L_u * theta;
+      double t15 = 1.0 / B_u;
+      double t16 = A_u * t15;
+      double t17 = t14 * t16;
+      double t18 = -A_u * L_u * t15 * theta + t14 - 1;
+      double t19 = t4 * (-delta * t17 - t18);
+      double t20 = 2 * delta;
+      double t21 = (delta * delta);
+      double t22 = t0 * t4;
+      double t23 = std::pow(B_u, delta);
+      double t24 = t16 * t23;
+      double t25 = L_u * t24;
+      double t26 = std::pow(B_v, delta);
+      double t27 = A_v * L_v * t26 / B_v;
+      double t28 = std::pow(B_w, delta);
+      double t29 = A_w * L_w * delta * t28 * t6 - delta * t25 - delta * t27;
+      double t30 = 1.0 / b_w;
+      double t31 = theta + 1;
+      double t32 = -A_w * t6 * theta + t31;
+      double t33 = delta * t7 * theta + t32;
+      double t34 = -t33;
+      double t35 = t30 * t34;
+      double t36 = 2 * theta;
+      double t37 = t36 * t7;
+      double t38 = delta * t37;
+      double t39 = 1.0 / A_w;
+      double t40 = 1.0 / t28;
+      double t41 = B_w * t39 * t40;
+      double t42 = t22 * t41;
+      double t43 = b_w * t42;
+      double t44 = (A_w * A_w);
+      double t45 = (B_w * B_w);
+      double t46 = (b_w * b_w);
+      double t47 = (theta * theta);
+      double t48 = LB_u * t23 + LB_v * t26 - LB_w * t28;
+      double t49 = 1.0 / t46;
+      double t50 = 3 * theta;
+      double t51 = t50 * t7;
+      double t52 = t47 * t7;
+      double t53 = 3 * t52;
+      double t54 = t44 * t47 / t45;
+      double t55 = -t37;
+      double t56 = t34 * t42;
+      return b_w * t24 * t41 *
+             (t10 * t3 - t13 * t19 +
+              t22 * (A_u * LB_u * L_u * delta * t15 * theta + LB_u * delta -
+                     LB_u * t17 * t21 - t11 * t14 - t17 * t20 - t18) -
+              t22 * (A_w * LB_w * L_w * delta * t6 * theta + LB_w * delta -
+                     LB_w * t21 * t8 - t1 * t5 - t20 * t8 - t9) +
+              t29 * t43 * (t0 * t30 * (-t1 * t33 - t32 - t38) - t3 * t35) +
+              t43 * t48 *
+                (-t10 * t35 +
+                 t30 * t4 *
+                   (A_w * L_w * delta * t33 * t6 * theta +
+                    2 * A_w * L_w * delta * t47 * t6 - L_w * t20 * t54 +
+                    L_w * t31 * theta - 2 * L_w * t52 - t36 - t38 - t55 -
+                    t8 * (t31 + t55) - 1)) +
+              t56 * (A_w * L_w * t2 * t28 * t6 +
+                     B_w * t0 * t29 * t34 * t39 * t4 * t40 * t48 - t10 * t48 -
+                     t12 * t25 - t27 * (LB_v * delta + 1) - t29 * t3) +
+              (-t10 + t19 + t29 * t56) * (t13 - t3 + t48 * t56) -
+              std::pow(B_w, -t20) * t29 * t45 * t46 * t48 *
+                (-(t34 * t34) * t49 +
+                 t49 * (delta * t51 + delta * t53 - 3 * delta * t54 +
+                        t21 * t54 + t47 + t50 - t51 - t53 + 2 * t54 + 2)) /
+                (t21 * t44 * t47)) /
+             b_u;
     };
     return tools_eigen::binaryExpr_or_nan(u, parameters, f);
   } else if (deriv == "par2par2") {
@@ -1610,73 +1590,73 @@ Bb1Bicop::hfunc1_deriv2_raw(const Eigen::MatrixXd& u,
                 const double& u2,
                 const Eigen::Ref<const Eigen::VectorXd>& par) {
       double theta = std::fmax(par(0), 1e-10), delta = par(1);
-      double Pu = std::pow(u1, -theta), Pv = std::pow(u2, -theta);
-      double su = std::pow(Pu - 1.0, delta), sv = std::pow(Pv - 1.0, delta);
-      double w = std::pow(std::pow(su + sv, 1.0 / delta) + 1.0, -1.0 / theta);
-      double Pw = std::pow(w, -theta);
-      double t0 = Pu - 1;
-      double t1 = std::pow(t0, delta);
-      double t2 = (delta * delta);
-      double t3 = 1.0 / t2;
-      double t4 = Pw - 1;
-      double t5 = std::log(t4);
-      double t6 = delta * t5;
-      double t7 = t6 + 1;
-      double t8 = -t4;
-      double t9 = std::pow(t8, -2);
-      double t10 = (t4 * t4);
-      double t11 = t10 * t9;
-      double t12 = 1.0 / delta;
-      double t13 = 1.0 / t8;
-      double t14 = t13 * t4;
-      double t15 = t12 * t14;
-      double t16 = -t0;
-      double t17 = std::log(t0);
-      double t18 = delta * t17;
-      double t19 = t18 + 1;
-      double t20 = t0 * t12 / t16;
-      double t21 = Pv - 1;
-      double t22 = std::log(t21);
-      double t23 = std::pow(t21, delta);
-      double t24 = std::pow(t4, delta);
-      double t25 = t1 * t17 + t22 * t23 - t24 * t5;
-      double t26 = Pw * t13;
-      double t27 = t26 * theta + theta + 1;
-      double t28 = -Pw * delta * t13 * theta + t27;
-      double t29 = -t28;
-      double t30 = 1 / (Pw * t24);
-      double t31 = t12 * t30 / theta;
-      double t32 = t10 * t13 * t29 * t31;
-      double t33 = 1.0 / w;
-      double t34 = t12 * t7;
-      double t35 = 2 * t25;
-      double t36 = t4 * w;
-      double t37 = (Pw * Pw);
-      double t38 = (theta * theta);
-      double t39 = (w * w);
-      double t40 = (t25 * t25);
-      double t41 = 1.0 / t39;
-      double t42 = 3 * theta;
-      double t43 = t26 * t42;
-      double t44 = 3 * t26 * t38;
-      double t45 = t37 * t38 * t9;
-      return Pu * t1 * t30 * t36 *
-             (-(t0 * t0) * (t19 * t19) * t3 / (t16 * t16) -
-              t10 * t3 * t39 * std::pow(t4, -2 * delta) * t40 *
-                (-t11 * (t29 * t29) * t41 -
-                 t14 * t41 *
-                   (-delta * t43 - delta * t44 - 3 * delta * t45 + t2 * t45 +
-                    t38 + t42 + t43 + t44 + 2 * t45 + 2)) /
-                (t37 * t38) +
-              t11 * t3 * (t7 * t7) + t15 * t5 * (t6 + 2) -
-              t17 * t20 * (t18 + 2) +
-              t31 * t35 * t36 *
-                (-t11 * t29 * t33 * t34 -
-                 t15 * t33 * (2 * Pw * delta * t13 * theta - t27 - t28 * t6)) -
-              t32 * (t1 * (t17 * t17) + t14 * t34 * t35 + (t22 * t22) * t23 -
-                     t24 * (t5 * t5) - t32 * t40) +
-              std::pow(t12 * t13 * t4 * t7 - t19 * t20 - t25 * t32, 2)) /
-             (t0 * u1);
+      double b_u = u1;
+      double L_u = std::log(u1);
+      double L_v = std::log(u2);
+      double A_u = std::exp(-theta * L_u);
+      double B_u = std::expm1(-theta * L_u);
+      double B_v = std::expm1(-theta * L_v);
+      double LB_u = std::log(B_u);
+      double LB_v = std::log(B_v);
+      double lsu = delta * LB_u;
+      double lsv = delta * LB_v;
+      double lsmax = std::fmax(lsu, lsv);
+      double LB_w =
+        (lsmax + std::log1p(std::exp(std::fmin(lsu, lsv) - lsmax))) / delta;
+      double B_w = std::exp(LB_w);
+      double A_w = 1.0 + B_w;
+      double L_w = -std::log1p(B_w) / theta;
+      double b_w = std::exp(L_w);
+      double t0 = std::pow(B_u, delta);
+      double t1 = 1.0 / delta;
+      double t2 = LB_u * delta;
+      double t3 = (delta * delta);
+      double t4 = 1.0 / t3;
+      double t5 = LB_w * delta;
+      double t6 = t5 + 1;
+      double t7 = t2 + 1;
+      double t8 = t1 * t6;
+      double t9 = std::pow(B_v, delta);
+      double t10 = std::pow(B_w, delta);
+      double t11 = LB_u * t0 + LB_v * t9 - LB_w * t10;
+      double t12 = 1.0 / B_w;
+      double t13 = A_w * t12;
+      double t14 = t13 * theta;
+      double t15 = -A_w * t12 * theta + theta + 1;
+      double t16 = delta * t14 + t15;
+      double t17 = -t16;
+      double t18 = B_w / (A_w * t10);
+      double t19 = t1 * t18 / theta;
+      double t20 = t17 * t19;
+      double t21 = 1.0 / b_w;
+      double t22 = 2 * delta;
+      double t23 = 2 * t11;
+      double t24 = (t11 * t11);
+      double t25 = (A_w * A_w);
+      double t26 = (B_w * B_w);
+      double t27 = (b_w * b_w);
+      double t28 = (theta * theta);
+      double t29 = 1.0 / t27;
+      double t30 = 3 * theta;
+      double t31 = t13 * t30;
+      double t32 = 3 * t28;
+      double t33 = t13 * t32;
+      double t34 = t25 / t26;
+      double t35 = t28 * t34;
+      return A_u * b_w * t0 * t18 *
+             (LB_u * t1 * (t2 + 2) - LB_w * t1 * (t5 + 2) +
+              b_w * t19 * t23 *
+                (t1 * t21 * (-t14 * t22 - t15 - t16 * t5) - t17 * t21 * t8) +
+              t20 * ((LB_u * LB_u) * t0 + (LB_v * LB_v) * t9 -
+                     (LB_w * LB_w) * t10 + t20 * t24 - t23 * t8) +
+              t4 * (t6 * t6) - t4 * (t7 * t7) +
+              std::pow(t1 * t7 + t11 * t20 - t8, 2) -
+              std::pow(B_w, -t22) * t24 * t26 * t27 * t4 *
+                (-(t17 * t17) * t29 +
+                 t29 * (delta * t31 - delta * t32 * t34 + delta * t33 + t28 +
+                        t3 * t35 + t30 - t31 - t33 + 2 * t35 + 2)) /
+                (t25 * t28)) /
+             (B_u * b_u);
     };
     return tools_eigen::binaryExpr_or_nan(u, parameters, f);
   } else if (deriv == "par1u1") {
@@ -1684,99 +1664,101 @@ Bb1Bicop::hfunc1_deriv2_raw(const Eigen::MatrixXd& u,
                 const double& u2,
                 const Eigen::Ref<const Eigen::VectorXd>& par) {
       double theta = std::fmax(par(0), 1e-10), delta = par(1);
-      double Pu = std::pow(u1, -theta), Pv = std::pow(u2, -theta);
-      double su = std::pow(Pu - 1.0, delta), sv = std::pow(Pv - 1.0, delta);
-      double w = std::pow(std::pow(su + sv, 1.0 / delta) + 1.0, -1.0 / theta);
-      double Pw = std::pow(w, -theta);
-      double t0 = 1.0 / theta;
-      double t1 = std::log(u1);
-      double t2 = t1 * theta;
-      double t3 = Pu - 1;
-      double t4 = -t3;
-      double t5 = 1.0 / t4;
-      double t6 = Pu * t5;
-      double t7 = t2 * t6;
-      double t8 = delta * t7;
-      double t9 = -t2 - t7 + t8 + 1;
-      double t10 = std::pow(t4, -2);
-      double t11 = 1.0 / u1;
-      double t12 = theta + 1;
-      double t13 = -Pu * delta * t5 * theta + t12 + t6 * theta;
-      double t14 = -t11 * t13;
-      double t15 = 2 * theta;
-      double t16 = t15 * t6;
-      double t17 = (theta * theta);
-      double t18 = 2 * delta;
-      double t19 = t17 * t18;
-      double t20 = t15 + 1;
-      double t21 = t3 * t5;
-      double t22 = t0 * t21;
-      double t23 = (Pw * Pw);
-      double t24 = 1.0 / delta;
-      double t25 = (w * w);
-      double t26 = 1.0 / t3;
-      double t27 = std::pow(t3, delta);
-      double t28 = Pw - 1;
-      double t29 = (t28 * t28);
-      double t30 = delta * t27;
-      double t31 = Pu * t26;
-      double t32 = t30 * t31;
-      double t33 = Pv - 1;
-      double t34 = std::log(w);
-      double t35 = std::pow(t28, delta);
-      double t36 = -Pv * delta * std::pow(t33, delta) * std::log(u2) / t33 +
-                   Pw * delta * t34 * t35 / t28 - t1 * t32;
-      double t37 = 1.0 / t25;
-      double t38 = -t28;
-      double t39 = 1.0 / t38;
-      double t40 = Pw * t39;
-      double t41 = -Pw * delta * t39 * theta + t12 + t40 * theta;
-      double t42 = -t41;
-      double t43 = std::pow(t38, -2);
-      double t44 = t29 * t43;
-      double t45 = 3 * theta;
-      double t46 = t40 * t45;
-      double t47 = 3 * t17;
-      double t48 = t40 * t47;
-      double t49 = t23 * t43;
-      double t50 = t17 * t49;
-      double t51 = t28 * t39;
-      double t52 = 1.0 / w;
-      double t53 = t34 * theta;
-      double t54 = t40 * t53;
-      double t55 = delta * t54;
-      double t56 = -t53 - t54 + t55 + 1;
-      double t57 = t15 * t40;
-      double t58 = 1 / (Pw * t35);
-      double t59 = t11 * t27 * t31;
-      double t60 = t28 * t58 * t59 * w;
-      double t61 = t39 * t42 * t58;
-      double t62 = t29 * t61;
-      double t63 = t59 * t62;
-      return t60 *
-             (Pu * t0 * t11 * t24 * t25 * t26 * t27 * std::pow(t28, -t18) *
-                t29 * t36 *
-                (-t37 * (t42 * t42) * t44 -
-                 t37 * t51 *
-                   ((delta * delta) * t50 - delta * t46 - delta * t47 * t49 -
-                    delta * t48 + 2 * t17 * t49 + t17 + t45 + t46 + t48 + 2)) /
-                t23 -
-              t0 * t10 * t14 * (t3 * t3) * t9 -
-              t0 * t24 * t62 *
-                (t11 * t30 * t6 * t9 - t11 * t32 * t51 * t56 + t36 * t63) -
-              t11 * t22 *
-                (-(Pu * Pu) * t1 * t10 * t19 + 2 * Pu * delta * t5 * theta +
-                 2 * Pu * t1 * t17 * t5 + Pu * t1 * t5 * theta * (t12 + t16) +
-                 t1 * t12 * theta - t1 * t19 * t6 - t13 * t8 - t16 - t20) -
-              t60 *
-                (-t0 * t42 * t44 * t52 * t56 -
-                 t0 * t51 * t52 *
-                   (2 * Pw * delta * t39 * theta + 2 * Pw * t17 * t34 * t39 +
-                    Pw * t34 * t39 * theta * (t12 + t57) + t12 * t34 * theta -
-                    t18 * t34 * t50 - t19 * t34 * t40 - t20 - t41 * t55 -
-                    t57)) +
-              (-t14 * t21 + t63) * (-t0 * t24 * t29 * t36 * t61 +
-                                    t0 * t28 * t39 * t56 - t22 * t9));
+      double b_u = u1;
+      double L_u = std::log(u1);
+      double L_v = std::log(u2);
+      double A_u = std::exp(-theta * L_u);
+      double A_v = std::exp(-theta * L_v);
+      double B_u = std::expm1(-theta * L_u);
+      double B_v = std::expm1(-theta * L_v);
+      double LB_u = std::log(B_u);
+      double LB_v = std::log(B_v);
+      double lsu = delta * LB_u;
+      double lsv = delta * LB_v;
+      double lsmax = std::fmax(lsu, lsv);
+      double LB_w =
+        (lsmax + std::log1p(std::exp(std::fmin(lsu, lsv) - lsmax))) / delta;
+      double B_w = std::exp(LB_w);
+      double A_w = 1.0 + B_w;
+      double L_w = -std::log1p(B_w) / theta;
+      double b_w = std::exp(L_w);
+      double t0 = 1.0 / b_u;
+      double t1 = 1.0 / B_u;
+      double t2 = A_u * t1;
+      double t3 = theta + 1;
+      double t4 = -A_u * t1 * theta + delta * t2 * theta + t3;
+      double t5 = -t4;
+      double t6 = 1.0 / theta;
+      double t7 = L_u * theta;
+      double t8 = t2 * t7;
+      double t9 = A_u * L_u * t1 * theta - delta * t8 - t7 + 1;
+      double t10 = t6 * t9;
+      double t11 = 2 * theta;
+      double t12 = t11 * t2;
+      double t13 = -t12;
+      double t14 = (theta * theta);
+      double t15 = 2 * t14;
+      double t16 = L_u * t2;
+      double t17 = 2 * delta;
+      double t18 = t11 + 1;
+      double t19 = t0 * t6;
+      double t20 = std::pow(B_u, delta);
+      double t21 = (A_w * A_w);
+      double t22 = (B_w * B_w);
+      double t23 = (b_w * b_w);
+      double t24 = 1.0 / t23;
+      double t25 = 1.0 / B_w;
+      double t26 = A_w * t25;
+      double t27 = -A_w * t25 * theta + delta * t26 * theta + t3;
+      double t28 = -t27;
+      double t29 = 3 * theta;
+      double t30 = t26 * t29;
+      double t31 = t14 * t26;
+      double t32 = 3 * t31;
+      double t33 = t21 / t22;
+      double t34 = t14 * t33;
+      double t35 = 1.0 / delta;
+      double t36 = delta * t20;
+      double t37 = std::pow(B_w, delta);
+      double t38 = -A_v * std::pow(B_v, delta) * L_v * delta / B_v +
+                   A_w * L_w * delta * t25 * t37 - t16 * t36;
+      double t39 = t35 * t38;
+      double t40 = t0 * t2;
+      double t41 = L_w * theta;
+      double t42 = t26 * t41;
+      double t43 = A_w * L_w * t25 * theta - delta * t42 - t41 + 1;
+      double t44 = B_w / (A_w * t37);
+      double t45 = t28 * t44;
+      double t46 = t20 * t40;
+      double t47 = t45 * t46;
+      double t48 = t45 * t6;
+      double t49 = 1.0 / b_w;
+      double t50 = t43 * t6;
+      double t51 = t11 * t26;
+      double t52 = -t51;
+      double t53 = b_w * t44 * t46;
+      return t53 *
+             (-t0 * t10 * t5 +
+              t19 * (-(A_u * A_u) * L_u * t14 * t17 / (B_u * B_u) +
+                     2 * A_u * L_u * delta * t1 * t14 +
+                     A_u * L_u * delta * t1 * t4 * theta + L_u * t3 * theta -
+                     delta * t12 - t13 - t15 * t16 - t18 - t8 * (t13 + t3)) +
+              t35 * t48 *
+                (A_u * delta * t0 * t1 * t20 * t43 - t36 * t40 * t9 -
+                 t38 * t47) -
+              t53 * (-t28 * t49 * t50 +
+                     t49 * t6 *
+                       (2 * A_w * L_w * delta * t14 * t25 +
+                        A_w * L_w * delta * t25 * t27 * theta -
+                        L_w * t17 * t34 + L_w * t3 * theta - 2 * L_w * t31 -
+                        delta * t51 - t18 - t42 * (t3 + t52) - t52)) +
+              (t0 * t5 - t47) * (t10 + t39 * t48 - t50) +
+              std::pow(B_w, -t17) * t19 * t2 * t20 * t22 * t23 * t39 *
+                (-t24 * (t28 * t28) +
+                 t24 *
+                   ((delta * delta) * t34 + delta * t30 + delta * t32 -
+                    3 * delta * t34 + t14 + t15 * t33 + t29 - t30 - t32 + 2)) /
+                t21);
     };
     return tools_eigen::binaryExpr_or_nan(u, parameters, f);
   } else if (deriv == "par2u1") {
@@ -1784,80 +1766,83 @@ Bb1Bicop::hfunc1_deriv2_raw(const Eigen::MatrixXd& u,
                 const double& u2,
                 const Eigen::Ref<const Eigen::VectorXd>& par) {
       double theta = std::fmax(par(0), 1e-10), delta = par(1);
-      double Pu = std::pow(u1, -theta), Pv = std::pow(u2, -theta);
-      double su = std::pow(Pu - 1.0, delta), sv = std::pow(Pv - 1.0, delta);
-      double w = std::pow(std::pow(su + sv, 1.0 / delta) + 1.0, -1.0 / theta);
-      double Pw = std::pow(w, -theta);
-      double t0 = 1.0 / delta;
-      double t1 = Pu - 1;
-      double t2 = std::log(t1);
-      double t3 = delta * t2;
-      double t4 = t3 + 1;
-      double t5 = -t1;
-      double t6 = 1.0 / u1;
-      double t7 = 1.0 / t5;
-      double t8 = Pu * theta;
-      double t9 = t7 * t8;
-      double t10 = theta + 1;
-      double t11 = t10 + t9;
-      double t12 = -Pu * delta * t7 * theta + t11;
-      double t13 = -t12 * t6;
-      double t14 = t1 * t7;
-      double t15 = t0 * t14;
-      double t16 = 1.0 / w;
-      double t17 = Pw - 1;
-      double t18 = -t17;
-      double t19 = 1.0 / t18;
-      double t20 = Pw * t19;
-      double t21 = t10 + t20 * theta;
-      double t22 = -Pw * delta * t19 * theta + t21;
-      double t23 = -t22;
-      double t24 = std::log(t17);
-      double t25 = delta * t24;
-      double t26 = t25 + 1;
-      double t27 = std::pow(t18, -2);
-      double t28 = (t17 * t17);
-      double t29 = t27 * t28;
-      double t30 = t17 * t19;
-      double t31 = std::pow(t17, delta);
-      double t32 = 1 / (Pw * t31);
-      double t33 = 1.0 / t1;
-      double t34 = std::pow(t1, delta);
-      double t35 = t34 * t6;
-      double t36 = t33 * t35;
-      double t37 = Pu * t36;
-      double t38 = t17 * t32 * t37 * w;
-      double t39 = 1.0 / theta;
-      double t40 = Pv - 1;
-      double t41 = t2 * t34 - t24 * t31 + std::pow(t40, delta) * std::log(t40);
-      double t42 = t19 * t23 * t32;
-      double t43 = t28 * t42;
-      double t44 = t37 * t43;
-      double t45 = (Pw * Pw);
-      double t46 = (w * w);
-      double t47 = 1.0 / t46;
-      double t48 = 3 * theta;
-      double t49 = (theta * theta);
-      double t50 = t20 * t48;
-      double t51 = 3 * t20 * t49;
-      double t52 = t27 * t45 * t49;
-      return t38 *
-             (Pu * t0 * std::pow(t17, -2 * delta) * t28 * t33 * t34 * t39 *
-                t41 * t46 * t6 *
-                (-(t23 * t23) * t29 * t47 -
-                 t30 * t47 *
-                   ((delta * delta) * t52 - delta * t50 - delta * t51 -
-                    3 * delta * t52 + t48 + t49 + t50 + t51 + 2 * t52 + 2)) /
-                t45 -
-              t0 * (t1 * t1) * t13 * t4 / (t5 * t5) -
-              t0 * t39 * t43 *
-                (-t26 * t30 * t36 * t8 + t35 * t4 * t9 + t41 * t44) -
-              t15 * t6 * (2 * Pu * delta * t7 * theta - t11 - t12 * t3) -
-              t38 * (-t0 * t16 * t23 * t26 * t29 -
-                     t0 * t16 * t30 *
-                       (2 * Pw * delta * t19 * theta - t21 - t22 * t25)) +
-              (-t13 * t14 + t44) *
-                (t0 * t17 * t19 * t26 - t0 * t28 * t39 * t41 * t42 - t15 * t4));
+      double b_u = u1;
+      double L_u = std::log(u1);
+      double L_v = std::log(u2);
+      double A_u = std::exp(-theta * L_u);
+      double B_u = std::expm1(-theta * L_u);
+      double B_v = std::expm1(-theta * L_v);
+      double LB_u = std::log(B_u);
+      double LB_v = std::log(B_v);
+      double lsu = delta * LB_u;
+      double lsv = delta * LB_v;
+      double lsmax = std::fmax(lsu, lsv);
+      double LB_w =
+        (lsmax + std::log1p(std::exp(std::fmin(lsu, lsv) - lsmax))) / delta;
+      double B_w = std::exp(LB_w);
+      double A_w = 1.0 + B_w;
+      double L_w = -std::log1p(B_w) / theta;
+      double b_w = std::exp(L_w);
+      double t0 = 1.0 / b_u;
+      double t1 = 1.0 / B_u;
+      double t2 = A_u * t1;
+      double t3 = t2 * theta;
+      double t4 = theta + 1;
+      double t5 = -A_u * t1 * theta + t4;
+      double t6 = delta * t3 + t5;
+      double t7 = -t6;
+      double t8 = 1.0 / delta;
+      double t9 = LB_u * delta;
+      double t10 = t9 + 1;
+      double t11 = t10 * t8;
+      double t12 = 2 * delta;
+      double t13 = t0 * t8;
+      double t14 = 1.0 / b_w;
+      double t15 = 1.0 / B_w;
+      double t16 = A_w * t15;
+      double t17 = t16 * theta;
+      double t18 = -A_w * t15 * theta + t4;
+      double t19 = delta * t17 + t18;
+      double t20 = -t19;
+      double t21 = LB_w * delta;
+      double t22 = t21 + 1;
+      double t23 = t22 * t8;
+      double t24 = std::pow(B_w, delta);
+      double t25 = B_w / (A_w * t24);
+      double t26 = std::pow(B_u, delta);
+      double t27 = t0 * t26;
+      double t28 = t2 * t27;
+      double t29 = b_w * t25 * t28;
+      double t30 = 1.0 / theta;
+      double t31 = std::pow(B_v, delta) * LB_v + LB_u * t26 - LB_w * t24;
+      double t32 = t20 * t25;
+      double t33 = t28 * t32;
+      double t34 = t32 * t8;
+      double t35 = t30 * t31;
+      double t36 = (A_w * A_w);
+      double t37 = (B_w * B_w);
+      double t38 = (b_w * b_w);
+      double t39 = 1.0 / t38;
+      double t40 = 3 * theta;
+      double t41 = (theta * theta);
+      double t42 = t16 * t40;
+      double t43 = 3 * t41;
+      double t44 = t16 * t43;
+      double t45 = t36 / t37;
+      double t46 = t41 * t45;
+      return t29 * (-t0 * t11 * t7 + t13 * (-t12 * t3 - t5 - t6 * t9) -
+                    t29 * (-t14 * t20 * t23 +
+                           t14 * t8 * (-t12 * t17 - t18 - t19 * t21)) +
+                    t30 * t34 *
+                      (A_u * t0 * t1 * t22 * t26 * theta - t10 * t27 * t3 -
+                       t31 * t33) +
+                    (t0 * t7 - t33) * (t11 - t23 + t34 * t35) +
+                    std::pow(B_w, -t12) * t13 * t2 * t26 * t35 * t37 * t38 *
+                      (-(t20 * t20) * t39 +
+                       t39 * ((delta * delta) * t46 + delta * t42 -
+                              delta * t43 * t45 + delta * t44 + t40 + t41 -
+                              t42 - t44 + 2 * t46 + 2)) /
+                      t36);
     };
     return tools_eigen::binaryExpr_or_nan(u, parameters, f);
   } else if (deriv == "u1u1") {
@@ -1865,67 +1850,68 @@ Bb1Bicop::hfunc1_deriv2_raw(const Eigen::MatrixXd& u,
                 const double& u2,
                 const Eigen::Ref<const Eigen::VectorXd>& par) {
       double theta = std::fmax(par(0), 1e-10), delta = par(1);
-      double Pu = std::pow(u1, -theta), Pv = std::pow(u2, -theta);
-      double su = std::pow(Pu - 1.0, delta), sv = std::pow(Pv - 1.0, delta);
-      double w = std::pow(std::pow(su + sv, 1.0 / delta) + 1.0, -1.0 / theta);
-      double Pw = std::pow(w, -theta);
-      double t0 = Pw - 1;
-      double t1 = std::pow(u1, -2);
-      double t2 = Pu - 1;
-      double t3 = (t2 * t2);
-      double t4 = -t2;
-      double t5 = std::pow(t4, -2);
-      double t6 = 1.0 / t4;
-      double t7 = Pu * t6;
-      double t8 = theta + 1;
-      double t9 = Pu * delta * t6 * theta - t7 * theta - t8;
-      double t10 = 1.0 / u1;
-      double t11 = t2 * t6;
-      double t12 = -t0;
-      double t13 = 1.0 / t12;
-      double t14 = (t0 * t0);
-      double t15 = Pw * t13;
-      double t16 = Pw * delta * t13 * theta - t15 * theta - t8;
-      double t17 = std::pow(t0, -delta) / Pw;
-      double t18 = t13 * t14 * t16 * t17;
-      double t19 = std::pow(t2, delta);
-      double t20 = Pu * t10 * t19 / t2;
-      double t21 = (theta * theta);
-      double t22 = 2 * t21;
-      double t23 = (Pu * Pu);
-      double t24 = t23 * t5;
-      double t25 = 3 * theta;
-      double t26 = t25 * t7;
-      double t27 = 3 * t21;
-      double t28 = t27 * t7;
-      double t29 = (delta * delta) * t21;
-      double t30 = delta * t27;
-      double t31 = t21 + t25 + 2;
-      double t32 = 2 * delta;
-      double t33 = t1 * std::pow(t2, t32) * t23 / t3;
-      double t34 = (Pw * Pw);
-      double t35 = (w * w);
-      double t36 = 1.0 / t35;
-      double t37 = std::pow(t12, -2);
-      double t38 = t34 * t37;
-      double t39 = t15 * t25;
-      double t40 = t15 * t27;
-      return t0 * t17 * t20 * w *
-             (-t1 * t11 *
-                (-delta * t26 - delta * t28 + t22 * t24 + t24 * t29 -
-                 t24 * t30 + t26 + t28 + t31) -
-              t1 * t3 * t5 * (t9 * t9) +
-              std::pow(-t10 * t11 * t9 + t18 * t20, 2) -
-              std::pow(t0, -t32) * t14 * t33 * t35 *
-                (-t0 * t13 * t36 *
-                   (-delta * t39 - delta * t40 + t22 * t38 + t29 * t38 -
-                    t30 * t38 + t31 + t39 + t40) -
-                 t14 * (t16 * t16) * t36 * t37) /
-                t34 -
-              t18 *
-                (Pu * delta * t1 * t19 * t6 * t9 * theta -
-                 delta * t18 * t33 * theta) /
-                (delta * theta));
+      double b_u = u1;
+      double L_u = std::log(u1);
+      double L_v = std::log(u2);
+      double A_u = std::exp(-theta * L_u);
+      double B_u = std::expm1(-theta * L_u);
+      double B_v = std::expm1(-theta * L_v);
+      double LB_u = std::log(B_u);
+      double LB_v = std::log(B_v);
+      double lsu = delta * LB_u;
+      double lsv = delta * LB_v;
+      double lsmax = std::fmax(lsu, lsv);
+      double LB_w =
+        (lsmax + std::log1p(std::exp(std::fmin(lsu, lsv) - lsmax))) / delta;
+      double B_w = std::exp(LB_w);
+      double A_w = 1.0 + B_w;
+      double L_w = -std::log1p(B_w) / theta;
+      double b_w = std::exp(L_w);
+      double t0 = std::pow(b_u, -2);
+      double t1 = 1.0 / B_u;
+      double t2 = A_u * t1;
+      double t3 = delta * t2 * theta;
+      double t4 = theta + 1;
+      double t5 = A_u * t1 * theta - t3 - t4;
+      double t6 = 1.0 / b_u;
+      double t7 = 1.0 / B_w;
+      double t8 = A_w * t7;
+      double t9 = A_w * t7 * theta - delta * t8 * theta - t4;
+      double t10 = B_w * std::pow(B_w, -delta) / A_w;
+      double t11 = t10 * t9;
+      double t12 = std::pow(B_u, delta);
+      double t13 = t12 * t2 * t6;
+      double t14 = 3 * theta;
+      double t15 = t14 * t2;
+      double t16 = (theta * theta);
+      double t17 = 3 * t16;
+      double t18 = t17 * t2;
+      double t19 = 2 * t16;
+      double t20 = (A_u * A_u) / (B_u * B_u);
+      double t21 = (delta * delta) * t16;
+      double t22 = delta * t17;
+      double t23 = t14 + t16 + 2;
+      double t24 = 2 * delta;
+      double t25 = std::pow(B_u, t24) * t0 * t20;
+      double t26 = (A_w * A_w);
+      double t27 = (B_w * B_w);
+      double t28 = (b_w * b_w);
+      double t29 = 1.0 / t28;
+      double t30 = t14 * t8;
+      double t31 = t17 * t8;
+      double t32 = t26 / t27;
+      return b_w * t10 * t13 *
+             (-t0 * (t5 * t5) +
+              t0 * (delta * t15 + delta * t18 - t15 - t18 + t19 * t20 +
+                    t20 * t21 - t20 * t22 + t23) +
+              std::pow(-t11 * t13 + t5 * t6, 2) +
+              t11 * (delta * t11 * t25 * theta - t0 * t12 * t3 * t5) /
+                (delta * theta) -
+              std::pow(B_w, -t24) * t25 * t27 * t28 *
+                (-t29 * (t9 * t9) +
+                 t29 * (delta * t30 + delta * t31 + t19 * t32 + t21 * t32 -
+                        t22 * t32 + t23 - t30 - t31)) /
+                t26);
     };
     return tools_eigen::binaryExpr_or_nan(u, parameters, f);
   }
@@ -1942,60 +1928,65 @@ Bb1Bicop::logpdf_deriv_raw(const Eigen::MatrixXd& u,
                 const double& u2,
                 const Eigen::Ref<const Eigen::VectorXd>& par) {
       double theta = std::fmax(par(0), 1e-10), delta = par(1);
-      double Pu = std::pow(u1, -theta), Pv = std::pow(u2, -theta);
-      double su = std::pow(Pu - 1.0, delta), sv = std::pow(Pv - 1.0, delta);
-      double w = std::pow(std::pow(su + sv, 1.0 / delta) + 1.0, -1.0 / theta);
-      double Pw = std::pow(w, -theta);
+      double L_u = std::log(u1);
+      double L_v = std::log(u2);
+      double A_u = std::exp(-theta * L_u);
+      double A_v = std::exp(-theta * L_v);
+      double B_u = std::expm1(-theta * L_u);
+      double B_v = std::expm1(-theta * L_v);
+      double LB_u = std::log(B_u);
+      double LB_v = std::log(B_v);
+      double lsu = delta * LB_u;
+      double lsv = delta * LB_v;
+      double lsmax = std::fmax(lsu, lsv);
+      double LB_w =
+        (lsmax + std::log1p(std::exp(std::fmin(lsu, lsv) - lsmax))) / delta;
+      double B_w = std::exp(LB_w);
+      double A_w = 1.0 + B_w;
+      double L_w = -std::log1p(B_w) / theta;
       double t0 = 1.0 / theta;
-      double t1 = Pu - 1;
-      double t2 = -1 / t1;
-      double t3 = std::log(u1);
-      double t4 = t3 * theta;
-      double t5 = Pu * t2 * t4;
-      double t6 = Pv - 1;
-      double t7 = -1 / t6;
-      double t8 = std::log(u2);
-      double t9 = t8 * theta;
-      double t10 = Pv * t7 * t9;
-      double t11 = Pw - 1;
-      double t12 = -t11;
-      double t13 = 1.0 / t12;
-      double t14 = std::log(w);
-      double t15 = t14 * theta;
-      double t16 = Pw * t13;
-      double t17 = t15 * t16;
-      double t18 = delta * t17;
-      double t19 = theta + 1;
-      double t20 = -Pw * delta * t13 * theta + t16 * theta + t19;
-      double t21 = -t20;
-      double t22 = std::pow(t11, delta);
-      double t23 = (-Pu * delta * std::pow(t1, delta) * t3 / t1 -
-                    Pv * delta * std::pow(t6, delta) * t8 / t6 +
-                    Pw * delta * t14 * t22 / t11) /
-                   (Pw * delta * t22);
-      double t24 = 1.0 / t21;
-      double t25 = 2 * theta;
-      double t26 = t16 * t25;
-      double t27 = (theta * theta);
-      double t28 = 2 * t27;
-      double t29 = (Pw * Pw) / (t12 * t12);
-      double t30 = t28 * t29;
-      double t31 = 3 * theta;
-      double t32 = t16 * t31;
-      double t33 = 3 * t27;
-      double t34 = t16 * t33;
-      return -t0 * t1 * t2 * (delta * t5 - t4 - t5 + 1) -
-             3 * t0 * (t11 * t11) * t13 * t21 * t23 +
-             3 * t0 * t11 * t13 * (-t15 - t17 + t18 + 1) -
-             t0 * t11 * t23 * t24 *
-               ((delta * delta) * t27 * t29 - delta * t29 * t33 - delta * t32 -
-                delta * t34 + t27 + t30 + t31 + t32 + t34 + 2) +
-             t0 * t24 *
-               (2 * Pw * delta * t13 * theta + 2 * Pw * t13 * t14 * t27 +
-                Pw * t13 * t14 * theta * (t19 + t26) - delta * t14 * t16 * t28 -
-                delta * t14 * t30 + t14 * t19 * theta - t18 * t20 - t25 - t26 -
-                1) -
-             t0 * t6 * t7 * (delta * t10 - t10 - t9 + 1);
+      double t1 = L_u * theta;
+      double t2 = 1.0 / B_u;
+      double t3 = A_u * t2;
+      double t4 = L_v * theta;
+      double t5 = 1.0 / B_v;
+      double t6 = A_v * t5;
+      double t7 = L_w * theta;
+      double t8 = 1.0 / B_w;
+      double t9 = A_w * t8;
+      double t10 = t7 * t9;
+      double t11 = 3 * t0;
+      double t12 = theta + 1;
+      double t13 = -A_w * t8 * theta + delta * t9 * theta + t12;
+      double t14 = -t13;
+      double t15 = std::pow(B_w, delta);
+      double t16 = B_w *
+                   (A_w * L_w * delta * t15 * t8 -
+                    std::pow(B_u, delta) * L_u * delta * t3 -
+                    std::pow(B_v, delta) * L_v * delta * t6) /
+                   (A_w * delta * t15);
+      double t17 = 2 * theta;
+      double t18 = t17 * t9;
+      double t19 = -t18;
+      double t20 = (theta * theta);
+      double t21 = t20 * t9;
+      double t22 = (A_w * A_w) * t20 / (B_w * B_w);
+      double t23 = 2 * t22;
+      double t24 = t0 / t14;
+      double t25 = 3 * theta;
+      double t26 = t25 * t9;
+      double t27 = 3 * t21;
+      return t0 * (A_u * L_u * t2 * theta - delta * t1 * t3 - t1 + 1) +
+             t0 * (A_v * L_v * t5 * theta - delta * t4 * t6 - t4 + 1) +
+             t11 * t14 * t16 -
+             t11 * (A_w * L_w * t8 * theta - delta * t10 - t7 + 1) -
+             t16 * t24 *
+               ((delta * delta) * t22 - 3 * delta * t22 + delta * t26 +
+                delta * t27 + t20 + t23 + t25 - t26 - t27 + 2) +
+             t24 * (A_w * L_w * delta * t13 * t8 * theta +
+                    2 * A_w * L_w * delta * t20 * t8 - L_w * delta * t23 +
+                    L_w * t12 * theta - 2 * L_w * t21 - delta * t18 -
+                    t10 * (t12 + t19) - t17 - t19 - 1);
     };
     return tools_eigen::binaryExpr_or_nan(u, parameters, f);
   } else if (deriv == "par2") {
@@ -2003,41 +1994,46 @@ Bb1Bicop::logpdf_deriv_raw(const Eigen::MatrixXd& u,
                 const double& u2,
                 const Eigen::Ref<const Eigen::VectorXd>& par) {
       double theta = std::fmax(par(0), 1e-10), delta = par(1);
-      double Pu = std::pow(u1, -theta), Pv = std::pow(u2, -theta);
-      double su = std::pow(Pu - 1.0, delta), sv = std::pow(Pv - 1.0, delta);
-      double w = std::pow(std::pow(su + sv, 1.0 / delta) + 1.0, -1.0 / theta);
-      double Pw = std::pow(w, -theta);
+      double L_u = std::log(u1);
+      double L_v = std::log(u2);
+      double B_u = std::expm1(-theta * L_u);
+      double B_v = std::expm1(-theta * L_v);
+      double LB_u = std::log(B_u);
+      double LB_v = std::log(B_v);
+      double lsu = delta * LB_u;
+      double lsv = delta * LB_v;
+      double lsmax = std::fmax(lsu, lsv);
+      double LB_w =
+        (lsmax + std::log1p(std::exp(std::fmin(lsu, lsv) - lsmax))) / delta;
+      double B_w = std::exp(LB_w);
+      double A_w = 1.0 + B_w;
       double t0 = 1.0 / delta;
-      double t1 = Pu - 1;
-      double t2 = std::log(t1);
-      double t3 = Pv - 1;
-      double t4 = std::log(t3);
-      double t5 = Pw - 1;
-      double t6 = -t5;
-      double t7 = 1.0 / t6;
-      double t8 = std::log(t5);
-      double t9 = delta * t8;
-      double t10 = Pw * t7;
-      double t11 = t10 * theta + theta + 1;
-      double t12 = -Pw * delta * t7 * theta + t11;
-      double t13 = -t12;
-      double t14 = std::pow(t5, delta);
-      double t15 =
-        (std::pow(t1, delta) * t2 - t14 * t8 + std::pow(t3, delta) * t4) /
-        (Pw * t14 * theta);
-      double t16 = 1.0 / t13;
-      double t17 = 3 * theta;
-      double t18 = (theta * theta);
-      double t19 = t10 * t17;
-      double t20 = 3 * t10 * t18;
-      double t21 = (Pw * Pw) * t18 / (t6 * t6);
-      return -3 * t0 * t13 * t15 * (t5 * t5) * t7 -
-             t0 * t15 * t16 * t5 *
-               ((delta * delta) * t21 - delta * t19 - delta * t20 -
-                3 * delta * t21 + t17 + t18 + t19 + t20 + 2 * t21 + 2) +
-             t0 * t16 * (2 * Pw * delta * t7 * theta - t11 - t12 * t9) +
-             3 * t0 * t5 * t7 * (t9 + 1) + t0 * (delta * t2 + 1) +
-             t0 * (delta * t4 + 1);
+      double t1 = LB_w * delta;
+      double t2 = 3 * t0;
+      double t3 = 1.0 / B_w;
+      double t4 = A_w * t3;
+      double t5 = delta * t4 * theta;
+      double t6 = -A_w * t3 * theta + theta + 1;
+      double t7 = t5 + t6;
+      double t8 = -t7;
+      double t9 = std::pow(B_w, delta);
+      double t10 = B_w *
+                   (std::pow(B_u, delta) * LB_u + std::pow(B_v, delta) * LB_v -
+                    LB_w * t9) /
+                   (A_w * t9 * theta);
+      double t11 = t0 / t8;
+      double t12 = 3 * theta;
+      double t13 = (theta * theta);
+      double t14 = t12 * t4;
+      double t15 = 3 * t13;
+      double t16 = t15 * t4;
+      double t17 = (A_w * A_w) / (B_w * B_w);
+      double t18 = t13 * t17;
+      return t0 * (LB_u * delta + 1) + t0 * (LB_v * delta + 1) -
+             t10 * t11 *
+               ((delta * delta) * t18 + delta * t14 - delta * t15 * t17 +
+                delta * t16 + t12 + t13 - t14 - t16 + 2 * t18 + 2) +
+             t10 * t2 * t8 + t11 * (-t1 * t7 - 2 * t5 - t6) - t2 * (t1 + 1);
     };
     return tools_eigen::binaryExpr_or_nan(u, parameters, f);
   }
@@ -2054,186 +2050,169 @@ Bb1Bicop::logpdf_deriv2_raw(const Eigen::MatrixXd& u,
                 const double& u2,
                 const Eigen::Ref<const Eigen::VectorXd>& par) {
       double theta = std::fmax(par(0), 1e-10), delta = par(1);
-      double Pu = std::pow(u1, -theta), Pv = std::pow(u2, -theta);
-      double su = std::pow(Pu - 1.0, delta), sv = std::pow(Pv - 1.0, delta);
-      double w = std::pow(std::pow(su + sv, 1.0 / delta) + 1.0, -1.0 / theta);
-      double Pw = std::pow(w, -theta);
+      double L_u = std::log(u1);
+      double L_v = std::log(u2);
+      double A_u = std::exp(-theta * L_u);
+      double A_v = std::exp(-theta * L_v);
+      double B_u = std::expm1(-theta * L_u);
+      double B_v = std::expm1(-theta * L_v);
+      double LB_u = std::log(B_u);
+      double LB_v = std::log(B_v);
+      double lsu = delta * LB_u;
+      double lsv = delta * LB_v;
+      double lsmax = std::fmax(lsu, lsv);
+      double LB_w =
+        (lsmax + std::log1p(std::exp(std::fmin(lsu, lsv) - lsmax))) / delta;
+      double B_w = std::exp(LB_w);
+      double A_w = 1.0 + B_w;
+      double L_w = -std::log1p(B_w) / theta;
+      double b_w = std::exp(L_w);
       double t0 = (theta * theta);
       double t1 = 1.0 / t0;
-      double t2 = Pu - 1;
-      double t3 = -t2;
-      double t4 = std::pow(t3, -2);
-      double t5 = std::log(u1);
-      double t6 = t5 * theta;
-      double t7 = 1.0 / t3;
-      double t8 = Pu * t7;
-      double t9 = t6 * t8;
-      double t10 = delta * t8;
-      double t11 = t10 * t6;
-      double t12 = Pv - 1;
-      double t13 = -t12;
-      double t14 = std::pow(t13, -2);
-      double t15 = std::log(u2);
-      double t16 = t15 * theta;
-      double t17 = 1.0 / t13;
-      double t18 = Pv * t17;
-      double t19 = t16 * t18;
-      double t20 = delta * t18;
-      double t21 = t16 * t20;
-      double t22 = Pw - 1;
-      double t23 = (t22 * t22);
-      double t24 = -t22;
-      double t25 = std::pow(t24, -2);
-      double t26 = std::log(w);
-      double t27 = t26 * theta;
-      double t28 = 1.0 / t24;
-      double t29 = Pw * t28;
+      double t2 = L_u * theta;
+      double t3 = 1.0 / B_u;
+      double t4 = A_u * t3;
+      double t5 = delta * t4;
+      double t6 = t2 * t5;
+      double t7 = L_v * theta;
+      double t8 = 1.0 / B_v;
+      double t9 = A_v * t8;
+      double t10 = delta * t9;
+      double t11 = t10 * t7;
+      double t12 = L_w * theta;
+      double t13 = 1.0 / B_w;
+      double t14 = A_w * t13;
+      double t15 = delta * t14;
+      double t16 = t12 * t15;
+      double t17 = A_w * L_w * t13 * theta - t12 - t16 + 1;
+      double t18 = 3 * t1;
+      double t19 = 1.0 / theta;
+      double t20 = 2 * delta;
+      double t21 = (A_u * A_u) * t2 / (B_u * B_u);
+      double t22 = 3 * delta;
+      double t23 = (delta * delta);
+      double t24 = (A_v * A_v) * t7 / (B_v * B_v);
+      double t25 = t14 * t20;
+      double t26 = t12 * t14;
+      double t27 = (A_w * A_w);
+      double t28 = (B_w * B_w);
+      double t29 = 1.0 / t28;
       double t30 = t27 * t29;
-      double t31 = delta * t29;
-      double t32 = t27 * t31;
-      double t33 = -t27 - t30 + t32 + 1;
-      double t34 = 1.0 / theta;
-      double t35 = 2 * delta;
-      double t36 = 2 * theta;
-      double t37 = (Pu * Pu) * t4;
-      double t38 = t37 * t6;
-      double t39 = 3 * delta;
-      double t40 = (delta * delta);
-      double t41 = (Pv * Pv) * t14;
-      double t42 = t16 * t41;
-      double t43 = 2 * t29;
-      double t44 = 2 * t26;
-      double t45 = (Pw * Pw);
-      double t46 = t25 * t45;
-      double t47 = t27 * t46;
-      double t48 = t29 * theta;
-      double t49 = theta + 1;
-      double t50 = -Pw * delta * t28 * theta + t48 + t49;
-      double t51 = -t50;
-      double t52 = (t51 * t51);
-      double t53 = 1.0 / t52;
-      double t54 = t29 * t36;
-      double t55 = t31 * t44;
-      double t56 = t0 * t46;
-      double t57 = delta * t56;
-      double t58 = t49 + t54;
-      double t59 = 2 * Pw * delta * t28 * theta + 2 * Pw * t0 * t26 * t28 +
-                   Pw * t26 * t28 * t58 * theta - t0 * t55 + t26 * t49 * theta -
-                   t32 * t50 - t36 - t44 * t57 - t54 - 1;
-      double t60 = (w * w);
-      double t61 = 1.0 / t60;
-      double t62 = t23 * t25;
-      double t63 = t0 * t29;
-      double t64 = 3 * t63;
-      double t65 = 3 * t0 * t31;
-      double t66 = 3 * theta;
-      double t67 = t66 + 2;
-      double t68 = t0 + t67;
-      double t69 = t29 * t66;
-      double t70 = t31 * t66;
-      double t71 = t69 - t70;
-      double t72 = t40 * t56 + 2 * t56 - 3 * t57 + t64 - t65 + t68 + t71;
-      double t73 = t22 * t28;
-      double t74 = 1.0 / t45;
-      double t75 = 1.0 / t40;
-      double t76 = std::pow(t22, -t35);
-      double t77 = std::pow(t2, delta);
-      double t78 = std::pow(t12, delta);
-      double t79 = std::pow(t22, delta);
-      double t80 = -Pu * delta * t5 * t77 / t2 - Pv * delta * t15 * t78 / t12 +
-                   Pw * delta * t26 * t79 / t22;
-      double t81 = (t80 * t80);
-      double t82 = t23 * t81;
-      double t83 = 1.0 / Pw;
-      double t84 = 1.0 / delta;
-      double t85 = 1.0 / t79;
-      double t86 = 1.0 / w;
-      double t87 = t34 * t86;
-      double t88 = t59 * t87;
-      double t89 = (t26 * t26);
-      double t90 = 2 * t80;
-      double t91 = t83 * t84 * t85;
-      double t92 = t34 * t91;
-      double t93 = t28 * t51 * t92;
-      double t94 = t10 * (t5 * t5) * t77 * (Pu * delta * t7 - t8 - 1) +
-                   (t15 * t15) * t20 * t78 * (Pv * delta * t17 - t18 - 1) -
-                   t31 * t79 * t89 * (Pw * delta * t28 - t29 - 1) +
-                   t33 * t34 * t73 * t90 - t82 * t93;
-      double t95 = 1.0 / t51;
-      double t96 = t89 * theta;
-      double t97 = t0 * t89;
-      double t98 = 12 * t46;
-      double t99 = 7 * t29;
-      double t100 = t46 * t96;
-      double t101 = (Pw * Pw * Pw);
-      double t102 = std::pow(t24, -3);
-      double t103 = t101 * t102;
-      double t104 = 6 * t97;
-      double t105 = t103 * t104;
-      double t106 = t40 * t46;
-      double t107 = (delta * delta * delta);
-      double t108 = t34 * t95;
-      double t109 = 11 * theta;
-      double t110 = (theta * theta * theta);
-      double t111 = 6 * t0;
-      double t112 = 6 * t110;
-      double t113 = t103 * t112;
-      double t114 = t111 * t46;
-      double t115 = t111 * t29;
-      double t116 = t26 * t64;
-      double t117 = delta * t26;
-      double t118 = t26 * t65;
-      double t119 = 3 * t117 * t56;
-      return -t1 * (t12 * t12) * t14 * std::pow(-t16 - t19 + t21 + 1, 2) -
-             t1 * (t2 * t2) * t4 * std::pow(t11 - t6 - t9 + 1, 2) +
-             3 * t1 * t23 * t25 * (t33 * t33) +
-             t1 * t23 * t60 * t74 * t75 * t76 * t81 *
-               (-t53 * t61 * (t72 * t72) +
-                t61 * t95 *
-                  (18 * Pw * delta * t0 * t28 + 7 * Pw * delta * t110 * t28 +
-                   11 * Pw * delta * t28 * theta + 18 * delta * t0 * t25 * t45 +
-                   11 * delta * t101 * t102 * t110 +
-                   18 * delta * t110 * t25 * t45 - t0 * t98 +
-                   t101 * t102 * t107 * t110 - t106 * t112 - t109 * t29 - t109 -
-                   t110 * t98 - t110 * t99 - t110 - t111 - t113 * t40 - t113 -
-                   t114 * t40 - 18 * t63 - 6)) -
-             t1 * t53 * (t59 * t59) -
-             3 * t1 * t60 * t74 * t75 * t76 * t82 *
-               (-t52 * t61 * t62 - t61 * t72 * t73) -
-             t108 * t22 * t72 * t91 * t94 -
-             t12 * t15 * t17 * t34 *
-               (t15 * t36 * t41 + t16 + t18 * t35 - 2 * t18 + 3 * t19 -
-                3 * t21 - t39 * t42 + t40 * t42 - 2) -
-             t2 * t34 * t5 * t7 *
-               (-3 * t11 + t35 * t8 + t36 * t37 * t5 - t38 * t39 + t38 * t40 +
-                t6 - 2 * t8 + 3 * t9 - 2) +
-             3 * t22 * t26 * t28 * t34 *
-               (t27 + t29 * t35 + 3 * t30 - 3 * t32 - t39 * t47 + t40 * t47 -
-                t43 + t44 * t46 * theta - 2) +
-             6 * t22 * t34 * t80 * t83 * t84 * t85 * w *
-               (-t33 * t51 * t62 * t87 - t73 * t88) -
-             t22 * t90 * t92 * w *
-               (t108 * t86 *
-                  (-delta * t114 - t111 * t31 + t112 * t117 * t46 + t115 -
-                   t116 * t49 - t116 * t58 + t118 * t49 + t118 * t50 +
-                   t119 * t50 + t119 * t58 - t27 * t68 -
-                   t30 * (t114 + t115 + 6 * t48 + t68) + t32 * t72 + t49 * t66 -
-                   t50 * t70 + t58 * t69 + t67 + t71) -
-                t53 * t72 * t88) -
-             3 * t23 * t93 * t94 +
-             t34 * t95 *
-               (7 * Pw * delta * t0 * t28 * t89 +
-                3 * Pw * delta * t28 * t89 * theta + 2 * Pw * delta * t28 +
-                12 * Pw * t26 * t28 * theta + 2 * Pw * t26 * t28 +
-                11 * delta * t0 * t101 * t102 * t89 +
-                18 * delta * t0 * t25 * t45 * t89 +
-                3 * delta * t25 * t45 * t89 * theta - delta * t27 * t98 +
-                t0 * t101 * t102 * t107 * t89 - t100 * t40 - 2 * t100 -
-                t104 * t106 - t105 * t40 - t105 +
-                4 * t25 * t26 * t40 * t45 * theta +
-                8 * t25 * t26 * t45 * theta + 4 * t26 * theta + 2 * t26 -
-                3 * t29 * t96 - 12 * t32 - t43 - t55 - t96 - t97 * t98 -
-                t97 * t99 - t97 - 2);
+      double t31 = t12 * t30;
+      double t32 = 3 * L_w;
+      double t33 = t14 * theta;
+      double t34 = theta + 1;
+      double t35 = -A_w * t13 * theta + delta * t33 + t34;
+      double t36 = -t35;
+      double t37 = (t36 * t36);
+      double t38 = 1.0 / t37;
+      double t39 = 2 * theta;
+      double t40 = -t14 * t39;
+      double t41 = 2 * L_w;
+      double t42 = t14 * t41;
+      double t43 = t0 * t30;
+      double t44 = delta * t43;
+      double t45 = t34 + t40;
+      double t46 = 2 * A_w * L_w * delta * t0 * t13 +
+                   A_w * L_w * delta * t13 * t35 * theta + L_w * t34 * theta -
+                   t0 * t42 - t15 * t39 - t26 * t45 - t39 - t40 - t41 * t44 - 1;
+      double t47 = (b_w * b_w);
+      double t48 = 1.0 / t47;
+      double t49 = t0 * t14;
+      double t50 = t0 * t15;
+      double t51 = 3 * theta;
+      double t52 = t51 + 2;
+      double t53 = t0 + t52;
+      double t54 = t14 * t51;
+      double t55 = t15 * t51;
+      double t56 = -t54 + t55;
+      double t57 =
+        t23 * t43 + 2 * t43 - 3 * t44 - 3 * t49 + 3 * t50 + t53 + t56;
+      double t58 = std::pow(B_u, delta) * t5;
+      double t59 = std::pow(B_v, delta) * t10;
+      double t60 = std::pow(B_w, delta);
+      double t61 = A_w * L_w * delta * t13 * t60 - L_u * t58 - L_v * t59;
+      double t62 = (t61 * t61);
+      double t63 = std::pow(B_w, -t20) * t28 * t47 * t62 / (t23 * t27);
+      double t64 = 1.0 / b_w;
+      double t65 = t19 * t64;
+      double t66 = t19 * t61;
+      double t67 = 1.0 / A_w;
+      double t68 = 1.0 / t60;
+      double t69 = 1.0 / delta;
+      double t70 = B_w * t67 * t68 * t69;
+      double t71 = b_w * t70;
+      double t72 = (L_w * L_w);
+      double t73 = 2 * t66;
+      double t74 = A_w * delta * t13 * t60 * t72 * (A_w * t13 - t15 - 1) +
+                   B_w * t19 * t36 * t62 * t67 * t68 * t69 -
+                   (L_u * L_u) * t58 * (A_u * t3 - t5 - 1) -
+                   (L_v * L_v) * t59 * (A_v * t8 - t10 - 1) - t17 * t73;
+      double t75 = t72 * theta;
+      double t76 = t0 * t72;
+      double t77 = 12 * t30;
+      double t78 = t30 * t75;
+      double t79 = 7 * t15;
+      double t80 = (A_w * A_w * A_w);
+      double t81 = std::pow(B_w, -3);
+      double t82 = t80 * t81;
+      double t83 = (delta * delta * delta) * t82;
+      double t84 = t23 * t30;
+      double t85 = 1.0 / t36;
+      double t86 = t19 * t85;
+      double t87 = 11 * theta;
+      double t88 = (theta * theta * theta);
+      double t89 = 6 * t0;
+      double t90 = t30 * t89;
+      double t91 = 6 * t88;
+      double t92 = -t14 * t89;
+      double t93 = t32 * t49;
+      double t94 = t32 * t50;
+      double t95 = t32 * t44;
+      return L_u * t19 *
+               (-3 * t2 * t4 + t2 - t20 * t4 - t21 * t22 + t21 * t23 + 2 * t21 +
+                2 * t4 + 3 * t6 - 2) +
+             L_v * t19 *
+               (3 * t11 - t20 * t9 - t22 * t24 + t23 * t24 + 2 * t24 -
+                3 * t7 * t9 + t7 + 2 * t9 - 2) -
+             t1 * t38 * (t46 * t46) +
+             t1 * t63 *
+               (-t38 * t48 * (t57 * t57) +
+                t48 * t85 *
+                  (18 * A_w * t0 * t13 + 7 * A_w * t13 * t88 +
+                   11 * A_w * t13 * theta + 18 * delta * t0 * t27 * t29 +
+                   18 * delta * t27 * t29 * t88 - 11 * delta * t82 * t88 -
+                   t0 * t77 - t15 * t87 + 6 * t23 * t80 * t81 * t88 -
+                   t23 * t90 - 18 * t50 - t77 * t88 - t79 * t88 +
+                   6 * t80 * t81 * t88 - t83 * t88 - t84 * t91 - t87 - t88 -
+                   t89 - 6)) -
+             t1 * std::pow(A_u * L_u * t3 * theta - t2 - t6 + 1, 2) -
+             t1 * std::pow(A_v * L_v * t8 * theta - t11 - t7 + 1, 2) +
+             (t17 * t17) * t18 - t18 * t63 * (-t37 * t48 + t48 * t57) -
+             t19 * t32 *
+               (t12 + 2 * t14 + 3 * t16 - t22 * t31 + t23 * t31 - t25 -
+                3 * t26 + 2 * t31 - 2) +
+             3 * t19 * t36 * t70 * t74 - t57 * t70 * t74 * t86 +
+             6 * t66 * t71 * (-t17 * t36 * t65 + t19 * t46 * t64) -
+             t71 * t73 *
+               (-t38 * t46 * t57 * t65 +
+                t64 * t86 *
+                  (L_w * delta * t30 * t91 - delta * t90 - t12 * t53 +
+                   t15 * t89 - t16 * t57 + t26 * (-6 * t33 + t53 + t90 + t92) +
+                   t34 * t51 + t34 * t93 - t34 * t94 + t35 * t55 - t35 * t94 +
+                   t35 * t95 - t45 * t54 + t45 * t93 + t45 * t95 + t52 + t56 +
+                   t92)) +
+             t86 * (12 * A_w * L_w * delta * t13 * theta +
+                    2 * A_w * L_w * delta * t13 + 7 * A_w * t0 * t13 * t72 +
+                    3 * A_w * t13 * t72 * theta + 2 * A_w * t13 +
+                    4 * L_w * t23 * t27 * t29 * theta +
+                    8 * L_w * t27 * t29 * theta + 4 * L_w * theta + 2 * L_w +
+                    18 * delta * t0 * t27 * t29 * t72 - delta * t12 * t77 +
+                    3 * delta * t27 * t29 * t72 * theta -
+                    11 * delta * t76 * t82 + 6 * t0 * t23 * t72 * t80 * t81 +
+                    6 * t0 * t72 * t80 * t81 - 3 * t15 * t75 - t23 * t78 - t25 -
+                    12 * t26 - t42 - t75 - t76 * t77 - t76 * t79 - t76 * t83 -
+                    6 * t76 * t84 - t76 - 2 * t78 - 2);
     };
     return tools_eigen::binaryExpr_or_nan(u, parameters, f);
   } else if (deriv == "par1par2") {
@@ -2241,188 +2220,180 @@ Bb1Bicop::logpdf_deriv2_raw(const Eigen::MatrixXd& u,
                 const double& u2,
                 const Eigen::Ref<const Eigen::VectorXd>& par) {
       double theta = std::fmax(par(0), 1e-10), delta = par(1);
-      double Pu = std::pow(u1, -theta), Pv = std::pow(u2, -theta);
-      double su = std::pow(Pu - 1.0, delta), sv = std::pow(Pv - 1.0, delta);
-      double w = std::pow(std::pow(su + sv, 1.0 / delta) + 1.0, -1.0 / theta);
-      double Pw = std::pow(w, -theta);
-      double t0 = Pu - 1;
-      double t1 = std::log(t0);
-      double t2 = delta * t1;
-      double t3 = t2 + 1;
-      double t4 = -t0;
-      double t5 = std::log(u1);
-      double t6 = t5 * theta;
-      double t7 = 1.0 / t4;
-      double t8 = Pu * t7;
-      double t9 = t6 * t8;
-      double t10 = -t6 - t9;
-      double t11 = 1.0 / delta;
-      double t12 = 1.0 / theta;
-      double t13 = t11 * t12;
-      double t14 = Pv - 1;
-      double t15 = std::log(t14);
-      double t16 = delta * t15;
-      double t17 = t16 + 1;
-      double t18 = -t14;
-      double t19 = std::log(u2);
-      double t20 = t19 * theta;
-      double t21 = 1.0 / t18;
-      double t22 = Pv * t21;
-      double t23 = t20 * t22;
-      double t24 = -t20 - t23;
-      double t25 = Pw - 1;
-      double t26 = (t25 * t25);
-      double t27 = -t25;
-      double t28 = std::pow(t27, -2);
-      double t29 = std::log(t25);
-      double t30 = delta * t29;
-      double t31 = t30 + 1;
-      double t32 = std::log(w);
-      double t33 = t32 * theta;
-      double t34 = 1.0 / t27;
-      double t35 = Pw * t34;
-      double t36 = t33 * t35;
-      double t37 = delta * t36;
-      double t38 = -t33 - t36;
-      double t39 = t37 + t38 + 1;
-      double t40 = 2 * theta;
+      double L_u = std::log(u1);
+      double L_v = std::log(u2);
+      double A_u = std::exp(-theta * L_u);
+      double A_v = std::exp(-theta * L_v);
+      double B_u = std::expm1(-theta * L_u);
+      double B_v = std::expm1(-theta * L_v);
+      double LB_u = std::log(B_u);
+      double LB_v = std::log(B_v);
+      double lsu = delta * LB_u;
+      double lsv = delta * LB_v;
+      double lsmax = std::fmax(lsu, lsv);
+      double LB_w =
+        (lsmax + std::log1p(std::exp(std::fmin(lsu, lsv) - lsmax))) / delta;
+      double B_w = std::exp(LB_w);
+      double A_w = 1.0 + B_w;
+      double L_w = -std::log1p(B_w) / theta;
+      double b_w = std::exp(L_w);
+      double t0 = LB_u * delta;
+      double t1 = t0 + 1;
+      double t2 = L_u * theta;
+      double t3 = 1.0 / B_u;
+      double t4 = A_u * t3;
+      double t5 = t2 * t4;
+      double t6 = -A_u * L_u * t3 * theta + t2 - 1;
+      double t7 = 1.0 / delta;
+      double t8 = 1.0 / theta;
+      double t9 = t7 * t8;
+      double t10 = LB_v * delta;
+      double t11 = t10 + 1;
+      double t12 = L_v * theta;
+      double t13 = 1.0 / B_v;
+      double t14 = A_v * t13;
+      double t15 = t12 * t14;
+      double t16 = -A_v * L_v * t13 * theta + t12 - 1;
+      double t17 = LB_w * delta;
+      double t18 = t17 + 1;
+      double t19 = L_w * theta;
+      double t20 = 1.0 / B_w;
+      double t21 = A_w * t20;
+      double t22 = t19 * t21;
+      double t23 = delta * t22;
+      double t24 = t19 - t22 - 1;
+      double t25 = -t23 - t24;
+      double t26 = 2 * delta;
+      double t27 = (delta * delta);
+      double t28 = LB_w * t27;
+      double t29 = t17 * t19 - t17 * t22 - t17 + t22 * t26 + t22 * t28 + t24;
+      double t30 = 1.0 / A_w;
+      double t31 = std::pow(B_w, delta);
+      double t32 = 1.0 / t31;
+      double t33 = std::pow(B_u, delta);
+      double t34 = L_u * t33 * t4;
+      double t35 = std::pow(B_v, delta);
+      double t36 = L_v * t14 * t35;
+      double t37 = A_w * L_w * delta * t20 * t31 - delta * t34 - delta * t36;
+      double t38 = t18 * t7;
+      double t39 = 1.0 / b_w;
+      double t40 = t21 * theta;
       double t41 = delta * t40;
-      double t42 = (delta * delta);
-      double t43 = t30 * t33;
-      double t44 = t35 * t40;
-      double t45 = delta * t32 * t44;
-      double t46 = t29 * t42;
-      double t47 = t36 * t46;
-      double t48 = t30 * t36;
-      double t49 = 1.0 / Pw;
-      double t50 = std::pow(t25, delta);
-      double t51 = 1.0 / t50;
-      double t52 = std::pow(t0, delta);
-      double t53 = t5 * t52;
-      double t54 = std::pow(t14, delta);
-      double t55 = t19 * t54;
-      double t56 = -Pu * delta * t53 / t0 - Pv * delta * t55 / t14 +
-                   Pw * delta * t32 * t50 / t25;
-      double t57 = 1.0 / w;
-      double t58 = t11 * t57;
-      double t59 = t35 * theta;
-      double t60 = theta + 1;
-      double t61 = t59 + t60;
-      double t62 = -Pw * delta * t34 * theta + t61;
-      double t63 = -t62;
-      double t64 = t26 * t28;
-      double t65 = t63 * t64;
-      double t66 = -2 * Pw * delta * t34 * theta;
-      double t67 = -t30 * t62 - t61 - t66;
-      double t68 = t25 * t34;
-      double t69 = (theta * theta);
-      double t70 = 2 * delta;
-      double t71 = t32 * t69;
-      double t72 = t35 * t71;
-      double t73 = (Pw * Pw);
-      double t74 = t28 * t73;
-      double t75 = t71 * t74;
-      double t76 = t44 + t60;
-      double t77 = 2 * Pw * t32 * t34 * t69 + Pw * t32 * t34 * t76 * theta +
-                   t32 * t60 * theta - t37 * t62 - t40 - t44 - t66 - t70 * t72 -
-                   t70 * t75 - 1;
-      double t78 = (t63 * t63);
-      double t79 = 1.0 / t78;
-      double t80 = t67 * t79;
-      double t81 = (w * w);
-      double t82 = 1.0 / t81;
-      double t83 = 3 * theta;
-      double t84 = t35 * t83;
-      double t85 = t69 * t74;
-      double t86 = delta * t84;
-      double t87 = -t86;
-      double t88 = t35 * t69;
-      double t89 = 3 * t88;
-      double t90 = t83 + 2;
-      double t91 = t69 + t90;
-      double t92 = 2 * t85 + t89 + t91;
-      double t93 = -3 * delta * t85 - delta * t89 + t42 * t85 + t84 + t87 + t92;
-      double t94 = 1.0 / t73;
-      double t95 = 1.0 / t42;
-      double t96 = 1.0 / t69;
-      double t97 = std::pow(t25, -t70);
-      double t98 = t1 * t52 + t15 * t54 - t29 * t50;
-      double t99 = t26 * t98;
-      double t100 = t12 * t57;
-      double t101 = t100 * t77;
-      double t102 = 1.0 / t63;
-      double t103 = t30 * t71;
-      double t104 = 3 * t72;
-      double t105 = 6 * delta;
-      double t106 = 3 * t75;
-      double t107 = (delta * delta * delta);
-      double t108 = t13 * t56;
-      double t109 = t49 * t51;
-      double t110 = t109 * t34 * t63;
-      double t111 = -t108 * t110 * t99 + t11 * t31 * t56 * t68 +
-                    t12 * t39 * t68 * t98 + t17 * t22 * t55 + t3 * t53 * t8 -
-                    t31 * t32 * t35 * t50;
-      double t112 = t102 * t11;
-      double t113 = t109 * t25;
-      double t114 = -t62 * t86 + t84;
-      double t115 = t113 * w;
-      double t116 = 11 * theta;
-      double t117 = (theta * theta * theta);
-      double t118 = 6 * t69;
-      double t119 = t117 * t74;
-      double t120 = (Pw * Pw * Pw);
-      double t121 = std::pow(t27, -3);
-      double t122 = 6 * t117 * t120 * t121;
-      double t123 = t118 * t74;
-      double t124 = 6 * t119;
-      double t125 = t118 * t35;
-      double t126 = t104 * t60;
-      double t127 = delta * t62;
-      return -(t0 * t0) * t13 * t3 * (delta * t9 + t10 + 1) / (t4 * t4) -
-             t0 * t13 * t7 *
-               (t1 * t42 * t9 + t10 - t2 * t6 - t2 * t9 + t3 + t41 * t5 * t8) +
-             t102 * t11 * t12 *
-               (4 * delta * t59 + 3 * t103 * t35 + 2 * t103 * t74 + t103 -
-                t104 * t46 + t104 - t105 * t72 - t105 * t75 + t106 * t42 -
-                t106 * t46 + t107 * t29 * t75 - t30 * t40 - t30 * t44 - t30 +
-                t33 + t36 - t40 + t43 + t44 * t46 - t44 - t45 - t47 + t48 +
-                2 * t71 * t74 + t71 - 1) -
-             t108 * t115 *
-               (t112 * t57 * (t114 + t30 * t93 - t61 * t86 + t92) -
-                t58 * t80 * t93) +
-             3 * t11 * t12 * t25 * t34 * (t31 + t38 - t43 + t45 + t47 - t48) +
-             3 * t11 * t12 * t25 * t49 * t51 * t56 * w *
-               (-t31 * t58 * t65 - t58 * t67 * t68) +
-             3 * t11 * t12 * t25 * t49 * t51 * t98 * w *
-               (-t100 * t39 * t65 - t101 * t68) +
-             3 * t11 * t12 * t26 * t28 * t31 * t39 -
-             3 * t110 * t111 * t13 * t26 - t111 * t112 * t113 * t12 * t93 -
-             t115 * t13 * t98 *
-               (t100 * t102 *
-                  (delta * t106 * t76 - delta * t123 + delta * t124 * t32 -
-                   delta * t125 + delta * t126 + t104 * t127 - t104 * t76 +
-                   t106 * t127 + t114 + t125 - t126 - t33 * t91 -
-                   t36 * (t123 + t125 + 6 * t59 + t91) + t37 * t93 + t60 * t83 +
-                   t76 * t84 + t87 + t90) -
-                t101 * t79 * t93) -
-             t13 * (t14 * t14) * t17 * (delta * t23 + t24 + 1) / (t18 * t18) -
-             t13 * t14 * t21 *
-               (t15 * t23 * t42 - t16 * t20 - t16 * t23 + t17 +
-                t19 * t22 * t41 + t24) -
-             t13 * t77 * t80 +
-             t26 * t56 * t81 * t94 * t95 * t96 * t97 * t98 *
-               (t102 * t82 *
-                  (7 * Pw * delta * t117 * t34 + 18 * Pw * delta * t34 * t69 +
-                   11 * Pw * delta * t34 * theta +
-                   11 * delta * t117 * t120 * t121 +
-                   18 * delta * t117 * t28 * t73 +
-                   18 * delta * t28 * t69 * t73 + t107 * t117 * t120 * t121 -
-                   t116 * t35 - t116 - 7 * t117 * t35 - t117 - t118 -
-                   12 * t119 - t122 * t42 - t122 - t123 * t42 - t124 * t42 -
-                   12 * t85 - 18 * t88 - 6) -
-                t79 * t82 * (t93 * t93)) -
-             3 * t56 * t81 * t94 * t95 * t96 * t97 * t99 *
-               (-t64 * t78 * t82 - t68 * t82 * t93);
+      double t42 = theta + 1;
+      double t43 = -t40 + t42;
+      double t44 = t41 + t43;
+      double t45 = -t44;
+      double t46 = t39 * t45;
+      double t47 = 2 * theta;
+      double t48 = t21 * t47;
+      double t49 = delta * t48;
+      double t50 = -t17 * t44 - t43 - t49;
+      double t51 = -t48;
+      double t52 = (theta * theta);
+      double t53 = L_w * t52;
+      double t54 = t21 * t53;
+      double t55 = (A_w * A_w);
+      double t56 = (B_w * B_w);
+      double t57 = 1.0 / t56;
+      double t58 = t55 * t57;
+      double t59 = t53 * t58;
+      double t60 = t42 + t51;
+      double t61 = A_w * L_w * delta * t20 * t44 * theta +
+                   2 * A_w * L_w * delta * t20 * t52 + L_w * t42 * theta -
+                   t22 * t60 - t26 * t59 - t47 - t49 - t51 - 2 * t54 - 1;
+      double t62 = (t45 * t45);
+      double t63 = 1.0 / t62;
+      double t64 = (b_w * b_w);
+      double t65 = 1.0 / t64;
+      double t66 = 3 * theta;
+      double t67 = t21 * t66;
+      double t68 = -t67;
+      double t69 = t52 * t58;
+      double t70 = delta * t67;
+      double t71 = t21 * t52;
+      double t72 = 3 * t71;
+      double t73 = t66 + 2;
+      double t74 = t52 + t73;
+      double t75 = 2 * t69 - t72 + t74;
+      double t76 = -3 * delta * t69 + delta * t72 + t27 * t69 + t68 + t70 + t75;
+      double t77 = 1.0 / t55;
+      double t78 = std::pow(B_w, -t26);
+      double t79 = 1.0 / t27;
+      double t80 = 1.0 / t52;
+      double t81 = LB_u * t33 + LB_v * t35 - LB_w * t31;
+      double t82 = t25 * t8;
+      double t83 = A_w * L_w * t18 * t20 * t31 +
+                   B_w * t30 * t32 * t37 * t45 * t7 * t8 * t81 - t1 * t34 -
+                   t11 * t36 - t37 * t38 - t81 * t82;
+      double t84 = 1.0 / t45;
+      double t85 = t17 * t47;
+      double t86 = t17 * t53;
+      double t87 = 3 * t54;
+      double t88 = 6 * delta;
+      double t89 = 3 * t59;
+      double t90 = (delta * delta * delta);
+      double t91 = B_w * t30 * t32;
+      double t92 = t39 * t7;
+      double t93 = t63 * t76;
+      double t94 = t44 * t70 + t68;
+      double t95 = b_w * t9 * t91;
+      double t96 = 11 * theta;
+      double t97 = (theta * theta * theta);
+      double t98 = 6 * t52;
+      double t99 = t58 * t97;
+      double t100 = (A_w * A_w * A_w);
+      double t101 = std::pow(B_w, -3);
+      double t102 = t100 * t101 * t97;
+      double t103 = t58 * t98;
+      double t104 = 6 * t99;
+      double t105 = t39 * t8;
+      double t106 = t21 * t98;
+      double t107 = -t106;
+      double t108 = t42 * t87;
+      double t109 = delta * t44;
+      return 3 * B_w * b_w * t30 * t32 * t37 * t7 * t8 *
+               (-t38 * t46 + t39 * t50 * t7) +
+             3 * B_w * b_w * t30 * t32 * t7 * t8 * t81 *
+               (t39 * t61 * t8 - t46 * t82) +
+             3 * B_w * t30 * t32 * t45 * t7 * t8 * t83 -
+             t1 * t9 * (-delta * t5 - t6) - t11 * t9 * (-delta * t15 - t16) +
+             3 * t18 * t25 * t7 * t8 + 3 * t29 * t9 -
+             3 * t37 * t56 * t64 * t77 * t78 * t79 * t80 * t81 *
+               (-t62 * t65 + t65 * t76) +
+             t37 * t56 * t64 * t77 * t78 * t79 * t80 * t81 *
+               (-t63 * t65 * (t76 * t76) +
+                t65 * t84 *
+                  (18 * A_w * t20 * t52 + 7 * A_w * t20 * t97 +
+                   11 * A_w * t20 * theta - 11 * delta * t102 -
+                   delta * t21 * t96 - 7 * delta * t21 * t97 +
+                   18 * delta * t52 * t55 * t57 + 18 * delta * t55 * t57 * t97 -
+                   18 * delta * t71 + 6 * t100 * t101 * t27 * t97 +
+                   6 * t100 * t101 * t97 - t102 * t90 - t103 * t27 -
+                   t104 * t27 - 12 * t69 - t96 - t97 - t98 - 12 * t99 - 6)) -
+             t37 * t95 *
+               (-t50 * t92 * t93 +
+                t84 * t92 * (t17 * t76 + t43 * t70 + t75 + t94)) -
+             t50 * t61 * t63 * t9 +
+             t7 * t8 * t84 *
+               (LB_w * t59 * t90 + t21 * t85 - 3 * t21 * t86 + t27 * t89 -
+                t28 * t48 + t28 * t87 - t28 * t89 + t29 - 4 * t41 - t47 + t48 +
+                t53 + t54 * t88 + 2 * t58 * t86 - t59 * t88 + 2 * t59 - t85 +
+                t86 - t87) +
+             t7 * t8 *
+               (A_u * LB_u * L_u * delta * t3 * theta + LB_u * delta -
+                LB_u * t27 * t5 - t0 * t2 - t26 * t5 - t6) +
+             t7 * t8 *
+               (A_v * LB_v * L_v * delta * t13 * theta + LB_v * delta -
+                LB_v * t15 * t27 - t10 * t12 - t15 * t26 - t16) -
+             t76 * t83 * t84 * t9 * t91 -
+             t81 * t95 *
+               (-t105 * t61 * t93 +
+                t105 * t84 *
+                  (L_w * delta * t104 - delta * t103 + delta * t106 -
+                   delta * t108 + delta * t60 * t89 + t107 + t108 - t109 * t87 +
+                   t109 * t89 - t19 * t74 +
+                   t22 * (t103 + t107 - 6 * t40 + t74) - t23 * t76 + t42 * t66 -
+                   t60 * t67 + t60 * t87 + t70 + t73 + t94));
     };
     return tools_eigen::binaryExpr_or_nan(u, parameters, f);
   } else if (deriv == "par2par2") {
@@ -2430,115 +2401,106 @@ Bb1Bicop::logpdf_deriv2_raw(const Eigen::MatrixXd& u,
                 const double& u2,
                 const Eigen::Ref<const Eigen::VectorXd>& par) {
       double theta = std::fmax(par(0), 1e-10), delta = par(1);
-      double Pu = std::pow(u1, -theta), Pv = std::pow(u2, -theta);
-      double su = std::pow(Pu - 1.0, delta), sv = std::pow(Pv - 1.0, delta);
-      double w = std::pow(std::pow(su + sv, 1.0 / delta) + 1.0, -1.0 / theta);
-      double Pw = std::pow(w, -theta);
-      double t0 = (delta * delta);
-      double t1 = 1.0 / t0;
-      double t2 = Pu - 1;
-      double t3 = -t2;
-      double t4 = std::log(t2);
-      double t5 = delta * t4;
-      double t6 = Pv - 1;
-      double t7 = -t6;
-      double t8 = std::log(t6);
-      double t9 = delta * t8;
-      double t10 = 1.0 / delta;
-      double t11 = Pw - 1;
-      double t12 = (t11 * t11);
-      double t13 = -t11;
-      double t14 = std::pow(t13, -2);
-      double t15 = std::log(t11);
-      double t16 = delta * t15;
-      double t17 = t16 + 1;
-      double t18 = 1.0 / t13;
-      double t19 = Pw * t18;
-      double t20 = t19 * theta;
-      double t21 = t20 + theta + 1;
-      double t22 = -Pw * delta * t18 * theta + t21;
-      double t23 = -t22;
-      double t24 = (t23 * t23);
-      double t25 = 1.0 / t24;
-      double t26 = 2 * Pw * delta * t18 * theta - t16 * t22 - t21;
-      double t27 = 1.0 / t23;
-      double t28 = 2 * t15;
-      double t29 = (t15 * t15);
-      double t30 = delta * t22;
-      double t31 = 1.0 / Pw;
-      double t32 = 1.0 / theta;
-      double t33 = std::pow(t11, delta);
-      double t34 = 1.0 / t33;
-      double t35 = std::pow(t2, delta);
-      double t36 = std::pow(t6, delta);
-      double t37 = -t15 * t33 + t35 * t4 + t36 * t8;
-      double t38 = t12 * t14;
-      double t39 = 1.0 / w;
-      double t40 = t10 * t39;
-      double t41 = t11 * t18;
-      double t42 = t26 * t40;
-      double t43 = (w * w);
-      double t44 = 1.0 / t43;
-      double t45 = (theta * theta);
-      double t46 = (Pw * Pw);
-      double t47 = t14 * t46;
-      double t48 = t45 * t47;
-      double t49 = 3 * theta;
-      double t50 = t19 * t49;
-      double t51 = delta * t50;
-      double t52 = t19 * t45;
-      double t53 = 3 * t52;
-      double t54 = t45 + 2 * t48 + t49 + t50 + t53 + 2;
-      double t55 = -3 * delta * t48 - delta * t53 + t0 * t48 - t51 + t54;
-      double t56 = 1.0 / t46;
-      double t57 = 1.0 / t45;
-      double t58 = std::pow(t11, -2 * delta);
-      double t59 = (t37 * t37);
-      double t60 = t12 * t59;
-      double t61 = 2 * t37;
-      double t62 = t31 * t32 * t34;
-      double t63 = t10 * t62;
-      double t64 = t18 * t23 * t63;
-      double t65 = t10 * t17 * t41 * t61 - t29 * t33 + t35 * (t4 * t4) +
-                   t36 * (t8 * t8) - t60 * t64;
-      double t66 = t10 * t27;
-      double t67 = 11 * theta;
-      double t68 = (theta * theta * theta);
-      double t69 = 6 * t45;
-      double t70 = 12 * t47;
-      double t71 = 6 * t68;
-      double t72 = (Pw * Pw * Pw);
-      double t73 = std::pow(t13, -3);
-      double t74 = t71 * t72 * t73;
-      double t75 = t0 * t47;
-      return 3 * t1 * t12 * t14 * (t17 * t17) +
-             t1 * t12 * t43 * t56 * t57 * t58 * t59 *
-               (-t25 * t44 * (t55 * t55) +
-                t27 * t44 *
-                  (18 * Pw * delta * t18 * t45 + 7 * Pw * delta * t18 * t68 +
-                   11 * Pw * delta * t18 * theta +
-                   (delta * delta * delta) * t68 * t72 * t73 +
-                   18 * delta * t14 * t45 * t46 + 18 * delta * t14 * t46 * t68 +
-                   11 * delta * t68 * t72 * t73 - t0 * t74 - t19 * t67 -
-                   7 * t19 * t68 - t45 * t70 - 18 * t52 - t67 - t68 * t70 -
-                   t68 - t69 * t75 - t69 - t71 * t75 - t74 - 6)) -
-             t1 * (t2 * t2) * std::pow(t5 + 1, 2) / (t3 * t3) -
-             t1 * t25 * (t26 * t26) -
-             3 * t1 * t43 * t56 * t57 * t58 * t60 *
-               (-t24 * t38 * t44 - t41 * t44 * t55) -
-             t1 * (t6 * t6) * std::pow(t9 + 1, 2) / (t7 * t7) +
-             3 * t10 * t11 * t15 * t18 * (t16 + 2) +
-             6 * t10 * t11 * t31 * t32 * t34 * t37 * w *
-               (-t17 * t23 * t38 * t40 - t41 * t42) -
-             t10 * t2 * t4 * (t5 + 2) / t3 +
-             t10 * t27 *
-               (4 * Pw * delta * t15 * t18 * theta + 2 * Pw * t18 * theta -
-                t20 * t28 - t28 * theta - t28 - t29 * t30) -
-             t10 * t6 * t8 * (t9 + 2) / t7 - t11 * t55 * t62 * t65 * t66 -
-             t11 * t61 * t63 * w *
-               (-t25 * t42 * t55 +
-                t39 * t66 * (t16 * t55 - t21 * t51 - t30 * t50 + t54)) -
-             3 * t12 * t64 * t65;
+      double L_u = std::log(u1);
+      double L_v = std::log(u2);
+      double B_u = std::expm1(-theta * L_u);
+      double B_v = std::expm1(-theta * L_v);
+      double LB_u = std::log(B_u);
+      double LB_v = std::log(B_v);
+      double lsu = delta * LB_u;
+      double lsv = delta * LB_v;
+      double lsmax = std::fmax(lsu, lsv);
+      double LB_w =
+        (lsmax + std::log1p(std::exp(std::fmin(lsu, lsv) - lsmax))) / delta;
+      double B_w = std::exp(LB_w);
+      double A_w = 1.0 + B_w;
+      double L_w = -std::log1p(B_w) / theta;
+      double b_w = std::exp(L_w);
+      double t0 = 1.0 / delta;
+      double t1 = LB_u * delta;
+      double t2 = LB_v * delta;
+      double t3 = LB_w * delta;
+      double t4 = 3 * t0;
+      double t5 = (delta * delta);
+      double t6 = 1.0 / t5;
+      double t7 = t3 + 1;
+      double t8 = 3 * t6;
+      double t9 = 1.0 / B_w;
+      double t10 = A_w * t9;
+      double t11 = t10 * theta;
+      double t12 = -t11 + theta + 1;
+      double t13 = delta * t11 + t12;
+      double t14 = -t13;
+      double t15 = (t14 * t14);
+      double t16 = 1.0 / t15;
+      double t17 = 2 * delta;
+      double t18 = -t11 * t17 - t12 - t13 * t3;
+      double t19 = 2 * LB_w;
+      double t20 = (LB_w * LB_w);
+      double t21 = delta * t13;
+      double t22 = 1.0 / t14;
+      double t23 = t0 * t22;
+      double t24 = 1.0 / b_w;
+      double t25 = t0 * t24;
+      double t26 = std::pow(B_u, delta);
+      double t27 = std::pow(B_v, delta);
+      double t28 = std::pow(B_w, delta);
+      double t29 = LB_u * t26 + LB_v * t27 - LB_w * t28;
+      double t30 = t0 * t29;
+      double t31 = B_w / (A_w * t28 * theta);
+      double t32 = b_w * t31;
+      double t33 = 2 * t30;
+      double t34 = (t29 * t29);
+      double t35 = t14 * t31;
+      double t36 = (LB_u * LB_u) * t26 + (LB_v * LB_v) * t27 + t0 * t34 * t35 -
+                   t20 * t28 - t33 * t7;
+      double t37 = (b_w * b_w);
+      double t38 = 1.0 / t37;
+      double t39 = (theta * theta);
+      double t40 = (A_w * A_w);
+      double t41 = (B_w * B_w);
+      double t42 = 1.0 / t41;
+      double t43 = t40 * t42;
+      double t44 = t39 * t43;
+      double t45 = 3 * theta;
+      double t46 = t10 * t45;
+      double t47 = delta * t46;
+      double t48 = t10 * t39;
+      double t49 = 3 * t48;
+      double t50 = t39 + 2 * t44 + t45 - t46 - t49 + 2;
+      double t51 = -3 * delta * t44 + delta * t49 + t44 * t5 + t47 + t50;
+      double t52 = std::pow(B_w, -t17) * t34 * t37 * t41 / (t39 * t40);
+      double t53 = 11 * theta;
+      double t54 = (theta * theta * theta);
+      double t55 = 6 * t39;
+      double t56 = 12 * t43;
+      double t57 = (A_w * A_w * A_w);
+      double t58 = std::pow(B_w, -3);
+      double t59 = t54 * t57 * t58;
+      double t60 = t43 * t5;
+      return LB_u * t0 * (t1 + 2) + LB_v * t0 * (t2 + 2) -
+             LB_w * t4 * (t3 + 2) - t16 * (t18 * t18) * t6 -
+             t23 * t31 * t36 * t51 +
+             t23 * (2 * A_w * LB_w * t9 * theta - 4 * t11 * t3 - 2 * t11 -
+                    t19 * theta - t19 - t20 * t21) +
+             6 * t30 * t32 * (t0 * t18 * t24 - t14 * t25 * t7) -
+             t32 * t33 *
+               (-t16 * t18 * t25 * t51 +
+                t23 * t24 * (t12 * t47 + t21 * t46 + t3 * t51 + t50)) +
+             t35 * t36 * t4 +
+             t52 * t6 *
+               (-t16 * t38 * (t51 * t51) +
+                t22 * t38 *
+                  (18 * A_w * t39 * t9 + 7 * A_w * t54 * t9 +
+                   11 * A_w * t9 * theta - (delta * delta * delta) * t59 -
+                   delta * t10 * t53 - 7 * delta * t10 * t54 +
+                   18 * delta * t39 * t40 * t42 + 18 * delta * t40 * t42 * t54 -
+                   18 * delta * t48 - 11 * delta * t59 - t39 * t56 +
+                   6 * t5 * t54 * t57 * t58 - t53 - t54 * t56 +
+                   6 * t54 * t57 * t58 - 6 * t54 * t60 - t54 - t55 * t60 - t55 -
+                   6)) -
+             t52 * t8 * (-t15 * t38 + t38 * t51) - t6 * std::pow(t1 + 1, 2) -
+             t6 * std::pow(t2 + 1, 2) + (t7 * t7) * t8;
     };
     return tools_eigen::binaryExpr_or_nan(u, parameters, f);
   }
@@ -2568,5 +2530,19 @@ inline Eigen::MatrixXd
 Bb1Bicop::tau_to_parameters(const double& tau)
 {
   return no_tau_to_parameters(tau);
+}
+
+//! A starting value on the level curve of Kendall's tau,
+//! `delta = 2 / ((1 - tau) (theta + 2))`, halfway between the Gumbel end
+//! (`theta = 0`) and the Clayton end (`delta = 1`).
+inline Eigen::MatrixXd
+Bb1Bicop::get_start_parameters(const double tau)
+{
+  const double t = std::fabs(tau);
+  const double theta = std::min(t / (1 - t), parameters_upper_bounds_(0));
+  Eigen::VectorXd par(2);
+  par << theta, 2 / ((1 - t) * (theta + 2));
+  return par.cwiseMax(parameters_lower_bounds_)
+    .cwiseMin(parameters_upper_bounds_);
 }
 }
