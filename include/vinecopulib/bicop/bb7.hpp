@@ -171,6 +171,8 @@ private:
   Eigen::MatrixXd parameters_to_taildep(const Eigen::MatrixXd& par) override;
 
   Eigen::MatrixXd tau_to_parameters(const double& tau) override;
+
+  Eigen::MatrixXd get_start_parameters(const double tau) override;
 };
 }
 

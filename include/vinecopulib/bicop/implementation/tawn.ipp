@@ -24,8 +24,9 @@ inline double
 TawnBicop::pickands(const double& t,
                     const Eigen::Ref<const Eigen::VectorXd>& parameters)
 {
-  double psi1 = parameters(0);
-  double psi2 = parameters(1);
+  // psi_i = 0 is a 0/0 form; clamped off zero
+  double psi1 = std::fmax(parameters(0), 1e-10);
+  double psi2 = std::fmax(parameters(1), 1e-10);
   double theta = parameters(2);
 
   double temp = std::pow(psi2 * t, theta) + std::pow(psi1 * (1 - t), theta);
@@ -37,8 +38,9 @@ TawnBicop::pickands_derivative2(
   const double& t,
   const Eigen::Ref<const Eigen::VectorXd>& parameters)
 {
-  double psi1 = parameters(0);
-  double psi2 = parameters(1);
+  // psi_i = 0 is a 0/0 form; clamped off zero
+  double psi1 = std::fmax(parameters(0), 1e-10);
+  double psi2 = std::fmax(parameters(1), 1e-10);
   double theta = parameters(2);
 
   // With x = (psi2 t)^theta and y = (psi1 (1-t))^theta,
@@ -96,7 +98,7 @@ TawnBicop::hfunc2_deriv2_raw(const Eigen::MatrixXd& u,
   return leaf<Hfunc2>(u, parameters, deriv);
 }
 
-inline Eigen::VectorXd
+inline Eigen::MatrixXd
 TawnBicop::get_start_parameters(const double tau)
 {
   // Initialize the power parameter from Kendall's tau as in VineCopula's

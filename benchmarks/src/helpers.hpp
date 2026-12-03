@@ -77,6 +77,44 @@ sim_data(vinecopulib::BicopFamily family, int rotation, size_t n, int seed = 5)
   return bc.simulate(n, false, { seed });
 }
 
+//! Data-generating families for the misspecified-fit and selection cases.
+const std::vector<vinecopulib::BicopFamily> tau_families = {
+  vinecopulib::BicopFamily::gaussian,
+  vinecopulib::BicopFamily::frank,
+  vinecopulib::BicopFamily::student,
+  vinecopulib::BicopFamily::clayton
+};
+
+//! Simulates from a one-parameter family, or from a Student copula with four
+//! degrees of freedom, with Kendall's tau `tau` (deterministic via seed).
+inline Eigen::MatrixXd
+sim_data_tau(vinecopulib::BicopFamily family,
+             double tau,
+             size_t n,
+             int seed = 5)
+{
+  using namespace vinecopulib;
+  Bicop bc(family);
+  Eigen::MatrixXd par;
+  if (family == BicopFamily::student) {
+    par.resize(2, 1);
+    par << std::sin(tau * constant::pi / 2), 4.0;
+  } else {
+    par = bc.tau_to_parameters(tau);
+  }
+  bc.set_parameters(par);
+  return bc.simulate(n, false, { seed });
+}
+
+//! Deterministic observation weights in [0.5, 1.5].
+inline Eigen::VectorXd
+weights(size_t n)
+{
+  Eigen::ArrayXd x =
+    Eigen::ArrayXd::LinSpaced(static_cast<Eigen::Index>(n), -3.0, 3.0);
+  return (1.0 + 0.5 * x.sin()).matrix();
+}
+
 //! Discretizes the first column of a 2-column matrix to `levels` support
 //! points and returns the 4-column (u, u^-) format used for var_types
 //! {"d", "c"}.
