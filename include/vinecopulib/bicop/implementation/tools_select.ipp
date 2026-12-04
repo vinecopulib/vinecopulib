@@ -4,6 +4,7 @@
 // the MIT license. For a copy, see the LICENSE file in the root directory of
 // vinecopulib or https://vinecopulib.github.io/vinecopulib/.
 
+#include <cmath>
 #include <vinecopulib/misc/tools_stats.hpp>
 #include <vinecopulib/misc/tools_stl.hpp>
 #include <wdm/eigen.hpp>
@@ -103,54 +104,53 @@ get_c1c2(const Eigen::MatrixXd& data,
          double tau,
          const Eigen::VectorXd& weights)
 {
-  size_t n = data.rows();
-  Eigen::MatrixXd x = Eigen::MatrixXd::Zero(n, 2);
-  Eigen::MatrixXd z1 = x;
-  Eigen::MatrixXd z2 = x;
-  x = tools_stats::qnorm(data);
+  const Eigen::MatrixXd x = tools_stats::qnorm(data);
+  const Eigen::Index n = x.rows();
+  const bool weighted = weights.size() > 0;
+  Eigen::MatrixXd z1(n, 2), z2(n, 2);
+  Eigen::VectorXd w1(weighted ? n : 0), w2(weighted ? n : 0);
+  Eigen::Index count1 = 0, count2 = 0;
+  auto append = [&](Eigen::MatrixXd& z,
+                    Eigen::VectorXd& w,
+                    Eigen::Index& count,
+                    Eigen::Index j) {
+    z.row(count) = x.row(j);
+    if (weighted) {
+      w(count) = weights(j);
+    }
+    ++count;
+  };
 
-  int count1 = 0, count2 = 0;
-  for (size_t j = 0; j < n; ++j) {
+  for (Eigen::Index j = 0; j < n; ++j) {
     if (tau > 0) {
       if ((x(j, 0) > 0) && (x(j, 1) > 0)) {
-        z1.row(count1) = x.row(j);
-        ++count1;
+        append(z1, w1, count1, j);
       }
       if ((x(j, 0) < 0) && (x(j, 1) < 0)) {
-        z2.row(count2) = x.row(j);
-        ++count2;
+        append(z2, w2, count2, j);
       }
     } else {
       if ((x(j, 0) < 0) && (x(j, 1) > 0)) {
-        z1.row(count1) = x.row(j);
-        ++count1;
+        append(z1, w1, count1, j);
       }
       if ((x(j, 0) > 0) && (x(j, 1) < 0)) {
-        z2.row(count2) = x.row(j);
-        ++count2;
+        append(z2, w2, count2, j);
       }
     }
   }
 
-  // if one of the quadrants is empty, we see it as independent
-  double c1, c2;
-  Eigen::VectorXd w;
+  // A quadrant without a defined correlation (e.g., fewer than two
+  // observations) counts as independent.
+  auto correlation = [weighted](const Eigen::MatrixXd& z,
+                                const Eigen::VectorXd& w,
+                                Eigen::Index count) {
+    Eigen::VectorXd w_count =
+      weighted ? Eigen::VectorXd(w.head(count)) : Eigen::VectorXd();
+    double c = wdm::wdm(z.topRows(count), "cor", w_count)(0, 1);
+    return std::isfinite(c) ? c : 0.0;
+  };
 
-  if (count1 == 0) {
-    c1 = 0.0;
-  } else {
-    w = (weights.size() > 0) ? weights.head(count1 - 1) : weights;
-    c1 = wdm::wdm(z1.block(0, 0, count1 - 1, 2), "cor", w)(0, 1);
-  }
-
-  if (count2 == 0) {
-    c2 = 0.0;
-  } else {
-    w = (weights.size() > 0) ? weights.head(count2 - 1) : weights;
-    c2 = wdm::wdm(z2.block(0, 0, count2 - 1, 2), "cor", w)(0, 1);
-  }
-
-  return { c1, c2 };
+  return { correlation(z1, w1, count1), correlation(z2, w2, count2) };
 }
 
 inline bool
