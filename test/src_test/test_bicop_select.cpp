@@ -8,6 +8,7 @@
 #include <limits>
 #include <vector>
 #include <vinecopulib.hpp>
+#include <vinecopulib/bicop/tools_select.hpp>
 
 namespace test_bicop_select {
 using namespace vinecopulib;
