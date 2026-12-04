@@ -7,8 +7,7 @@ expanded symbolically in terms of the generator/Pickands derivatives, with the
 copula value ``w = C(u, v)`` kept as a free runtime symbol, then CSE'd and
 emitted as a fast C++ closed form. Nothing here ships in the library.
 
-Coordinate indices ``xi``: Archimedean 0=u, 1=v, 2=theta, 3=delta; Tawn
-0=u, 1=v, 2=psi1, 3=psi2, 4=theta.
+Coordinate indices ``xi``: 0=u, 1=v, 2=theta, 3=delta.
 """
 import sympy as sp
 
@@ -117,104 +116,4 @@ def archimedean(phi_of_z):
         h1_d2=lambda xi, xj: h1val * (H1ij(xi, xj) + H1i(xi) * H1i(xj)),
         logc_d1=lambda xi: Li(xi),
         logc_d2=lambda xi, xj: Lij(xi, xj),
-    )
-
-
-# ---------------------------------------------------------------------------
-# Extreme-value assembly (Tawn). Coordinate indices: 0=u, 1=v, 2=psi1, 3=psi2,
-# 4=theta. The Pickands argument t and r = -log(uv) are kept as runtime symbols
-# (computed in the leaf preamble); A_of_t is the Pickands function A(t; params).
-# ---------------------------------------------------------------------------
-r_s, t_s, p1, p2, pth = sp.symbols('r_s t_s psi1 psi2 theta_ev', positive=True)
-
-
-def extreme_value(A_of_t):
-    """Assembly for an extreme-value copula C = exp(-r A(t)).
-
-    ``A_of_t`` is A(t_s; p1, p2, pth). Returns callables c_d1/c_d2/h1_d1/h1_d2/
-    h2_d1/h2_d2/logc_d1/logc_d2 as sympy expressions in (u, v, r_s, t_s, p1, p2,
-    pth).
-    """
-    PIDX = [2, 3, 4]
-    PU = {2: p1, 3: p2, 4: pth}
-
-    def A(k):
-        return sp.diff(A_of_t, t_s, k)
-
-    def Aa(k, a):
-        return sp.diff(sp.diff(A_of_t, t_s, k), PU[a])
-
-    def Aab(k, a, b):
-        return sp.diff(sp.diff(sp.diff(A_of_t, t_s, k), PU[a]), PU[b])
-
-    d_ = t_s * (1 - t_s)
-    dp = 1 - 2 * t_s
-    dpp = sp.Integer(-2)
-
-    E = {'val': -r_s * A(0), 'r': -A(0), 't': -r_s * A(1), 'rr': sp.Integer(0),
-         'rt': -A(1), 'tt': -r_s * A(2), 'a': lambda a: -r_s * Aa(0, a),
-         'ra': lambda a: -Aa(0, a), 'ta': lambda a: -r_s * Aa(1, a),
-         'ab': lambda a, b: -r_s * Aab(0, a, b)}
-    P = {'val': A(0) - t_s * A(1), 'r': sp.Integer(0), 't': -t_s * A(2),
-         'rr': sp.Integer(0), 'rt': sp.Integer(0), 'tt': -A(2) - t_s * A(3),
-         'a': lambda a: Aa(0, a) - t_s * Aa(1, a), 'ra': lambda a: sp.Integer(0),
-         'ta': lambda a: -t_s * Aa(2, a), 'ab': lambda a, b: Aab(0, a, b) - t_s * Aab(1, a, b)}
-    Q = {'val': A(0) + (1 - t_s) * A(1), 'r': sp.Integer(0), 't': (1 - t_s) * A(2),
-         'rr': sp.Integer(0), 'rt': sp.Integer(0), 'tt': -A(2) + (1 - t_s) * A(3),
-         'a': lambda a: Aa(0, a) + (1 - t_s) * Aa(1, a), 'ra': lambda a: sp.Integer(0),
-         'ta': lambda a: (1 - t_s) * Aa(2, a), 'ab': lambda a, b: Aab(0, a, b) + (1 - t_s) * Aab(1, a, b)}
-    Pv, Qv = P['val'], Q['val']
-    B = {'val': Pv * Qv + d_ * A(2) / r_s, 'r': -d_ * A(2) / r_s**2,
-         't': P['t'] * Qv + Pv * Q['t'] + (dp * A(2) + d_ * A(3)) / r_s,
-         'rr': 2 * d_ * A(2) / r_s**3, 'rt': -(dp * A(2) + d_ * A(3)) / r_s**2,
-         'tt': P['tt'] * Qv + 2 * P['t'] * Q['t'] + Pv * Q['tt'] + (dpp * A(2) + 2 * dp * A(3) + d_ * A(4)) / r_s,
-         'a': lambda a: P['a'](a) * Qv + Pv * Q['a'](a) + d_ * Aa(2, a) / r_s,
-         'ra': lambda a: -d_ * Aa(2, a) / r_s**2,
-         'ta': lambda a: P['ta'](a) * Qv + P['t'] * Q['a'](a) + P['a'](a) * Q['t'] + Pv * Q['ta'](a) + (dp * Aa(2, a) + d_ * Aa(3, a)) / r_s,
-         'ab': lambda a, b: P['ab'](a, b) * Qv + P['a'](a) * Q['a'](b) + P['a'](b) * Q['a'](a) + Pv * Q['ab'](a, b) + d_ * Aab(2, a, b) / r_s}
-
-    def a_i(xi): return -(1 if xi == 0 else 0) / u
-    def b_i(xi): return -(1 if xi == 1 else 0) / v
-    def a_ij(xi, xj): return (1 if (xi == 0 and xj == 0) else 0) / u**2
-    def b_ij(xi, xj): return (1 if (xi == 1 and xj == 1) else 0) / v**2
-    def r_i(xi): return a_i(xi) + b_i(xi)
-    def r_ij(xi, xj): return a_ij(xi, xj) + b_ij(xi, xj)
-    def t_i(xi): return (b_i(xi) - t_s * r_i(xi)) / r_s
-    def t_ij(xi, xj):
-        return (b_ij(xi, xj) - t_i(xj) * r_i(xi) - t_i(xi) * r_i(xj) - t_s * r_ij(xi, xj)) / r_s
-    def e(xi, a): return 1 if xi == a else 0
-
-    def DiF(F, xi):
-        return F['r'] * r_i(xi) + F['t'] * t_i(xi) + sum(F['a'](a) * e(xi, a) for a in PIDX)
-
-    def DijF(F, xi, xj):
-        out = (F['rr'] * r_i(xi) * r_i(xj) + F['rt'] * (r_i(xi) * t_i(xj) + t_i(xi) * r_i(xj))
-               + F['tt'] * t_i(xi) * t_i(xj) + F['r'] * r_ij(xi, xj) + F['t'] * t_ij(xi, xj))
-        out += sum(F['ra'](a) * (r_i(xi) * e(xj, a) + r_i(xj) * e(xi, a)) for a in PIDX)
-        out += sum(F['ta'](a) * (t_i(xi) * e(xj, a) + t_i(xj) * e(xi, a)) for a in PIDX)
-        out += sum(F['ab'](a, b) * e(xi, a) * e(xj, b) for a in PIDX for b in PIDX)
-        return out
-
-    def LiF(F, xi): return DiF(F, xi) / F['val']
-    def LijF(F, xi, xj): return DijF(F, xi, xj) / F['val'] - DiF(F, xi) * DiF(F, xj) / F['val']**2
-
-    def Lam1i(xi): return DiF(E, xi) + LiF(P, xi) + a_i(xi)
-    def Lam2i(xi): return DiF(E, xi) + LiF(Q, xi) + b_i(xi)
-    def Lci(xi): return DiF(E, xi) + LiF(B, xi) + a_i(xi) + b_i(xi)
-    def Lam1ij(xi, xj): return DijF(E, xi, xj) + LijF(P, xi, xj) + a_ij(xi, xj)
-    def Lam2ij(xi, xj): return DijF(E, xi, xj) + LijF(Q, xi, xj) + b_ij(xi, xj)
-    def Lcij(xi, xj): return DijF(E, xi, xj) + LijF(B, xi, xj) + a_ij(xi, xj) + b_ij(xi, xj)
-
-    C = sp.exp(E['val'])
-    h1v, h2v, cv = C * Pv / u, C * Qv / v, C * B['val'] / (u * v)
-    return dict(
-        vars=(u, v, r_s, t_s, p1, p2, pth),
-        c_d1=lambda xi: cv * Lci(xi),
-        c_d2=lambda xi, xj: cv * (Lcij(xi, xj) + Lci(xi) * Lci(xj)),
-        h1_d1=lambda xi: h1v * Lam1i(xi),
-        h1_d2=lambda xi, xj: h1v * (Lam1ij(xi, xj) + Lam1i(xi) * Lam1i(xj)),
-        h2_d1=lambda xi: h2v * Lam2i(xi),
-        h2_d2=lambda xi, xj: h2v * (Lam2ij(xi, xj) + Lam2i(xi) * Lam2i(xj)),
-        logc_d1=lambda xi: Lci(xi),
-        logc_d2=lambda xi, xj: Lcij(xi, xj),
     )

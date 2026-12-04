@@ -7,6 +7,7 @@
 #pragma once
 
 #include <vinecopulib/bicop/archimedean.hpp>
+#include <vinecopulib/bicop/autodiff.hpp>
 
 namespace vinecopulib {
 //! @brief The Frank copula.
@@ -17,7 +18,7 @@ namespace vinecopulib {
 //!
 //! @literature
 //! Joe, Harry. Dependence modeling with copulas. CRC Press, 2014.
-class FrankBicop : public ArchimedeanBicop
+class FrankBicop : public AutodiffBicop<FrankBicop, ArchimedeanBicop>
 {
 public:
   // constructor
@@ -37,34 +38,40 @@ private:
     const double& u,
     const Eigen::Ref<const Eigen::VectorXd>& parameters) override;
 
-  // pdf
-  Eigen::VectorXd pdf_raw(const Eigen::MatrixXd& u,
-                          const Eigen::MatrixXd& parameters) override;
+  // density and h-function, for their values and derivatives
+  friend class AutodiffBicop<FrankBicop, ArchimedeanBicop>;
 
-  // analytic derivatives of pdf, hfunc1, and log-pdf
-  Eigen::VectorXd pdf_deriv_raw(const Eigen::MatrixXd& u,
-                                const Eigen::MatrixXd& parameters,
-                                const std::string& deriv) override;
+  // With 1 - e^(-x) = x exprel(-x), the denominator of the density is
+  // theta E, E = a + b > 0 for every theta, where
+  // a = e^(-theta u1) u2 exprel(-theta u2) and
+  // b = e^(-theta u2) (1 - u2) exprel(-theta (1 - u2)); then
+  // c = exprel(-theta) e^(-theta u1) e^(-theta u2) / E^2 and h_1 = a / E. Every
+  // factor of theta cancels, so both are smooth through theta = 0, and both
+  // are products and quotients of positive terms.
+  template<class T>
+  static std::array<T, 3> terms(const T& u1, const T& u2, const T& theta)
+  {
+    namespace ad = tools_autodiff;
+    T e1 = ad::exp(-theta * u1), e2 = ad::exp(-theta * u2);
+    T a = e1 * u2 * ad::exprel(-theta * u2);
+    T b = e2 * (1.0 - u2) * ad::exprel(-theta * (1.0 - u2));
+    return { a, a + b, e1 * e2 };
+  }
 
-  Eigen::VectorXd pdf_deriv2_raw(const Eigen::MatrixXd& u,
-                                 const Eigen::MatrixXd& parameters,
-                                 const std::string& deriv) override;
+  template<class T>
+  static std::array<T, 2> pdf_parts(const T& u1, const T& u2, const T* par)
+  {
+    namespace ad = tools_autodiff;
+    auto t = terms(u1, u2, par[0]);
+    return { T(0.0), ad::exprel(-par[0]) * t[2] / (t[1] * t[1]) };
+  }
 
-  Eigen::VectorXd hfunc1_deriv_raw(const Eigen::MatrixXd& u,
-                                   const Eigen::MatrixXd& parameters,
-                                   const std::string& deriv) override;
-
-  Eigen::VectorXd hfunc1_deriv2_raw(const Eigen::MatrixXd& u,
-                                    const Eigen::MatrixXd& parameters,
-                                    const std::string& deriv) override;
-
-  Eigen::VectorXd logpdf_deriv_raw(const Eigen::MatrixXd& u,
-                                   const Eigen::MatrixXd& parameters,
-                                   const std::string& deriv) override;
-
-  Eigen::VectorXd logpdf_deriv2_raw(const Eigen::MatrixXd& u,
-                                    const Eigen::MatrixXd& parameters,
-                                    const std::string& deriv) override;
+  template<class T>
+  static std::array<T, 2> hfunc1_parts(const T& u1, const T& u2, const T* par)
+  {
+    auto t = terms(u1, u2, par[0]);
+    return { T(0.0), t[0] / t[1] };
+  }
 
   // link between Kendall's tau and the par_bicop parameter
   Eigen::MatrixXd tau_to_parameters(const double& tau) override;

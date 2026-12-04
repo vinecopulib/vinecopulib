@@ -27,6 +27,24 @@
   truncated model instead of combining its penalty with the log-likelihood of
   the untruncated one (#809)
 
+* The derivatives of the Clayton, Gumbel, Frank, Joe and Tawn densities,
+  h-functions and log densities (`Bicop::pdf_deriv()` to `logpdf_deriv2()`,
+  and through them the scores and Hessians of `Vinecop`) are accurate over the
+  whole unit square and parameter range. Near the corners, at large parameters
+  and near independence they overflowed, returned NaN, lost their digits to
+  cancellation, or were evaluated at a parameter moved away from independence.
+  The h-functions of these families, and the Clayton and Frank densities, are
+  accurate there too; elsewhere they change in the last digits (#813, #815)
+
+### BUILD SYSTEM AND DEPENDENCIES
+
+* The Clayton, Gumbel, Frank, Joe and Tawn families compute their density,
+  h-functions and derivatives from one closed form each, by automatic
+  differentiation (new internal headers `misc/tools_autodiff.hpp` and
+  `bicop/autodiff.hpp`). This replaces about 7,800 lines of ported and
+  generated derivative code; `tools/derivs` now generates the BB families only
+  (#813, #815)
+
 ### DOCUMENTATION AND TOOLING
 
 * The release workflow and the weekly release-drift check read the version

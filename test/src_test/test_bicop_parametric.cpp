@@ -7,6 +7,7 @@
 #include "include/parbicop_test.hpp"
 #include "include/r_parity.hpp"
 #include "include/test_utils.hpp"
+#include <array>
 #include <cmath>
 #include <limits>
 
@@ -1097,10 +1098,10 @@ TEST(BicopDerivatives, selector_and_family_validation)
     ind.hfunc1_deriv(u, "u2"), Eigen::VectorXd::Ones(2), 1e-10, 1e-10));
 }
 
-// Boundary-parameter smoke check: the BB/Tawn analytic leaves clamp degenerate
-// parameters (BB8 delta->1, Tawn psi_i->0, BB1 theta->0) so derivatives stay
-// finite where the interior formulas hit removable singularities. The
-// finite-difference test cannot see this (it clamps parameters off the bounds).
+// Boundary-parameter smoke check: derivatives stay finite at the parameter
+// bounds where the closed forms have removable singularities (BB8 delta = 1,
+// Tawn psi_i = 0, BB1 theta = 0). The finite-difference test cannot see this
+// (it keeps parameters off the bounds).
 TEST(BicopDerivatives, boundary_params_finite)
 {
   Eigen::MatrixXd u(4, 2);
@@ -1194,4 +1195,405 @@ INSTANTIATE_TEST_SUITE_P(
   ParBicopTest,
   testing::Combine(testing::ValuesIn(bicop_families::parametric),
                    testing::ValuesIn(rotations)));
+// Densities, h-functions and their first and second derivatives near
+// independence (Clayton, Frank, Tawn), at large parameters next to the
+// corners, at the independence bound of Gumbel, and at the bounds of the Tawn
+// weights. References are 150-digit derivatives of the closed-form copula.
+TEST(BicopNumerics, derivatives_near_independence_and_corners)
+{
+  using Leaves = std::vector<std::pair<std::string, std::string>>;
+  auto check = [](const Bicop& cop,
+                  double u1,
+                  double u2,
+                  const Leaves& leaves,
+                  const double* ref) {
+    Eigen::MatrixXd u(1, 2);
+    u << u1, u2;
+    for (size_t k = 0; k < leaves.size(); ++k) {
+      const std::string &leaf = leaves[k].first, &d = leaves[k].second;
+      double x;
+      if (leaf == "pdf") {
+        x = cop.pdf(u)(0);
+      } else if (leaf == "hfunc1") {
+        x = cop.hfunc1(u)(0);
+      } else if (leaf == "hfunc2") {
+        x = cop.hfunc2(u)(0);
+      } else if (leaf == "pdf_deriv") {
+        x = cop.pdf_deriv(u, d)(0);
+      } else if (leaf == "pdf_deriv2") {
+        x = cop.pdf_deriv2(u, d)(0);
+      } else if (leaf == "hfunc1_deriv") {
+        x = cop.hfunc1_deriv(u, d)(0);
+      } else if (leaf == "hfunc1_deriv2") {
+        x = cop.hfunc1_deriv2(u, d)(0);
+      } else if (leaf == "hfunc2_deriv") {
+        x = cop.hfunc2_deriv(u, d)(0);
+      } else if (leaf == "hfunc2_deriv2") {
+        x = cop.hfunc2_deriv2(u, d)(0);
+      } else if (leaf == "logpdf_deriv") {
+        x = cop.logpdf_deriv(u, d)(0);
+      } else {
+        x = cop.logpdf_deriv2(u, d)(0);
+      }
+      EXPECT_LE(std::fabs(x - ref[k]), 1e-10 * std::max(std::fabs(ref[k]), 1.0))
+        << cop.get_family_name() << " " << cop.get_parameters().transpose()
+        << " at (" << u1 << ", " << u2 << "): " << leaf << " " << d << " = "
+        << x << ", reference " << ref[k];
+    }
+  };
+
+  const Leaves leaves = { { "pdf", "" },
+                          { "hfunc1", "" },
+                          { "pdf_deriv", "par1" },
+                          { "pdf_deriv", "u1" },
+                          { "pdf_deriv2", "par1par1" },
+                          { "pdf_deriv2", "par1u1" },
+                          { "pdf_deriv2", "u1u1" },
+                          { "pdf_deriv2", "u1u2" },
+                          { "hfunc1_deriv", "par1" },
+                          { "hfunc1_deriv", "u1" },
+                          { "hfunc1_deriv2", "par1par1" },
+                          { "hfunc1_deriv2", "par1u1" },
+                          { "hfunc1_deriv2", "u1u1" },
+                          { "logpdf_deriv", "par1" },
+                          { "logpdf_deriv2", "par1par1" } };
+  struct Case
+  {
+    BicopFamily family;
+    double theta, u1, u2;
+    std::array<double, 15> ref;
+  };
+  const std::vector<Case> cases = {
+    { BicopFamily::clayton,
+      1e-06,
+      0.7,
+      0.9,
+      { 1.0000005755437285,
+        0.89999993899707442,
+        0.57554346062502748,
+        1.2780569023644842e-06,
+        -0.53579372439945949,
+        1.2780573985254882,
+        -1.8257941563998043e-06,
+        1.5873058556382287e-06,
+        -0.061002897526888741,
+        -1.3546359096041336e-07,
+        0.056151081221279681,
+        -0.13546366178929564,
+        1.9351924252765558e-07,
+        0.57554312937478891,
+        -0.86704330979744415 } },
+    { BicopFamily::clayton,
+      27.0,
+      1e-06,
+      1e-06,
+      { 6822582.2638570182,
+        0.48732730456121554,
+        250150.69433867472,
+        -3411291131928.5093,
+        -10.993482930598331,
+        -125075347169.33736,
+        -2.5277667287590256e+21,
+        2.5345893110228824e+21,
+        0.00046336014700477961,
+        -6822582.2638570182,
+        -3.3882402138241284e-05,
+        -250150.69433867472,
+        10233873395785.527,
+        0.036665104892008547,
+        -0.001345941254283324 } },
+    { BicopFamily::gumbel,
+      49.0,
+      0.9999999999,
+      0.9999999999,
+      { 121709556371.95468,
+        0.50712319348294121,
+        2500479299.6687112,
+        6.0854773147746199e+20,
+        -19734.360007028063,
+        1.2502395463266333e+19,
+        -1.4453007428936154e+34,
+        1.4465178382558672e+34,
+        -0.00014640192075118883,
+        -121709556371.94746,
+        6.0178535244453013e-06,
+        -2500479299.6688614,
+        -1.8256431944323862e+21,
+        0.02054464229601688,
+        -0.0004222444701321537 } },
+    { BicopFamily::gumbel,
+      1.0,
+      1e-10,
+      0.3,
+      { 1,
+        0.29999999999999999,
+        1.7761745599997125,
+        0,
+        -16.525561691620638,
+        -101499339.30637603,
+        0,
+        0,
+        1.4210581828642188,
+        0,
+        0.70430469387202188,
+        -159374155.07512012,
+        0,
+        1.7761745599997125,
+        -19.680357759210811 } },
+    { BicopFamily::frank,
+      0.0001,
+      0.9,
+      0.5,
+      { 0.99999999980833332,
+        0.49999000000000132,
+        -3.8333333327472232e-06,
+        -1.9999999993500004e-09,
+        -0.038333333315750007,
+        -3.9999999974000002e-05,
+        -4.9999999930416675e-09,
+        0.00019999999976333334,
+        -0.099999999960000002,
+        -2.4999999990000001e-05,
+        7.9999999957333348e-07,
+        -0.2499999997,
+        4.9999999973333341e-14,
+        -3.8333333334819455e-06,
+        -0.038333333337791674 } },
+    { BicopFamily::frank,
+      35.0,
+      0.9999999999,
+      0.9999999999,
+      { 34.999999755000005,
+        0.99999999649999971,
+        0.99999998599997753,
+        1224.9999828499995,
+        -3.9997921781097568e-10,
+        69.999998529999175,
+        42874.998799499946,
+        128624.99789912498,
+        -1.0000000722403479e-10,
+        -1.2250000906382036e-07,
+        2.999792382072963e-20,
+        -7.0000004873075099e-09,
+        -4.2875002872212076e-06,
+        0.028571428371427926,
+        -0.00081632653061161436 } },
+    { BicopFamily::joe,
+      29.0,
+      0.9999999999,
+      0.999999,
+      { 2.8000064845173668e-105,
+        1.0000023159278152e-112,
+        -2.5689012302962453e-104,
+        -7.8400175079626697e-94,
+        2.3568350884344002e-103,
+        7.1649227871559429e-93,
+        2.1168045520047267e-82,
+        -2.2736050772437951e-86,
+        -9.2103616197478341e-112,
+        -2.8000062529243265e-101,
+        8.4830564705059582e-111,
+        2.5689010178182924e-100,
+        7.5600162573771318e-90,
+        -9.1746260035502853,
+        -0.0012755102040816326 } },
+    { BicopFamily::joe,
+      22.75,
+      0.999999,
+      0.9999999999,
+      { 2.1750039127171669e-80,
+        1,
+        -1.9932525986711961e-79,
+        4.9481339012892674e-73,
+        1.8266431147640521e-78,
+        -4.5128996227200281e-72,
+        1.1751818015224079e-65,
+        -1.0762190344836535e-61,
+        8.803574598434671e-91,
+        -2.1750040926152538e-84,
+        -8.1065952312002225e-90,
+        1.9932527635363384e-83,
+        -5.1656347198126862e-77,
+        -9.1643632777703186,
+        -0.002113885585942661 } },
+  };
+  for (const auto& c : cases) {
+    Bicop cop(c.family, 0, Eigen::VectorXd::Constant(1, c.theta));
+    check(cop, c.u1, c.u2, leaves, c.ref.data());
+  }
+
+  const Leaves tawn_leaves = { { "pdf", "" },
+                               { "hfunc1", "" },
+                               { "hfunc2", "" },
+                               { "pdf_deriv", "par1" },
+                               { "pdf_deriv", "par2" },
+                               { "pdf_deriv", "par3" },
+                               { "pdf_deriv", "u1" },
+                               { "pdf_deriv", "u2" },
+                               { "pdf_deriv2", "par1par1" },
+                               { "pdf_deriv2", "par1par2" },
+                               { "pdf_deriv2", "par1par3" },
+                               { "pdf_deriv2", "par1u1" },
+                               { "pdf_deriv2", "par1u2" },
+                               { "pdf_deriv2", "par2par2" },
+                               { "pdf_deriv2", "par2par3" },
+                               { "pdf_deriv2", "par2u1" },
+                               { "pdf_deriv2", "par2u2" },
+                               { "pdf_deriv2", "par3par3" },
+                               { "pdf_deriv2", "par3u1" },
+                               { "pdf_deriv2", "par3u2" },
+                               { "pdf_deriv2", "u1u1" },
+                               { "pdf_deriv2", "u1u2" },
+                               { "pdf_deriv2", "u2u2" },
+                               { "hfunc1_deriv", "par1" },
+                               { "hfunc1_deriv", "par2" },
+                               { "hfunc1_deriv", "par3" },
+                               { "hfunc1_deriv", "u1" },
+                               { "hfunc1_deriv2", "par1par1" },
+                               { "hfunc1_deriv2", "par1par2" },
+                               { "hfunc1_deriv2", "par1par3" },
+                               { "hfunc1_deriv2", "par1u1" },
+                               { "hfunc1_deriv2", "par2par2" },
+                               { "hfunc1_deriv2", "par2par3" },
+                               { "hfunc1_deriv2", "par2u1" },
+                               { "hfunc1_deriv2", "par3par3" },
+                               { "hfunc1_deriv2", "par3u1" },
+                               { "hfunc1_deriv2", "u1u1" },
+                               { "hfunc2_deriv", "par1" },
+                               { "hfunc2_deriv", "par2" },
+                               { "hfunc2_deriv", "par3" },
+                               { "hfunc2_deriv", "u2" },
+                               { "hfunc2_deriv2", "par1par1" },
+                               { "hfunc2_deriv2", "par1par2" },
+                               { "hfunc2_deriv2", "par1par3" },
+                               { "hfunc2_deriv2", "par1u2" },
+                               { "hfunc2_deriv2", "par2par2" },
+                               { "hfunc2_deriv2", "par2par3" },
+                               { "hfunc2_deriv2", "par2u2" },
+                               { "hfunc2_deriv2", "par3par3" },
+                               { "hfunc2_deriv2", "par3u2" },
+                               { "hfunc2_deriv2", "u2u2" },
+                               { "logpdf_deriv", "par1" },
+                               { "logpdf_deriv", "par2" },
+                               { "logpdf_deriv", "par3" },
+                               { "logpdf_deriv2", "par1par1" },
+                               { "logpdf_deriv2", "par1par2" },
+                               { "logpdf_deriv2", "par1par3" },
+                               { "logpdf_deriv2", "par2par2" },
+                               { "logpdf_deriv2", "par2par3" },
+                               { "logpdf_deriv2", "par3par3" } };
+  struct TawnCase
+  {
+    double psi1, psi2, theta, u1, u2;
+    std::array<double, 60> ref;
+  };
+  const std::vector<TawnCase> tawn_cases = {
+    { 1,
+      0.001,
+      1.0000009999999999,
+      0.99999999989999999,
+      0.99999899999999997,
+      { 1.909086101333461,       0.99999660210992591,
+        0.99999999980469045,     0.82644354954134391,
+        82.642551792117729,      909084.11180797115,
+        826425450.53683984,      826446.36063336837,
+        -0.15026101786580556,    150.26101786580639,
+        826442.65767428221,      1502610055.3157587,
+        676184.35855190351,      -150261.01786580618,
+        82641454.133690014,      -676184604778.92224,
+        150262002.08146518,      -3979196.0451764395,
+        826414473953461.88,      826445468762.68091,
+        1.5024083234272197e+18,  1502619897471542,
+        1502629734920.9983,      -1.4888020293894385e-06,
+        -0.00090908804470767328, -2.3978868947168657,
+        -9090.8796986994985,     8.2644462514596901e-07,
+        -0.00082644462514597011, -1.4888008395368686,
+        -8264.4455704675111,     0.8264446251459695,
+        -909.08605517999877,     -826434.12823198561,
+        6.3591479194079952,      -9090859803.4243832,
+        -99173130035582.172,     -9.0908617660143749e-11,
+        -4.4008799194110725e-09, -9.5309188411099092e-05,
+        -9.0908998211191227e-05, 8.2642558630261335e-12,
+        -8.2642558630261872e-09, -9.0908418707578284e-05,
+        -8.2644642906343359e-05, 8.2642558630261762e-06,
+        -0.0044007697035208741,  -0.0082643553048478962,
+        0.00061835148724785822,  -90.908799257899148,
+        -173.55354167037203,     0.43290009233427895,
+        43.289064717611971,      476188.1149168667,
+        -0.26611084037355576,    59.968510317210175,
+        226757.74624864373,      -80582.293554654461,
+        22674751.627831798,      -226757205134.11371 } },
+    { 1e-08,
+      1,
+      60,
+      0.29999999999999999,
+      0.99999999989999999,
+      { 8.7624721017328607e-122,
+        1,
+        5.2570175776139347e-124,
+        -5.1698585400223884e-112,
+        -1.0000000001,
+        -4.1833677438998346e-121,
+        1.4551078736892473e-119,
+        -5.1698581125336656e-110,
+        3.1019151240134329e-102,
+        -3.1019151240186888e-110,
+        2.4594244967991692e-111,
+        -8.5851364547665584e-110,
+        3.0502162863948623e-100,
+        -2.0000001657807421e-10,
+        -2.5012581742424209e-119,
+        8.7306472421502776e-118,
+        1.0000000002,
+        1.9971936731948579e-120,
+        -6.9226886608057024e-119,
+        2.4594242934326453e-109,
+        2.4081675141929951e-117,
+        -8.5851357448730506e-108,
+        2.9985174573314323e-98,
+        8.6164316125331811e-124,
+        1.000000082790371e-10,
+        6.9966203520020665e-133,
+        -2.4251799900210951e-131,
+        -5.1698589675199083e-114,
+        5.1698589675285253e-122,
+        -4.1134018863040442e-123,
+        1.4308561941124462e-121,
+        1.0000001655807488e-20,
+        4.1833680898310617e-131,
+        -1.4551079940150824e-129,
+        -3.3519784650792465e-132,
+        1.157823505524268e-130,
+        -4.0136128555421004e-129,
+        -3.1016403707922213e-114,
+        -0.30000000002999999,
+        -2.5185303314627571e-123,
+        -3.1016401143217068e-112,
+        1.8609842224753329e-104,
+        -1.8609842224784862e-112,
+        1.4806758779854127e-113,
+        1.8299676674498069e-102,
+        -6.0000004973422256e-11,
+        -1.505861181302601e-121,
+        0.30000000005999999,
+        1.2065767208974934e-122,
+        1.4806757555503037e-111,
+        1.7989511175569105e-100,
+        -5900000000,
+        -1.1412304524224854e+121,
+        -4.7741866625430216,
+        5.9e+17,
+        -6.7332596692926643e+130,
+        -100000000,
+        -1.3024069455364307e+242,
+        -5.4484472048433679e+121,
+        -0.00027589872799681171 } },
+  };
+  for (const auto& c : tawn_cases) {
+    Eigen::VectorXd par(3);
+    par << c.psi1, c.psi2, c.theta;
+    check(
+      Bicop(BicopFamily::tawn, 0, par), c.u1, c.u2, tawn_leaves, c.ref.data());
+  }
+}
 }
