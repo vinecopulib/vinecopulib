@@ -34,7 +34,7 @@
   and near independence they overflowed, returned NaN, lost their digits to
   cancellation, or were evaluated at a parameter moved away from independence.
   The h-functions of these families, and the Clayton and Frank densities, are
-  accurate there too; elsewhere they change in the last digits (#813)
+  accurate there too; elsewhere they change in the last digits (#813, #815)
 
 ### BUILD SYSTEM AND DEPENDENCIES
 
@@ -43,7 +43,7 @@
   differentiation (new internal headers `misc/tools_autodiff.hpp` and
   `bicop/autodiff.hpp`). This replaces about 7,800 lines of ported and
   generated derivative code; `tools/derivs` now generates the BB families only
-  (#813)
+  (#813, #815)
 
 ### DOCUMENTATION AND TOOLING
 
