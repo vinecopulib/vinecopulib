@@ -60,8 +60,6 @@ private:
   virtual double generator_derivative(
     const double& u,
     const Eigen::Ref<const Eigen::VectorXd>& parameters) = 0;
-
-  Eigen::VectorXd get_start_parameters(const double tau) override;
 };
 }
 

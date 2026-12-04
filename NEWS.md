@@ -8,6 +8,14 @@
   every fitted tree is checked, so selected levels change, and are 0 when no
   tree improves on independence (#809)
 
+* Parametric maximum-likelihood fits search the whole parameter range of the
+  family, with Brent's method for one parameter and a box-constrained
+  quasi-Newton method for more, and BB families start from values matched to
+  Kendall's tau. Fitted parameters and log-likelihoods change, and so can the
+  family and rotation `Bicop::select()` picks: in particular, Tawn fits are no
+  longer confined to [0.3, 1]² × [1.5, 7], so with few weakly dependent
+  observations a Tawn copula can now win selection (#810, #811)
+
 ### BUG FIXES
 
 * Selecting the truncation level or the threshold (`select_trunc_lvl`,
@@ -36,6 +44,23 @@
   The h-functions of these families, and the Clayton and Frank densities, are
   accurate there too; elsewhere they change in the last digits (#813, #815)
 
+* Maximum-likelihood fits could stop far short of the maximum (by 55 log-
+  likelihood points in #810): one-parameter families were searched only where
+  Kendall's tau was within 0.1 (0.6 for discrete data) of the sample's, Tawn
+  within a fixed box, multi-parameter fits stalled next to a bound, and BB fits
+  started near independence whatever the data (#810, #811)
+
+* BB7 and BB8 fits are no worse than the Clayton and Joe fits they reduce to
+  on an edge of their parameter box, when those lie within their bounds; BB7
+  could stop at a second maximum, 47 log-likelihood points below Clayton
+  (#810, #811)
+
+* BB1, BB6, BB7 and BB8 densities and their parameter derivatives no longer
+  lose accuracy to cancellation near the corners of the unit square and next to
+  the bounds BB1 theta = 0 and BB8 delta = 1 (a BB7 density was off by 25%, a
+  BB8 score by 10^114), and BB1 at theta = 0 evaluates to its limit instead of
+  NaN (#811)
+
 ### BUILD SYSTEM AND DEPENDENCIES
 
 * The Clayton, Gumbel, Frank, Joe and Tawn families compute their density,
@@ -44,6 +69,9 @@
   `bicop/autodiff.hpp`). This replaces about 7,800 lines of ported and
   generated derivative code; `tools/derivs` now generates the BB families only
   (#813, #815)
+
+* The internal header `misc/tools_transforms.hpp` is removed, and Boost's
+  `tools::minima` is no longer used (#811)
 
 ### DOCUMENTATION AND TOOLING
 
@@ -55,6 +83,11 @@
 * CI follows `ubuntu-latest` to Ubuntu 26.04 and GCC 15: clang-tidy stays at
   version 14 on an Ubuntu 24.04 runner, and the coverage build leaves test
   sources out while capturing, which lcov 2.4 requires (#809)
+
+* `mle_study` (in `benchmarks/`) checks maximum-likelihood fits against a
+  derivative-free reference search and audits densities and scores near the
+  parameter bounds; new benchmarks cover misspecified, discrete and weighted
+  fits and family selection (#811)
 
 ## vinecopulib 1.0.1 (October 5, 2026)
 

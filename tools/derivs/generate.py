@@ -2,13 +2,18 @@
 
 Each requested selector is expanded from the verified symbolic assembly
 (``assembly.py``), CSE'd, and emitted as a C++ closed form into the family's
-``.ipp`` between the ``[BEGIN/END generated derivative leaves]`` markers. Run
-from the repo root:  ``python3 tools/derivs/generate.py [family ...]``.
+``.ipp`` between the ``[BEGIN/END generated derivative leaves]`` markers. For the
+BB families the density (``pdf_raw``) is emitted there too, in logs. Run from
+the repo root:  ``python3 tools/derivs/generate.py [family ...]``.
+
+For the BB families, expressions are written in terms of numerically stable
+atoms of each argument (see ``make_atom_rewriter``), which the emitted preamble
+computes without cancellation.
 
 The generated code is fast (hand-coded style) but machine-produced; do not edit
 it by hand. Correctness is gated by ``derivatives_match_finite_differences`` in
 the test suite (analytic vs. central finite differences); this script also
-asserts that its power-rewrite is an exact identity.
+asserts that its rewrites are exact identities.
 """
 import os
 import re
@@ -71,7 +76,19 @@ def make_body(rewrite, check, head, preamble, smap):
             if name in used:
                 kept.append((name, rhs))
                 used.update(re.findall(r'\bt\d+\b', rhs))
-        L = list(head) + ['      ' + ln for ln in preamble]
+        # drop unused one-variable preamble lines (`double x = ...;`), also
+        # transitively, so every leaf is -Wunused-variable clean
+        used = set(re.findall(r'\b[A-Za-z_]\w*\b', ret))
+        for _, rhs in kept:
+            used.update(re.findall(r'\b[A-Za-z_]\w*\b', rhs))
+        pre = list(preamble)
+        for ln in reversed(list(preamble)):
+            m = re.match(r'double (\w+) = [^,]*;$', ln)
+            if m and m.group(1) not in used:
+                pre.remove(ln)
+            else:
+                used.update(re.findall(r'\b[A-Za-z_]\w*\b', ln))
+        L = list(head) + ['      ' + ln for ln in pre]
         L += ['      double %s = %s;' % (n, r) for n, r in reversed(kept)]
         L.append('      return %s;' % ret)
         return lower_int_pows('\n'.join(L))
@@ -147,31 +164,106 @@ LOGPDF_FALLBACK2 = 'return AbstractBicop::logpdf_deriv2_raw(u, parameters, deriv
 # ---------------------------------------------------------------------------
 # Archimedean families (BB1/6/7/8)
 # ---------------------------------------------------------------------------
-def make_archi_rewriter(base_fn, base_sign):
-    Pu, Pv, Pw = sp.symbols('Pu Pv Pw', positive=True)
-    bases = {u: base_fn.subs(z, u), v: base_fn.subs(z, v), w: base_fn.subs(z, w)}
-    ps = {bases[u]: Pu, bases[v]: Pv, bases[w]: Pw}
+def make_atom_rewriter(spec):
+    """Rewrites an expression in (u, v, w) in terms of numerically stable atoms.
+
+    For each point p in (u, v, w) with base b = spec['base'](p) and
+    A = b**spec['pw'], the atoms are b, A, B = spec['B'](A), L = log(b) and
+    LB = log(B). The C++ preamble computes them without cancellation (e.g.
+    with expm1/log1p), and w directly from the generator equation.
+    """
+    sign = spec['pw'] / th
+    names = (('u', u), ('v', v), ('w', w))
+    atoms = {}
+    for nm, p in names:
+        atoms[p] = dict(b=sp.Symbol('b_' + nm, positive=True), A=sp.Symbol('A_' + nm, positive=True),
+                        B=sp.Symbol('B_' + nm, positive=True), L=sp.Symbol('L_' + nm, real=True),
+                        LB=sp.Symbol('LB_' + nm, real=True))
+    bsym = spec['bsym']
 
     def rewrite(e):
-        def f(pw):
-            b, ex = pw.as_base_exp()
-            a = sp.simplify(ex.coeff(th))
-            return ps[b]**(a / base_sign) * b**sp.simplify(ex - a * th)
-        return e.replace(lambda x: x.is_Pow and x.as_base_exp()[0] in ps, f)
+        for _, p in names:
+            at = atoms[p]
+            e = e.subs(p, spec['z_of_b'].subs(bsym, at['b']))
+
+            def f(pw_, at=at):
+                b, ex = pw_.as_base_exp()
+                a = sp.simplify(ex.coeff(th))
+                return at['A']**(a / sign) * b**sp.simplify(ex - a * th)
+            e = e.replace(lambda x, at=at: x.is_Pow and x.as_base_exp()[0] == at['b'], f)
+            e = e.subs(spec['B'](at['A']), at['B'])
+            e = e.replace(lambda x, at=at: isinstance(x, sp.log) and x.args[0] == at['B'],
+                          lambda x, at=at: at['LB'])
+            e = e.replace(lambda x, at=at: isinstance(x, sp.log) and x.args[0] == at['b'],
+                          lambda x, at=at: at['L'])
+            e = e.replace(lambda x, at=at: isinstance(x, sp.log) and x.args[0] == at['A'],
+                          lambda x, at=at: sign * th * at['L'])
+        return spec.get('extra_rewrite', lambda x: x)(e)
+
+    def back(e):
+        e = spec.get('extra_back', lambda x: x)(e)
+        for _, p in names:
+            at = atoms[p]
+            bp = spec['base'].subs(z, p)
+            e = e.subs({at['LB']: sp.log(spec['B'](bp**spec['pw'])), at['L']: sp.log(bp),
+                        at['B']: spec['B'](bp**spec['pw']), at['A']: bp**spec['pw'],
+                        at['b']: bp})
+        return e
 
     def check(e):
-        back = rewrite(e).subs({Pu: bases[u]**(base_sign * th), Pv: bases[v]**(base_sign * th),
-                                Pw: bases[w]**(base_sign * th)})
         pt = {u: sp.Rational(37, 100), v: sp.Rational(61, 100), w: sp.Rational(29, 100),
-              th: sp.Rational(17, 10), de: sp.Rational(13, 10)}
-        assert abs(complex((back - e).subs(pt).evalf(30))) < 1e-18, 'rewrite identity FAIL'
+              th: sp.Rational(17, 10), de: sp.Rational(13, 20)}
+        diff = (back(rewrite(e)) - e).subs(pt).evalf(30)
+        assert abs(complex(diff)) < 1e-18, 'atom rewrite identity FAIL'
 
-    return rewrite, check
+    return rewrite, check, back
+
+
+def pdf_leaf(klass, body_lines):
+    L = ['  inline Eigen::VectorXd']
+    L.append('  %s::pdf_raw(const Eigen::MatrixXd& u,' % klass)
+    L.append('  %sconst Eigen::MatrixXd& parameters)' % (' ' * (len(klass) + 11)))
+    L.append('  {')
+    L.append('    auto f = [](const double& u1,')
+    L.append('                const double& u2,')
+    L.append('                const Eigen::Ref<const Eigen::VectorXd>& par) {')
+    L.append(body_lines)
+    L.append('    };')
+    L.append('    return tools_eigen::binaryExpr_or_nan(u, parameters, f);')
+    L.append('  }')
+    return '\n'.join(L)
+
+
+def log_density(spec, rewrite, back):
+    """log c = log(-phi'(u)) + log(-phi'(v)) + log(phi''(w)) - 3 log(-phi'(w)),
+    as a sum of logarithms of the atoms (see make_atom_rewriter)."""
+    phi = spec['phi']
+    d1, d2 = -sp.diff(phi, z), sp.diff(phi, z, 2)
+    pt = {u: sp.Rational(37, 100), v: sp.Rational(61, 100), w: sp.Rational(29, 100),
+          th: sp.Rational(17, 10), de: sp.Rational(13, 20)}
+
+    def positive_log(x):
+        # log of a negative factor: log(-arg) + i pi; the i pi terms cancel
+        arg = x.args[0]
+        if complex(back(arg).subs(pt).evalf(30)).real < 0:
+            return sp.log(-arg) + sp.I * sp.pi
+        return x
+
+    def lg(e):
+        e = sp.factor_terms(sp.together(sp.powsimp(rewrite(e), force=True)), sign=True)
+        e = sp.expand_log(sp.log(e), force=True)
+        return rewrite(e.replace(lambda x: isinstance(x, sp.log), positive_log))
+    logc = sp.expand(lg(d1.subs(z, u)) + lg(d1.subs(z, v)) + lg(d2.subs(z, w))
+                     - 3 * lg(d1.subs(z, w)))
+    logc = logc - logc.coeff(sp.I) * sp.I
+    exact = sp.log(d1.subs(z, u) * d1.subs(z, v) * d2.subs(z, w) / d1.subs(z, w)**3)
+    assert abs(complex((back(logc) - exact).subs(pt).evalf(30))) < 1e-18, 'log density FAIL'
+    return logc
 
 
 def archimedean_family(spec):
     A = asm.archimedean(spec['phi'])
-    rewrite, check = make_archi_rewriter(spec['base_fn'], spec['base_sign'])
+    rewrite, check, back = make_atom_rewriter(spec)
     smap = {u: sp.Symbol('u1'), v: sp.Symbol('u2')}
     head = spec.get('head', ['      double theta = par(0), delta = par(1);'])
     body = make_body(rewrite, check, head, spec['preamble'], smap)
@@ -185,7 +277,13 @@ def archimedean_family(spec):
             out.append((s, A[fn](*[X[c] for c in comps])))
         return out
 
-    parts = [
+    # the density from the same atoms as its derivatives, in logs
+    pdf_body = make_body(lambda e: e, lambda e: None, head, spec['preamble'], smap)
+    code = pdf_body(log_density(spec, rewrite, back)).replace(
+        '      return ', '      return std::exp(', 1)
+    code = code[:code.rindex(';')] + ');'
+    parts = [pdf_leaf(K, '\n'.join(ln[2:] for ln in code.split('\n')))]
+    parts += [
         leaf('pdf_deriv_raw', K, mk('c_d1', ['par1', 'par2', 'u1']), body, route_u2=True),
         leaf('pdf_deriv2_raw', K, mk('c_d2', ['par1par1', 'par1par2', 'par2par2', 'par1u1',
                                               'par2u1', 'u1u1', 'u1u2']), body, route_u2=True),
@@ -203,35 +301,113 @@ def archimedean_family(spec):
 # ---------------------------------------------------------------------------
 # family specs
 # ---------------------------------------------------------------------------
+_K, _kap, _LK, _Ld = sp.symbols('K kap LK Ld', real=True)
+
+
+def bb8_rewrite(e):
+    """(1 - delta)**theta and its logarithms as stable atoms."""
+    def f(pw_):
+        b, ex = pw_.as_base_exp()
+        a = sp.simplify(ex.coeff(th))
+        return _K**a * b**sp.simplify(ex - a * th)
+    e = e.replace(lambda x: x.is_Pow and x.as_base_exp()[0] == 1 - de, f)
+    e = e.subs(1 - _K, _kap)
+    e = e.replace(lambda x: isinstance(x, sp.log) and x.args[0] == _kap, lambda x: _LK)
+    e = e.replace(lambda x: isinstance(x, sp.log) and x.args[0] == 1 - de, lambda x: _Ld)
+    return e.replace(lambda x: isinstance(x, sp.log) and x.args[0] == _K, lambda x: th * _Ld)
+
+
+def bb8_back(e):
+    return e.subs({_LK: sp.log(1 - (1 - de)**th), _kap: 1 - (1 - de)**th,
+                   _K: (1 - de)**th, _Ld: sp.log(1 - de)})
+
+
 FAMILIES = {
-    'bb1': dict(klass='Bb1Bicop', phi=(z**(-th) - 1)**de, base_fn=z, base_sign=-1,
+    'bb1': dict(klass='Bb1Bicop', phi=(z**(-th) - 1)**de,
+                bsym=z, base=z, z_of_b=z, pw=-th, B=lambda a: a - 1,
                 head=['      double theta = std::fmax(par(0), 1e-10), delta = par(1);'],
                 preamble=[
-                    'double Pu = std::pow(u1, -theta), Pv = std::pow(u2, -theta);',
-                    'double su = std::pow(Pu - 1.0, delta), sv = std::pow(Pv - 1.0, delta);',
-                    'double w = std::pow(std::pow(su + sv, 1.0 / delta) + 1.0, -1.0 / theta);',
-                    'double Pw = std::pow(w, -theta);']),
-    'bb6': dict(klass='Bb6Bicop', phi=(-sp.log(1 - (1 - z)**th))**de, base_fn=1 - z, base_sign=1,
+                    'double b_u = u1;',
+                    'double b_v = u2;',
+                    'double L_u = std::log(u1);',
+                    'double L_v = std::log(u2);',
+                    'double A_u = std::exp(-theta * L_u);',
+                    'double A_v = std::exp(-theta * L_v);',
+                    'double B_u = std::expm1(-theta * L_u);',
+                    'double B_v = std::expm1(-theta * L_v);',
+                    'double LB_u = std::log(B_u);',
+                    'double LB_v = std::log(B_v);',
+                    'double lsu = delta * LB_u;',
+                    'double lsv = delta * LB_v;',
+                    'double lsmax = std::fmax(lsu, lsv);',
+                    'double LB_w = (lsmax + std::log1p(std::exp(std::fmin(lsu, lsv) - lsmax))) / delta;',
+                    'double B_w = std::exp(LB_w);',
+                    'double A_w = 1.0 + B_w;',
+                    'double L_w = -std::log1p(B_w) / theta;',
+                    'double b_w = std::exp(L_w);']),
+    'bb6': dict(klass='Bb6Bicop', phi=(-sp.log(1 - (1 - z)**th))**de,
+                bsym=z, base=1 - z, z_of_b=1 - z, pw=th, B=lambda a: 1 - a,
                 preamble=[
-                    'double Pu = std::pow(1.0 - u1, theta), Pv = std::pow(1.0 - u2, theta);',
-                    'double su = std::pow(-tools_stl::log1p(-Pu), delta), sv = std::pow(-tools_stl::log1p(-Pv), delta);',
-                    'double w = 1.0 - std::pow(-std::expm1(-std::pow(su + sv, 1.0 / delta)), 1.0 / theta);',
-                    'double Pw = std::pow(1.0 - w, theta);']),
-    'bb7': dict(klass='Bb7Bicop', phi=(1 - (1 - z)**th)**(-de) - 1, base_fn=1 - z, base_sign=1,
+                    'double b_u = 1.0 - u1;',
+                    'double b_v = 1.0 - u2;',
+                    'double L_u = std::log1p(-u1);',
+                    'double L_v = std::log1p(-u2);',
+                    'double A_u = std::exp(theta * L_u);',
+                    'double A_v = std::exp(theta * L_v);',
+                    'double B_u = -std::expm1(theta * L_u);',
+                    'double B_v = -std::expm1(theta * L_v);',
+                    'double LB_u = A_u < 0.5 ? std::log1p(-A_u) : std::log(B_u);',
+                    'double LB_v = A_v < 0.5 ? std::log1p(-A_v) : std::log(B_v);',
+                    'double lsu = delta * std::log(-LB_u);',
+                    'double lsv = delta * std::log(-LB_v);',
+                    'double lsmax = std::fmax(lsu, lsv);',
+                    'double LB_w = -std::exp((lsmax + std::log1p(std::exp(std::fmin(lsu, lsv) - lsmax))) / delta);',
+                    'double B_w = std::exp(LB_w);',
+                    'double A_w = -std::expm1(LB_w);',
+                    'double L_w = std::log(A_w) / theta;',
+                    'double b_w = std::exp(L_w);']),
+    'bb7': dict(klass='Bb7Bicop', phi=(1 - (1 - z)**th)**(-de) - 1,
+                bsym=z, base=1 - z, z_of_b=1 - z, pw=th, B=lambda a: 1 - a,
                 preamble=[
-                    'double Pu = std::pow(1.0 - u1, theta), Pv = std::pow(1.0 - u2, theta);',
-                    'double su = std::pow(1.0 - Pu, -delta) - 1.0, sv = std::pow(1.0 - Pv, -delta) - 1.0;',
-                    'double w = 1.0 - std::pow(1.0 - std::pow(1.0 + su + sv, -1.0 / delta), 1.0 / theta);',
-                    'double Pw = std::pow(1.0 - w, theta);']),
+                    'double b_u = 1.0 - u1;',
+                    'double b_v = 1.0 - u2;',
+                    'double L_u = std::log1p(-u1);',
+                    'double L_v = std::log1p(-u2);',
+                    'double A_u = std::exp(theta * L_u);',
+                    'double A_v = std::exp(theta * L_v);',
+                    'double B_u = -std::expm1(theta * L_u);',
+                    'double B_v = -std::expm1(theta * L_v);',
+                    'double LB_u = A_u < 0.5 ? std::log1p(-A_u) : std::log(B_u);',
+                    'double LB_v = A_v < 0.5 ? std::log1p(-A_v) : std::log(B_v);',
+                    'double LB_w = -std::log1p(std::expm1(-delta * LB_u) + std::expm1(-delta * LB_v)) / delta;',
+                    'double B_w = std::exp(LB_w);',
+                    'double A_w = -std::expm1(LB_w);',
+                    'double L_w = std::log(A_w) / theta;',
+                    'double b_w = std::exp(L_w);']),
     'bb8': dict(klass='Bb8Bicop', phi=-sp.log((1 - (1 - de * z)**th) / (1 - (1 - de)**th)),
-                base_fn=1 - de * z, base_sign=1,
+                bsym=z, base=1 - de * z, z_of_b=(1 - z) / de, pw=th, B=lambda a: 1 - a,
+                extra_rewrite=bb8_rewrite, extra_back=bb8_back,
                 head=['      double theta = par(0), delta = std::fmin(par(1), 1.0 - 1e-10);'],
                 preamble=[
-                    'double kappa = 1.0 - std::pow(1.0 - delta, theta);',
-                    'double Pu = std::pow(1.0 - delta * u1, theta), Pv = std::pow(1.0 - delta * u2, theta);',
-                    'double su = -std::log((1.0 - Pu) / kappa), sv = -std::log((1.0 - Pv) / kappa);',
-                    'double w = (1.0 - std::pow(1.0 + std::exp(-(su + sv)) * (std::pow(1.0 - delta, theta) - 1.0), 1.0 / theta)) / delta;',
-                    'double Pw = std::pow(1.0 - delta * w, theta);']),
+                    'double Ld = std::log1p(-delta);',
+                    'double K = std::exp(theta * Ld);',
+                    'double kap = -std::expm1(theta * Ld);',
+                    'double LK = K < 0.5 ? std::log1p(-K) : std::log(kap);',
+                    'double b_u = (1.0 - delta) + delta * (1.0 - u1);',
+                    'double b_v = (1.0 - delta) + delta * (1.0 - u2);',
+                    'double L_u = std::log1p(-delta * u1);',
+                    'double L_v = std::log1p(-delta * u2);',
+                    'double A_u = std::exp(theta * L_u);',
+                    'double A_v = std::exp(theta * L_v);',
+                    'double B_u = -std::expm1(theta * L_u);',
+                    'double B_v = -std::expm1(theta * L_v);',
+                    'double LB_u = A_u < 0.5 ? std::log1p(-A_u) : std::log(B_u);',
+                    'double LB_v = A_v < 0.5 ? std::log1p(-A_v) : std::log(B_v);',
+                    'double LB_w = LB_u + LB_v - LK;',
+                    'double B_w = std::exp(LB_w);',
+                    'double A_w = -std::expm1(LB_w);',
+                    'double L_w = std::log(A_w) / theta;',
+                    'double b_w = std::exp(L_w);']),
 }
 
 

@@ -79,7 +79,7 @@ Three design principles inform the rest of this file:
   `ghalton`, behind `simulate_uniform`.
 - **Pseudo-observations** — `to_pseudo_obs` (rank-normalize to the unit
   hypercube), the canonical input transform for copula fitting.
-- **Numerics infrastructure** — bound-constrained MLE (Brent and BFGS),
+- **Numerics infrastructure** — box-constrained MLE (Brent and projected BFGS),
   bilinear interpolation grids for TLL, 1-d numerical integration, a
   thread pool, and JSON (de)serialization.
 
@@ -169,7 +169,7 @@ vinecopulib/
         tools_stats.hpp          # pseudo-obs, QRNG, distributions, dep. measures
         tools_stats_sobol.hpp, tools_stats_ghalton.hpp
         tools_eigen.hpp, tools_stl.hpp
-        tools_optimization.hpp, tools_transforms.hpp  # Brent/BFGS MLE
+        tools_optimization.hpp   # Brent / projected BFGS (MLE)
         tools_interpolation.hpp  # InterpolationGrid (TLL)
         tools_serialization.hpp, nlohmann_json.hpp # JSON
         tools_thread.hpp, tools_interface.hpp, tools_batch.hpp  # parallelism
@@ -255,7 +255,7 @@ Discovered in
   header-only components — keep it that way, and prefer the standard library
   when it suffices: **Graph** (`adjacency_list` and the spanning-tree engines
   behind `tree_algorithm`), **Math** (distributions, constants, special
-  functions, `quadrature::tanh_sinh` for 1-d integration, `tools::minima`),
+  functions, `quadrature::tanh_sinh` for 1-d integration),
   and **Random** (`mt19937`, behind QRNG scrambling and structure simulation).
 - **wdm 0.3.2** — `find_package(wdm 0.3.2 QUIET)` with a **FetchContent
   fallback** that clones `tnagler/wdm`. This project does not install it.
@@ -550,10 +550,11 @@ Infrastructure shared across both modules:
   densities·CDFs·quantiles, bivariate normal/t CDFs, dependence-measure
   matrices (via `wdm`), and the `BoxCovering` machinery for discrete-ties
   latent-sample recovery.
-- **`tools_optimization` + `tools_transforms`** — Brent's bracketing search
-  in one dimension and BFGS above it, behind an `Optimizer` wrapper; the engine
-  for parametric MLE. Bound constraints are handled by transforming the
-  parameters (`tools_transforms`) rather than by the optimizer.
+- **`tools_optimization`** — the engine for parametric MLE, behind an
+  `Optimizer` wrapper: Brent's method for one free parameter (bracketed from
+  the starting value) and a projected quasi-Newton method (dense BFGS with an
+  active set, on parameters scaled to the unit box) for more. Bounds are
+  feasible points: parameters reach and leave them during the search.
 - **`tools_interpolation`** — `InterpolationGrid`, the bilinear unit-square
   grid backing the `tll` family, with Sinkhorn margin normalization and
   `integrate_1d` / `integrate_2d`.

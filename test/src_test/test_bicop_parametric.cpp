@@ -179,6 +179,35 @@ TEST_P(ParBicopTest, bicop_select_mle_bic_is_correct)
   }
 }
 
+// The fit is a maximum: no worse than the true parameters, and the gradient
+// of the average log-likelihood (in parameters scaled to the unit interval)
+// is zero, or points out of the box at a bound.
+TEST_P(ParBicopTest, mle_is_a_maximum)
+{
+  if (!needs_check_ || bicop_.get_family() == BicopFamily::indep) {
+    return;
+  }
+  auto u = bicop_.simulate(1000, false, { 2 });
+  Bicop fitted(bicop_.get_family(), bicop_.get_rotation());
+  fitted.fit(u, FitControlsBicop({ bicop_.get_family() }, "mle"));
+  EXPECT_GE(fitted.get_loglik(), bicop_.loglik(u) - 1e-8) << fitted.str();
+
+  Eigen::VectorXd par = fitted.get_parameters();
+  Eigen::VectorXd lb = fitted.get_parameters_lower_bounds();
+  Eigen::VectorXd ub = fitted.get_parameters_upper_bounds();
+  Eigen::VectorXd gradient = fitted.gradient(u);
+  for (Eigen::Index k = 0; k < par.size(); ++k) {
+    double gz = gradient(k) * (ub(k) - lb(k));
+    if (par(k) == lb(k)) {
+      EXPECT_LT(gz, 1e-4) << fitted.str();
+    } else if (par(k) == ub(k)) {
+      EXPECT_GT(gz, -1e-4) << fitted.str();
+    } else {
+      EXPECT_LT(std::fabs(gz), 1e-4) << fitted.str();
+    }
+  }
+}
+
 // Test if the C++ implementation of select method using itau is correct
 TEST_P(ParBicopTest, bicop_select_itau_bic_is_correct)
 {
@@ -1132,6 +1161,207 @@ TEST(BicopDerivatives, boundary_params_finite)
   Eigen::VectorXd bb1(2);
   bb1 << 0.0, 1.5; // theta at its lower bound
   finite_at_boundary(Bicop(BicopFamily::bb1, 0, bb1));
+}
+
+// Densities and scores against 50-digit references (generic Archimedean
+// formula in mpmath) where cancellation, overflow or a removable singularity
+// used to make them inaccurate or NaN.
+TEST(BicopNumerics, densities_and_scores_near_bounds)
+{
+  Eigen::MatrixXd u(1, 2);
+  auto par = [](std::initializer_list<double> values) {
+    Eigen::VectorXd p(values.size());
+    Eigen::Index i = 0;
+    for (double v : values)
+      p(i++) = v;
+    return p;
+  };
+  auto rel = [](double x, double ref) { return std::fabs(x / ref - 1); };
+
+  u << 1 - 1e-6, 1 - 1e-6;
+  EXPECT_LT(
+    rel(Bicop(BicopFamily::joe, 0, par({ 30 })).pdf(u)(0), 7419460.7169766181),
+    1e-9);
+  EXPECT_LT(rel(Bicop(BicopFamily::gumbel, 0, par({ 40 })).pdf(u)(0),
+                9920432.0436291288),
+            1e-9);
+
+  u << 0.9998, 0.9997;
+  EXPECT_LT(rel(Bicop(BicopFamily::bb7, 0, par({ 4.37, 2.29 })).pdf(u)(0),
+                2169.2232222943863),
+            1e-9);
+
+  u << 0.994, 0.992;
+  Bicop bb8(BicopFamily::bb8, 0, par({ 8, 0.99956 }));
+  EXPECT_LT(rel(bb8.logpdf_deriv(u, "par1")(0), -0.077023809888523815), 1e-8);
+  EXPECT_LT(rel(bb8.logpdf_deriv(u, "par2")(0), -82.265272333492775), 1e-8);
+
+  // removable singularities: BB1 is Gumbel at theta = 0, Frank and Tawn are
+  // the independence copula at theta = 0 and psi1 = psi2 = 0
+  u << 0.3, 0.6;
+  EXPECT_LT(rel(Bicop(BicopFamily::bb1, 0, par({ 0, 2 })).pdf(u)(0),
+                0.95312149796093531),
+            1e-9);
+  EXPECT_NEAR(Bicop(BicopFamily::frank, 0, par({ 0 })).pdf(u)(0), 1.0, 1e-5);
+  EXPECT_NEAR(
+    Bicop(BicopFamily::tawn, 0, par({ 0, 0, 3 })).pdf(u)(0), 1.0, 1e-8);
+}
+
+// Maximum-likelihood fits reach the maxima of a derivative-free reference
+// search over the whole parameter box (`mle_study reference`), including the
+// cases of issue #810 where narrowed search intervals stopped short of them.
+TEST(BicopMle, reaches_reference_maxima)
+{
+  auto fit = [](const Eigen::MatrixXd& u, BicopFamily family, int rotation) {
+    Bicop bc(family, rotation);
+    bc.fit(u, FitControlsBicop({ family }, "mle"));
+    return bc;
+  };
+  auto sample = [](BicopFamily family, const Eigen::VectorXd& par, size_t n) {
+    return Bicop(family, 0, par).simulate(n, false, { 1 });
+  };
+
+  Eigen::MatrixXd u =
+    sample(BicopFamily::frank, Eigen::VectorXd::Constant(1, 8), 2000);
+  Bicop clayton = fit(u, BicopFamily::clayton, 180);
+  EXPECT_NEAR(clayton.get_parameters()(0), 1.51834, 1e-4);
+  EXPECT_GT(clayton.get_loglik(), 620.608);
+  Bicop joe = fit(u, BicopFamily::joe, 0);
+  EXPECT_NEAR(joe.get_parameters()(0), 2.39946, 1e-4);
+  EXPECT_GT(joe.get_loglik(), 599.919);
+
+  // the optimum is on a bound in one of two dimensions
+  Eigen::VectorXd student(2);
+  student << 0.97, 4.0;
+  u = sample(BicopFamily::student, student, 2000);
+  Bicop bb8 = fit(u, BicopFamily::bb8, 0);
+  EXPECT_EQ(bb8.get_parameters()(0), 8.0);
+  EXPECT_NEAR(bb8.get_parameters()(1), 0.966904, 1e-5);
+  EXPECT_GT(bb8.get_loglik(), 2347.610);
+
+  // two local maxima, at theta = 1 (1521.5) and at theta = 6 (the global one)
+  u = sample(BicopFamily::gaussian,
+             Eigen::VectorXd::Constant(
+               1, std::sin(0.45 * boost::math::constants::pi<double>())),
+             1000);
+  Bicop bb7 = fit(u, BicopFamily::bb7, 0);
+  EXPECT_EQ(bb7.get_parameters()(0), 6.0);
+  EXPECT_NEAR(bb7.get_parameters()(1), 9.1719, 1e-3);
+  EXPECT_GT(bb7.get_loglik(), 1636.837);
+
+  // outside the box earlier versions restricted Tawn fits to
+  Eigen::VectorXd tawn(3);
+  tawn << 0.9, 0.6, 12.0;
+  u = sample(BicopFamily::tawn, tawn, 1000);
+  Bicop tawn_fit = fit(u, BicopFamily::tawn, 0);
+  EXPECT_GT(tawn_fit.get_parameters()(2), 7.0);
+  EXPECT_GE(tawn_fit.get_loglik(), Bicop(BicopFamily::tawn, 0, tawn).loglik(u));
+}
+
+// A BB family fits at least as well as a one-parameter family it contains when
+// that family's fit lies within its bounds, also where the likelihood has
+// another local maximum away from the nested family.
+TEST(BicopMle, fits_at_least_as_well_as_nested_families)
+{
+  struct Nested
+  {
+    BicopFamily family;
+    BicopFamily sub;
+    Eigen::Index index; // the coordinate holding the nested parameter
+  };
+  const std::vector<Nested> nested = {
+    { BicopFamily::bb1, BicopFamily::clayton, 0 },
+    { BicopFamily::bb1, BicopFamily::gumbel, 1 },
+    { BicopFamily::bb6, BicopFamily::gumbel, 1 },
+    { BicopFamily::bb6, BicopFamily::joe, 0 },
+    { BicopFamily::bb7, BicopFamily::clayton, 1 },
+    { BicopFamily::bb8, BicopFamily::joe, 0 }
+  };
+  auto check = [&](const Eigen::MatrixXd& u, const Eigen::VectorXd& w) {
+    for (int rotation : { 0, 180 }) {
+      for (const auto& n : nested) {
+        FitControlsBicop controls;
+        controls.set_weights(w);
+        Bicop family(n.family, rotation), sub(n.sub, rotation);
+        family.fit(u, controls);
+        sub.fit(u, controls);
+        const double par = sub.get_parameters()(0);
+        if (par < family.get_parameters_lower_bounds()(n.index) ||
+            par > family.get_parameters_upper_bounds()(n.index)) {
+          continue;
+        }
+        EXPECT_GE(family.get_loglik(),
+                  sub.get_loglik() - 1e-6 * (1 + std::fabs(sub.get_loglik())))
+          << family.str() << " vs " << sub.str();
+      }
+    }
+  };
+  auto gumbel = [](double theta, size_t n, int seed) {
+    return Bicop(BicopFamily::gumbel, 0, Eigen::VectorXd::Constant(1, theta))
+      .simulate(n, false, { seed });
+  };
+
+  // the best BB7 fit at rotation 180 is on the Clayton edge
+  check(gumbel(10, 200, 1), Eigen::VectorXd());
+  // the best BB8 fit at rotation 0 is on the Joe edge, with exponential weights
+  Eigen::VectorXd w(500);
+  for (Eigen::Index i = 0; i < w.size(); ++i) {
+    w(i) = std::pow(0.5, static_cast<double>(w.size() - 1 - i) / 126);
+  }
+  check(gumbel(5, 500, 3), w);
+
+  // #810: BB7 at rotation 180 reaches the Clayton fit (3351.86); the maximum
+  // is next to the Clayton edge, at theta = 1.006 (3352.33)
+  Eigen::MatrixXd u = gumbel(9, 2000, 2);
+  Bicop bb7(BicopFamily::bb7, 180);
+  bb7.fit(u, FitControlsBicop());
+  EXPECT_GT(bb7.get_loglik(), 3351.86);
+}
+
+// Discrete and weighted fits are no worse than the true parameters.
+TEST(BicopMle, discrete_and_weighted_fits)
+{
+  Eigen::VectorXd bb8(2), tawn(3);
+  bb8 << 3.0, 0.8;
+  tawn << 0.8, 0.5, 2.0;
+  std::vector<Bicop> models = {
+    Bicop(BicopFamily::gaussian, 0, Eigen::VectorXd::Constant(1, 0.7)),
+    Bicop(BicopFamily::clayton, 0, Eigen::VectorXd::Constant(1, 2.0)),
+    Bicop(BicopFamily::bb8, 0, bb8),
+    Bicop(BicopFamily::tawn, 0, tawn)
+  };
+  const std::vector<std::vector<std::string>> var_types = { { "d", "c" },
+                                                            { "d", "d" } };
+  for (auto truth : models) {
+    const auto family = truth.get_family();
+    Eigen::MatrixXd u = truth.simulate(500, false, { 3 });
+    for (const auto& types : var_types) {
+      Eigen::MatrixXd x(u.rows(), 4);
+      x.leftCols(2) = (u.array() * 10).ceil() / 10;
+      x.rightCols(2) = (u.array() * 10).floor() / 10;
+      if (types[1] == "c") {
+        x.col(1) = u.col(1);
+        x.col(3) = u.col(1);
+      }
+      Bicop fitted(family);
+      fitted.set_var_types(types);
+      fitted.fit(x, FitControlsBicop({ family }, "mle"));
+      truth.set_var_types(types);
+      EXPECT_GE(fitted.get_loglik(), truth.loglik(x) - 1e-8)
+        << fitted.str() << " " << types[1];
+    }
+    truth.set_var_types({ "c", "c" });
+
+    Eigen::VectorXd w =
+      (1.0 + 0.5 * Eigen::ArrayXd::LinSpaced(u.rows(), -1.0, 1.0).sin())
+        .matrix();
+    FitControlsBicop controls({ family }, "mle");
+    controls.set_weights(w);
+    Bicop fitted(family);
+    fitted.fit(u, controls);
+    double truth_ll = (truth.pdf(u).array().log() * w.array()).sum();
+    EXPECT_GE(fitted.get_loglik(), truth_ll - 1e-8) << fitted.str();
+  }
 }
 
 // Test that nonparametric families reject per-row parameters

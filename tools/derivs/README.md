@@ -1,8 +1,9 @@
 # Analytic derivative code generation (BB families)
 
 The analytic derivative leaves (`pdf_deriv_raw`, `pdf_deriv2_raw`,
-`hfunc1_deriv_raw`, `hfunc1_deriv2_raw`) of the BB1/BB6/BB7/BB8 copulas are
-**machine generated**. The generated C++ lives between the
+`hfunc1_deriv_raw`, `hfunc1_deriv2_raw`, `logpdf_deriv_raw`,
+`logpdf_deriv2_raw`) of the BB1/BB6/BB7/BB8 copulas are **machine generated**,
+and so is their density (`pdf_raw`). The generated C++ lives between the
 
 ```
 // [BEGIN generated derivative leaves - regenerate with tools/derivs/generate.py]
@@ -18,9 +19,9 @@ markers in `include/vinecopulib/bicop/implementation/{bb1,bb6,bb7,bb8}.ipp`.
 VineCopula has no closed-form derivatives for these families, so there is no C
 source to port. Differentiating the closed-form copula directly is intractable
 (4th-order mixed derivatives of the BB6/7/8 inverses). Instead we differentiate
-the *generator* — cheap — and feed it through the family-independent
-"derivative calculus" of the derivation note (`bb_tawn_analytic_derivatives.tex`),
-expanded per selector and CSE'd.
+the *generator* / *Pickands* function — cheap — and feed it through the
+family-independent "derivative calculus" of the derivation note
+(`bb_tawn_analytic_derivatives.tex`), expanded per selector and CSE'd.
 
 The Clayton, Gumbel, Frank, Joe and Tawn families do not use this generator:
 they write their density and h-functions once as stable closed forms and
@@ -32,9 +33,23 @@ obtain every leaf by automatic differentiation (`bicop/autodiff.hpp`).
   i.e. the `T_i`/`T_ij`, implicit `w_i`/`w_ij`, coordinate
   pullback, and `D f = f · L`, `D² f = f · (L'' + L'⊗L')` assembly. Family
   independent.
-- `generate.py` — per-family specs (generator `phi`, inverse
-  preamble, power-rewrite base) + the emitter that CSE's each selector and
-  splices the C++ into the `.ipp` files.
+- `generate.py` — per-family specs (generator `phi`, preamble)
+  + the emitter that CSE's each selector and splices the C++ into the `.ipp`
+  files.
+
+## Numerical stability (BB families)
+
+Written naively, the BB densities and derivatives lose all accuracy near the
+corners of the unit square: `1 - (1 - u)^theta` cancels for small `u`,
+`(1 - A)^(-delta) - 1` for small `A`, and the copula value `w = C(u, v)` is
+rounded to 1 near the upper corner, so `1 - w` is lost. The generator therefore
+writes every expression in terms of atoms of each point `p` in `(u, v, w)`: the
+base `b` (`1 - p` for BB6/BB7, `1 - delta p` for BB8, `p` for BB1), its log
+`L`, `A = b^(+-theta)`, `B = 1 - A` (or `A - 1`) and `LB = log(B)`. The
+preamble computes them with `log1p`/`expm1`, and the atoms of `w` straight from
+the generator equation `phi(w) = phi(u) + phi(v)`, never from `w`. The density
+is assembled in logs from the generator derivatives. `generate.py` checks that
+the rewrite and the log-density are exact identities.
 
 ## Regenerate
 

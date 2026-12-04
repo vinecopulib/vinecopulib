@@ -45,6 +45,7 @@ Useful flags:
 | `src/bench_vinecop.cpp` | vine selection, evaluation, simulation, Rosenblatt |
 | `src/bench_main.cpp` | hand-rolled `main` |
 | `src/helpers.hpp` | seeded fixtures shared by all of the above |
+| `src/mle_study.cpp` | standalone: parametric maximum-likelihood fits against a reference search |
 | `src/normalization_study.cpp` | standalone: TLL margin normalization and the knot clamp |
 | `src/quadrature_study.cpp` | standalone: the Kendall's-tau integration rule |
 
@@ -120,4 +121,37 @@ when changing the scheme, its iteration bound, or the clamp.
 ```bash
 cmake --build build-bench -j --target normalization_study
 build-bench/bin/normalization_study
+```
+
+## The maximum-likelihood study
+
+`src/mle_study.cpp` checks parametric maximum-likelihood fits. It has four
+modes:
+
+- `regression <out.json>` fits every parametric family, at the rotations
+  selection tries, to a deterministic collection of correctly specified and
+  misspecified samples (continuous, discrete and weighted), runs family
+  selection on each, and records log-likelihoods, parameters, timings and the
+  projected gradient at each fit.
+- `compare <base.json> <new.json>` compares two such runs, typically from two
+  builds. Each decrease in log-likelihood is re-evaluated at both parameter
+  sets with the current build, which tells a fit that fell short from a
+  likelihood that was computed wrongly before.
+- `reference [<dump-dir>]` compares fits on a targeted set of hard cases with a
+  derivative-free reference: a grid over the whole parameter box, clustered
+  near the bounds, then Nelder-Mead from the best grid points. It also reports
+  the distinct local maxima the grid finds. The reference is a numerical check,
+  not a certified global maximum.
+- `audit` evaluates densities and scores on and next to the parameter bounds
+  and flags non-finite or trimmed densities and scores that disagree with
+  finite differences, separately for arguments in `[1e-6, 1 - 1e-6]`.
+
+It is a study, not a regression test: run it when changing the optimizer, the
+starting values or a density.
+
+```bash
+cmake --build build-bench -j --target mle_study
+build-bench/bin/mle_study regression base.json   # on the base build
+build-bench/bin/mle_study regression new.json    # on the changed build
+build-bench/bin/mle_study compare base.json new.json
 ```
