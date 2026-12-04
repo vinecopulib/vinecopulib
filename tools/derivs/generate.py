@@ -1,4 +1,4 @@
-"""Generate the analytic derivative leaves for the BB and Tawn bicop families.
+"""Generate the analytic derivative leaves for the BB bicop families.
 
 Each requested selector is expanded from the verified symbolic assembly
 (``assembly.py``), CSE'd, and emitted as a C++ closed form into the family's
@@ -140,7 +140,6 @@ def ensure_decls(hpp_path, ipp_name, methods, anchor):
 
 ARCHI_METHODS = ['pdf_deriv_raw', 'pdf_deriv2_raw', 'hfunc1_deriv_raw',
                  'hfunc1_deriv2_raw', 'logpdf_deriv_raw', 'logpdf_deriv2_raw']
-EV_METHODS = ARCHI_METHODS + ['hfunc2_deriv_raw', 'hfunc2_deriv2_raw']
 LOGPDF_FALLBACK1 = 'return AbstractBicop::logpdf_deriv_raw(u, parameters, deriv);'
 LOGPDF_FALLBACK2 = 'return AbstractBicop::logpdf_deriv2_raw(u, parameters, deriv);'
 
@@ -202,76 +201,29 @@ def archimedean_family(spec):
 
 
 # ---------------------------------------------------------------------------
-# Extreme-value family (Tawn)
-# ---------------------------------------------------------------------------
-def tawn_family(spec):
-    A = asm.extreme_value(spec['A'])
-    rewrite = lambda e: e
-    check = lambda e: None
-    smap = {u: sp.Symbol('u1'), v: sp.Symbol('u2'), asm.r_s: sp.Symbol('r'),
-            asm.t_s: sp.Symbol('t'), asm.p1: sp.Symbol('psi1'), asm.p2: sp.Symbol('psi2'),
-            asm.pth: sp.Symbol('theta')}
-    # clamp psi_i off 0: the interior forms have 1/psi and psi^theta*log(psi)
-    # that are NaN at the psi=0 lower bound (see the note's boundary remark).
-    head = ['      double psi1 = std::fmax(par(0), 1e-10), '
-            'psi2 = std::fmax(par(1), 1e-10), theta = par(2);']
-    preamble = ['double r = -std::log(u1 * u2);',
-                'double t = std::log(u2) / std::log(u1 * u2);']
-    body = make_body(rewrite, check, head, preamble, smap)
-    K = spec['klass']
-    X = {'par1': 2, 'par2': 3, 'par3': 4, 'u1': 0, 'u2': 1}
-
-    def mk(fn, sels):
-        out = []
-        for s in sels:
-            comps = re.findall(r'par\d|u\d', s)
-            out.append((s, A[fn](*[X[c] for c in comps])))
-        return out
-
-    pars = ['par1', 'par2', 'par3']
-    par_pairs = ['par1par1', 'par1par2', 'par1par3', 'par2par2', 'par2par3', 'par3par3']
-    parts = [
-        leaf('pdf_deriv_raw', K, mk('c_d1', pars + ['u1', 'u2']), body),
-        leaf('pdf_deriv2_raw', K, mk('c_d2', par_pairs
-             + ['par1u1', 'par2u1', 'par3u1', 'par1u2', 'par2u2', 'par3u2', 'u1u1', 'u1u2', 'u2u2']), body),
-        leaf('hfunc1_deriv_raw', K, mk('h1_d1', pars + ['u1']), body),
-        leaf('hfunc1_deriv2_raw', K, mk('h1_d2', par_pairs + ['par1u1', 'par2u1', 'par3u1', 'u1u1']), body),
-        leaf('hfunc2_deriv_raw', K, mk('h2_d1', pars + ['u2']), body),
-        leaf('hfunc2_deriv2_raw', K, mk('h2_d2', par_pairs + ['par1u2', 'par2u2', 'par3u2', 'u2u2']), body),
-        leaf('logpdf_deriv_raw', K, mk('logc_d1', pars), body, fallback=LOGPDF_FALLBACK1),
-        leaf('logpdf_deriv2_raw', K, mk('logc_d2', par_pairs), body, fallback=LOGPDF_FALLBACK2),
-    ]
-    return ('\n\n'.join(parts), EV_METHODS, r'pickands_derivative2\([^;]*?;',
-            r'\ninline [^\n]*\nTawnBicop::get_start_parameters')
-
-
-# ---------------------------------------------------------------------------
 # family specs
 # ---------------------------------------------------------------------------
-_A_tawn = ((1 - asm.p1) * (1 - asm.t_s) + (1 - asm.p2) * asm.t_s
-           + ((asm.p2 * asm.t_s)**asm.pth + (asm.p1 * (1 - asm.t_s))**asm.pth)**(1 / asm.pth))
-
 FAMILIES = {
-    'bb1': dict(kind='archi', klass='Bb1Bicop', phi=(z**(-th) - 1)**de, base_fn=z, base_sign=-1,
+    'bb1': dict(klass='Bb1Bicop', phi=(z**(-th) - 1)**de, base_fn=z, base_sign=-1,
                 head=['      double theta = std::fmax(par(0), 1e-10), delta = par(1);'],
                 preamble=[
                     'double Pu = std::pow(u1, -theta), Pv = std::pow(u2, -theta);',
                     'double su = std::pow(Pu - 1.0, delta), sv = std::pow(Pv - 1.0, delta);',
                     'double w = std::pow(std::pow(su + sv, 1.0 / delta) + 1.0, -1.0 / theta);',
                     'double Pw = std::pow(w, -theta);']),
-    'bb6': dict(kind='archi', klass='Bb6Bicop', phi=(-sp.log(1 - (1 - z)**th))**de, base_fn=1 - z, base_sign=1,
+    'bb6': dict(klass='Bb6Bicop', phi=(-sp.log(1 - (1 - z)**th))**de, base_fn=1 - z, base_sign=1,
                 preamble=[
                     'double Pu = std::pow(1.0 - u1, theta), Pv = std::pow(1.0 - u2, theta);',
                     'double su = std::pow(-tools_stl::log1p(-Pu), delta), sv = std::pow(-tools_stl::log1p(-Pv), delta);',
                     'double w = 1.0 - std::pow(-std::expm1(-std::pow(su + sv, 1.0 / delta)), 1.0 / theta);',
                     'double Pw = std::pow(1.0 - w, theta);']),
-    'bb7': dict(kind='archi', klass='Bb7Bicop', phi=(1 - (1 - z)**th)**(-de) - 1, base_fn=1 - z, base_sign=1,
+    'bb7': dict(klass='Bb7Bicop', phi=(1 - (1 - z)**th)**(-de) - 1, base_fn=1 - z, base_sign=1,
                 preamble=[
                     'double Pu = std::pow(1.0 - u1, theta), Pv = std::pow(1.0 - u2, theta);',
                     'double su = std::pow(1.0 - Pu, -delta) - 1.0, sv = std::pow(1.0 - Pv, -delta) - 1.0;',
                     'double w = 1.0 - std::pow(1.0 - std::pow(1.0 + su + sv, -1.0 / delta), 1.0 / theta);',
                     'double Pw = std::pow(1.0 - w, theta);']),
-    'bb8': dict(kind='archi', klass='Bb8Bicop', phi=-sp.log((1 - (1 - de * z)**th) / (1 - (1 - de)**th)),
+    'bb8': dict(klass='Bb8Bicop', phi=-sp.log((1 - (1 - de * z)**th) / (1 - (1 - de)**th)),
                 base_fn=1 - de * z, base_sign=1,
                 head=['      double theta = par(0), delta = std::fmin(par(1), 1.0 - 1e-10);'],
                 preamble=[
@@ -280,7 +232,6 @@ FAMILIES = {
                     'double su = -std::log((1.0 - Pu) / kappa), sv = -std::log((1.0 - Pv) / kappa);',
                     'double w = (1.0 - std::pow(1.0 + std::exp(-(su + sv)) * (std::pow(1.0 - delta, theta) - 1.0), 1.0 / theta)) / delta;',
                     'double Pw = std::pow(1.0 - delta * w, theta);']),
-    'tawn': dict(kind='ev', klass='TawnBicop', A=_A_tawn),
 }
 
 
@@ -295,8 +246,7 @@ def main():
     for nm in names:
         spec = FAMILIES[nm]
         print('generating %s ...' % nm, flush=True)
-        gen, methods, anchor, splice_anchor = (tawn_family(spec) if spec['kind'] == 'ev'
-                                               else archimedean_family(spec))
+        gen, methods, anchor, splice_anchor = archimedean_family(spec)
         ipp = os.path.join(INC, 'implementation/%s.ipp' % nm)
         hpp = os.path.join(INC, '%s.hpp' % nm)
         splice(ipp, gen, splice_anchor)

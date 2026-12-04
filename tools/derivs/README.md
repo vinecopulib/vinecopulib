@@ -1,9 +1,8 @@
-# Analytic derivative code generation (BB and Tawn families)
+# Analytic derivative code generation (BB families)
 
 The analytic derivative leaves (`pdf_deriv_raw`, `pdf_deriv2_raw`,
-`hfunc1_deriv_raw`, `hfunc1_deriv2_raw`, and for Tawn also `hfunc2_deriv_raw` /
-`hfunc2_deriv2_raw`) of the BB1/BB6/BB7/BB8 and Tawn copulas are **machine
-generated**. The generated C++ lives between the
+`hfunc1_deriv_raw`, `hfunc1_deriv2_raw`) of the BB1/BB6/BB7/BB8 copulas are
+**machine generated**. The generated C++ lives between the
 
 ```
 // [BEGIN generated derivative leaves - regenerate with tools/derivs/generate.py]
@@ -11,7 +10,7 @@ generated**. The generated C++ lives between the
 // [END generated derivative leaves]
 ```
 
-markers in `include/vinecopulib/bicop/implementation/{bb1,bb6,bb7,bb8,tawn}.ipp`.
+markers in `include/vinecopulib/bicop/implementation/{bb1,bb6,bb7,bb8}.ipp`.
 **Do not edit that code by hand** — edit the generator and regenerate.
 
 ## Why generated
@@ -19,18 +18,21 @@ markers in `include/vinecopulib/bicop/implementation/{bb1,bb6,bb7,bb8,tawn}.ipp`
 VineCopula has no closed-form derivatives for these families, so there is no C
 source to port. Differentiating the closed-form copula directly is intractable
 (4th-order mixed derivatives of the BB6/7/8 inverses). Instead we differentiate
-the *generator* / *Pickands* function — cheap — and feed it through the
-family-independent "derivative calculus" of the derivation note
-(`bb_tawn_analytic_derivatives.tex`), expanded per selector and CSE'd. This
-matches the speed of the hand-written families (Clayton, Joe, ...).
+the *generator* — cheap — and feed it through the family-independent
+"derivative calculus" of the derivation note (`bb_tawn_analytic_derivatives.tex`),
+expanded per selector and CSE'd.
+
+The Clayton, Gumbel, Frank, Joe and Tawn families do not use this generator:
+they write their density and h-functions once as stable closed forms and
+obtain every leaf by automatic differentiation (`bicop/autodiff.hpp`).
 
 ## Files
 
-- `assembly.py` — the symbolic derivative calculus (Archimedean and
-  extreme-value), i.e. the `T_i`/`T_ij`, implicit `w_i`/`w_ij`, coordinate
+- `assembly.py` — the symbolic derivative calculus of Archimedean copulas,
+  i.e. the `T_i`/`T_ij`, implicit `w_i`/`w_ij`, coordinate
   pullback, and `D f = f · L`, `D² f = f · (L'' + L'⊗L')` assembly. Family
   independent.
-- `generate.py` — per-family specs (generator `phi` / Pickands `A`, inverse
+- `generate.py` — per-family specs (generator `phi`, inverse
   preamble, power-rewrite base) + the emitter that CSE's each selector and
   splices the C++ into the `.ipp` files.
 
@@ -40,7 +42,7 @@ From the repo root:
 
 ```bash
 python3 tools/derivs/generate.py            # all families
-python3 tools/derivs/generate.py bb7 tawn   # a subset
+python3 tools/derivs/generate.py bb6 bb7    # a subset
 ```
 
 Requires `sympy`. Re-running is idempotent (it replaces the marked region).

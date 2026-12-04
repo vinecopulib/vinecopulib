@@ -7,6 +7,7 @@
 #pragma once
 
 #include <vinecopulib/bicop/archimedean.hpp>
+#include <vinecopulib/bicop/autodiff.hpp>
 
 namespace vinecopulib {
 //! @brief The Clayton copula.
@@ -17,7 +18,7 @@ namespace vinecopulib {
 //!
 //! @literature
 //! Joe, Harry. Dependence modeling with copulas. CRC Press, 2014.
-class ClaytonBicop : public ArchimedeanBicop
+class ClaytonBicop : public AutodiffBicop<ClaytonBicop, ArchimedeanBicop>
 {
 public:
   // constructor
@@ -37,34 +38,45 @@ private:
     const double& u,
     const Eigen::Ref<const Eigen::VectorXd>& parameters) override;
 
-  // pdf
-  Eigen::VectorXd pdf_raw(const Eigen::MatrixXd& u,
-                          const Eigen::MatrixXd& parameters) override;
+  // density and h-function, for their values and derivatives
+  friend class AutodiffBicop<ClaytonBicop, ArchimedeanBicop>;
 
-  // analytic derivatives (ported from the VineCopula R package)
-  Eigen::VectorXd pdf_deriv_raw(const Eigen::MatrixXd& u,
-                                const Eigen::MatrixXd& parameters,
-                                const std::string& deriv) override;
+  // With x = -log(u1), y = -log(u2) and p = (1 - u1^theta)(1 - u2^theta),
+  // G = y + log(1 - p) / theta = log(1 - u1^theta + (u1 / u2)^theta) / theta,
+  // c = (1 + theta) exp(theta (y - x) + y - (1 + 2 theta) G) and
+  // h_1 = exp(-(1 + theta) G). G is smooth through theta = 0 where p is small
+  // and is formed in logs where p is not.
+  template<class T>
+  static T g(const T& x, const T& y, const T& theta)
+  {
+    namespace ad = tools_autodiff;
+    T a = -ad::expm1(-theta * x);      // 1 - u1^theta
+    T ye = y * ad::exprel(-theta * y); // (1 - u2^theta) / theta
+    T p = theta * a * ye;
+    if (ad::value(p) < 0.5) {
+      return y - a * ye * ad::log1prel(-p);
+    }
+    return ad::log_add(a, theta * (y - x)) / theta;
+  }
 
-  Eigen::VectorXd pdf_deriv2_raw(const Eigen::MatrixXd& u,
-                                 const Eigen::MatrixXd& parameters,
-                                 const std::string& deriv) override;
+  template<class T>
+  static std::array<T, 2> pdf_parts(const T& u1, const T& u2, const T* par)
+  {
+    namespace ad = tools_autodiff;
+    const T& theta = par[0];
+    T x = -ad::log(u1), y = -ad::log(u2);
+    return { ad::log1p(theta) + theta * (y - x) + y -
+               (1.0 + 2.0 * theta) * g(x, y, theta),
+             T(1.0) };
+  }
 
-  Eigen::VectorXd hfunc1_deriv_raw(const Eigen::MatrixXd& u,
-                                   const Eigen::MatrixXd& parameters,
-                                   const std::string& deriv) override;
-
-  Eigen::VectorXd hfunc1_deriv2_raw(const Eigen::MatrixXd& u,
-                                    const Eigen::MatrixXd& parameters,
-                                    const std::string& deriv) override;
-
-  Eigen::VectorXd logpdf_deriv_raw(const Eigen::MatrixXd& u,
-                                   const Eigen::MatrixXd& parameters,
-                                   const std::string& deriv) override;
-
-  Eigen::VectorXd logpdf_deriv2_raw(const Eigen::MatrixXd& u,
-                                    const Eigen::MatrixXd& parameters,
-                                    const std::string& deriv) override;
+  template<class T>
+  static std::array<T, 2> hfunc1_parts(const T& u1, const T& u2, const T* par)
+  {
+    namespace ad = tools_autodiff;
+    const T& theta = par[0];
+    return { -(1.0 + theta) * g(-ad::log(u1), -ad::log(u2), theta), T(1.0) };
+  }
 
   // inverse hfunction
   Eigen::VectorXd hinv1_raw(const Eigen::MatrixXd& u,
