@@ -33,15 +33,6 @@ GumbelBicop::generator_inv(const double& u,
   return std::exp(-std::pow(u, 1 / parameters(0)));
 }
 
-inline double
-GumbelBicop::generator_derivative(
-  const double& u,
-  const Eigen::Ref<const Eigen::VectorXd>& parameters)
-{
-  double theta = parameters(0);
-  return std::pow(std::log(1 / u), theta - 1) * (-theta / u);
-}
-
 inline Eigen::VectorXd
 GumbelBicop::hinv1_raw(const Eigen::MatrixXd& u,
                        const Eigen::MatrixXd& parameters)

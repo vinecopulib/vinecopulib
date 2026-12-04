@@ -35,15 +35,6 @@ FrankBicop::generator_inv(const double& u,
   return -std::log1p(std::expm1(-theta) * std::exp(-u)) / theta;
 }
 
-inline double
-FrankBicop::generator_derivative(
-  const double& u,
-  const Eigen::Ref<const Eigen::VectorXd>& parameters)
-{
-  double theta = parameters(0);
-  return -theta / std::expm1(theta * u);
-}
-
 inline Eigen::MatrixXd
 FrankBicop::tau_to_parameters(const double& tau)
 {

@@ -37,14 +37,6 @@ ClaytonBicop::generator_inv(const double& u,
   return std::pow(1 + theta * u, -1 / theta);
 }
 
-inline double
-ClaytonBicop::generator_derivative(
-  const double& u,
-  const Eigen::Ref<const Eigen::VectorXd>& parameters)
-{
-  return (-1) * std::pow(u, -1 - parameters(0));
-}
-
 inline Eigen::VectorXd
 ClaytonBicop::hinv1_raw(const Eigen::MatrixXd& u,
                         const Eigen::MatrixXd& parameters)

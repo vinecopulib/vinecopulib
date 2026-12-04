@@ -34,10 +34,6 @@ private:
     const double& u,
     const Eigen::Ref<const Eigen::VectorXd>& parameters) override;
 
-  double generator_derivative(
-    const double& u,
-    const Eigen::Ref<const Eigen::VectorXd>& parameters) override;
-
   // inverse hfunction
   Eigen::VectorXd hinv1_raw(const Eigen::MatrixXd& u,
                             const Eigen::MatrixXd& parameters) override;

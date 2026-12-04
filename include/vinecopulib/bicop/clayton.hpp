@@ -34,10 +34,6 @@ private:
     const double& u,
     const Eigen::Ref<const Eigen::VectorXd>& parameters) override;
 
-  double generator_derivative(
-    const double& u,
-    const Eigen::Ref<const Eigen::VectorXd>& parameters) override;
-
   // density and h-function, for their values and derivatives
   friend class AutodiffBicop<ClaytonBicop, ArchimedeanBicop>;
 

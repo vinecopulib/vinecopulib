@@ -397,7 +397,10 @@ log1prel(double x)
 inline double
 exprel(double x)
 {
-  return (std::fabs(x) < 0.5) ? detail::exprel(x)[0] : (std::exp(x) - 1.0) / x;
+  if (x == 0.0) {
+    return 1.0;
+  }
+  return ((std::fabs(x) < 0.5) ? std::expm1(x) : std::exp(x) - 1.0) / x;
 }
 
 template<int N, int O>
@@ -412,7 +415,10 @@ exprel(const Jet<N, O>& x)
 inline double
 log1prel(double x)
 {
-  return (std::fabs(x) < 0.1) ? detail::log1prel(x)[0] : std::log(1.0 + x) / x;
+  if (x == 0.0) {
+    return 1.0;
+  }
+  return ((std::fabs(x) < 0.1) ? std::log1p(x) : std::log(1.0 + x)) / x;
 }
 
 template<int N, int O>
@@ -560,6 +566,36 @@ pow_ratio(const std::array<Jet<N, O>, K>& num,
   J pm1 = p;
   pm1.v = pm[1];
   return { p, pm1 };
+}
+
+//! `x^e` from `lx = log(x)`, for `x > 0`. Its second derivative in `x` has
+//! the exact factor `e (e - 1)`, which `exp(e lx)` loses where `x` is small
+//! and `e` is close to 1.
+inline double
+pow_log(double, double lx, double e)
+{
+  return std::exp(e * lx);
+}
+
+template<int N, int O>
+Jet<N, O>
+pow_log(const Jet<N, O>& x, const Jet<N, O>& lx, const Jet<N, O>& e)
+{
+  using J = Jet<N, O>;
+  const double z = e.v * lx.v, p = std::exp(z);
+  std::array<double, N> gx{}; // x' / x
+  J y(p);
+  for (int i = 0; i < N; ++i) {
+    gx[i] = x.g[i] / x.v;
+    y.g[i] = p * (e.v * gx[i] + lx.v * e.g[i]);
+  }
+  for (int k = 0; k < J::hsize; ++k) {
+    const int i = J::row(k), j = J::col(k);
+    y.h[k] = p * (e.v * (e.v - 1.0) * gx[i] * gx[j] + e.v * x.h[k] / x.v +
+                  (1.0 + z) * (e.g[i] * gx[j] + gx[i] * e.g[j]) +
+                  lx.v * (lx.v * e.g[i] * e.g[j] + e.h[k]));
+  }
+  return y;
 }
 
 //! `a^t b^(1 - t)` for `a >= 0`, `b > 0` and `t >= 1`, with its derivatives

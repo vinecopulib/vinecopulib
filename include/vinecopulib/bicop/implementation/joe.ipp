@@ -35,15 +35,6 @@ JoeBicop::generator_inv(const double& u,
   return 1 - std::pow(-std::expm1(-u), 1 / parameters(0));
 }
 
-inline double
-JoeBicop::generator_derivative(
-  const double& u,
-  const Eigen::Ref<const Eigen::VectorXd>& parameters)
-{
-  double theta = parameters(0);
-  return (-theta) * std::pow(1 - u, theta - 1) / (1 - std::pow(1 - u, theta));
-}
-
 // inverse h-function
 inline Eigen::VectorXd
 JoeBicop::hinv1_raw(const Eigen::MatrixXd& u, const Eigen::MatrixXd& parameters)

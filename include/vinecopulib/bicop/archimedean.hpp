@@ -25,9 +25,6 @@ private:
   Eigen::VectorXd cdf(const Eigen::MatrixXd& u,
                       const Eigen::MatrixXd& parameters) override;
 
-  Eigen::VectorXd hfunc1_raw(const Eigen::MatrixXd& u,
-                             const Eigen::MatrixXd& parameters) override;
-
   Eigen::VectorXd hfunc2_raw(const Eigen::MatrixXd& u,
                              const Eigen::MatrixXd& parameters) override;
 
@@ -47,17 +44,13 @@ private:
                                     const Eigen::MatrixXd& parameters,
                                     const std::string& deriv) override;
 
-  // generator, its inverse and derivative; `parameters` is a single parameter
-  // set (a p x 1 column)
+  // generator and its inverse; `parameters` is a single parameter set (a p x 1
+  // column)
   virtual double generator(
     const double& u,
     const Eigen::Ref<const Eigen::VectorXd>& parameters) = 0;
 
   virtual double generator_inv(
-    const double& u,
-    const Eigen::Ref<const Eigen::VectorXd>& parameters) = 0;
-
-  virtual double generator_derivative(
     const double& u,
     const Eigen::Ref<const Eigen::VectorXd>& parameters) = 0;
 
