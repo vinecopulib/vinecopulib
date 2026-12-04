@@ -214,31 +214,16 @@ protected:
 
   double get_next_threshold(std::vector<double>& thresholded_crits);
 
-  // bundles the accumulators of one threshold-search pass over all trees
-  //! @brief The accumulators of one threshold-search pass over all trees.
+  //! @brief The model kept by one threshold-search pass: the fitted trees
+  //!   truncated at `trunc_lvl`, with their mBICv and log-likelihood.
   struct ThresholdPass
   {
     double mbicv = 0.0;
-    double mbicv_trunc = 0.0;
     double loglik = 0.0;
-    double num_changed = 0.0;
-    double num_total = 0.0;
-    bool select_trunc_lvl = false;
-    bool select_threshold = false;
+    size_t trunc_lvl = 0;
   };
 
-  ThresholdPass run_threshold_pass(bool& needs_break);
-
-  void check_truncation_rollback(ThresholdPass& pass,
-                                 size_t& t,
-                                 double loglik_tree,
-                                 double mbicv_tree,
-                                 bool& needs_break);
-
-  void update_optimum(const ThresholdPass& pass,
-                      double& mbicv_opt,
-                      bool& needs_break,
-                      std::vector<double>& thresholded_crits);
+  ThresholdPass run_threshold_pass();
 
   // functions for manipulation of trees ----------------
   VineTree make_base_tree(const Eigen::MatrixXd& data);

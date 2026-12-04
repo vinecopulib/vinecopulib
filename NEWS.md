@@ -1,9 +1,42 @@
 ## vinecopulib 1.1.0 (unreleased)
 
+### BEHAVIOR CHANGES
+
+* Selecting the truncation level (`select_trunc_lvl`) keeps the trees up to the
+  level of smallest mBICv, as `Vinecop::get_mbicv()` reports it, among the trees
+  fitted. Each tree is weighed against the independence copulas it replaces and
+  every fitted tree is checked, so selected levels change, and are 0 when no
+  tree improves on independence (#809)
+
+### BUG FIXES
+
+* Selecting the truncation level or the threshold (`select_trunc_lvl`,
+  `select_threshold`) weighs each tree by the mBICv prior with its counts of
+  independence and non-independence pair copulas the right way round. They were
+  exchanged, so the selection minimized a different criterion than
+  `Vinecop::get_mbicv()` reports and could truncate too early or too late (#809)
+
+* Selecting both the truncation level and the threshold returns from 20
+  variables on, instead of refitting the independence model forever (#809)
+
+* Selecting the threshold keeps a truncation level set through `trunc_lvl`,
+  which it used to ignore (#809)
+
+* `Vinecop::truncate()` updates the log-likelihood of a fitted model, so
+  `get_loglik()`, `get_aic()`, `get_bic()` and `get_mbicv()` describe the
+  truncated model instead of combining its penalty with the log-likelihood of
+  the untruncated one (#809)
+
 ### DOCUMENTATION AND TOOLING
 
-* The release workflow reads the version from `project()` when it lists its
-  languages, so a release is titled and archived with its version (#803)
+* The release workflow and the weekly release-drift check read the version
+  from `project()` when it lists its languages, so a release is titled and
+  archived with its version, and the check compares the declared one (#803,
+  #809)
+
+* CI follows `ubuntu-latest` to Ubuntu 26.04 and GCC 15: clang-tidy stays at
+  version 14 on an Ubuntu 24.04 runner, and the coverage build leaves test
+  sources out while capturing, which lcov 2.4 requires (#809)
 
 ## vinecopulib 1.0.1 (October 5, 2026)
 

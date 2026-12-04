@@ -1009,9 +1009,10 @@ Vinecop::get_bic() const
   return -2 * loglik_ + get_npars() * std::log(nobs_);
 }
 
-//! @brief Gets the log-likelihood.
+//! @brief Gets the mBICv (see `Vinecop::mbicv()`).
 //!
 //! The function throws an error if model has not been fitted to data.
+//! @param psi0 Baseline prior probability of a non-independence copula.
 inline double
 Vinecop::get_mbicv(const double psi0) const
 {
@@ -3706,7 +3707,8 @@ Vinecop::check_indices(const size_t tree, const size_t edge) const
 //! on a given truncation level.
 //!
 //! If the model is already truncated at a level less than `trunc_lvl`,
-//! the function does nothing.
+//! the function does nothing. The log-likelihood of a fitted model, and the
+//! criteria based on it, are those of the truncated model.
 //! @param trunc_lvl The truncation level.
 inline void
 Vinecop::truncate(size_t trunc_lvl)
@@ -3717,6 +3719,20 @@ Vinecop::truncate(size_t trunc_lvl)
     // would add tree slots holding no pair copula at all
     if (!pair_copulas_.empty()) {
       pair_copulas_.resize(trunc_lvl);
+    }
+    // the log-likelihood of a fitted vine is the sum of those of its pair
+    // copulas; it is unknown once one of them has none
+    if (!std::isnan(loglik_)) {
+      loglik_ = 0.0;
+      try {
+        for (const auto& tree : pair_copulas_) {
+          for (const auto& pc : tree) {
+            loglik_ += pc.get_loglik();
+          }
+        }
+      } catch (const std::runtime_error&) {
+        loglik_ = NAN;
+      }
     }
   }
 }

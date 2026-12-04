@@ -219,23 +219,17 @@ VinecopSelector::sparse_select_all_trees(const Eigen::MatrixXd& data)
     return;
   }
   loglik_ = 0.0;
+  if (controls_.get_select_trunc_lvl()) {
+    controls_.set_trunc_lvl(std::numeric_limits<size_t>::max());
+  }
 
-  // family set must be reset after each iteration of the threshold search
-  auto family_set = controls_.get_family_set();
-
+  // the first pass uses the threshold 1, which sets every pair copula to
+  // independence; each later pass lowers it, as long as the mBICv improves
   std::vector<double> thresholded_crits;
   double mbicv_opt = std::numeric_limits<double>::max();
-  bool needs_break = false;
-  while (!needs_break) {
-    // restore family set in case previous threshold iteration also
-    // truncated the model
-    controls_.set_family_set(family_set);
-    controls_.set_trunc_lvl(std::numeric_limits<size_t>::max());
+  size_t trunc_lvl_opt = 0;
+  while (true) {
     initialize_new_fit(data);
-
-    // decrease the threshold
-    // (in the first iteration thresholded_crits is empty and the threshold is
-    // set to 1.0, which fits an independence model)
     if (controls_.get_select_threshold()) {
       controls_.set_threshold(get_next_threshold(thresholded_crits));
       if (controls_.get_show_trace()) {
@@ -244,134 +238,91 @@ VinecopSelector::sparse_select_all_trees(const Eigen::MatrixXd& data)
       }
     }
 
-    // fit all trees for the current threshold
-    ThresholdPass pass = run_threshold_pass(needs_break);
+    ThresholdPass pass = run_threshold_pass();
+    if (pass.mbicv >= mbicv_opt) {
+      break; // the model of the previous threshold is optimal
+    }
+    set_current_fit_as_opt(pass.loglik);
+    mbicv_opt = pass.mbicv;
+    trunc_lvl_opt = pass.trunc_lvl;
 
-    // check whether mbicv-optimal model has been found
-    update_optimum(pass, mbicv_opt, needs_break, thresholded_crits);
+    thresholded_crits = get_thresholded_crits();
+    if (!controls_.get_select_threshold() ||
+        (controls_.get_threshold() < 0.01) || thresholded_crits.empty()) {
+      break;
+    }
   }
 
-  // set final model
   trees_ = trees_opt_;
-  finalize(controls_.get_trunc_lvl());
+  finalize(trunc_lvl_opt);
 }
 
-//! @brief Fits all trees for the current threshold, accumulating fit
-//!   statistics into a `ThresholdPass`.
+//! @brief Fits the trees for the current threshold and returns the model to
+//!   keep.
+//!
+//! When the truncation level is selected, the model kept is the vine truncated
+//! at the level of smallest mBICv among the trees fitted. Fitting stops once
+//! the trees holding the last 10% of the pair copulas have not lowered that
+//! minimum, so that the search does not end at a local minimum of a few trees.
 inline VinecopSelector::ThresholdPass
-VinecopSelector::run_threshold_pass(bool& needs_break)
+VinecopSelector::run_threshold_pass()
 {
-  double d = static_cast<double>(d_);
-  ThresholdPass pass;
-  pass.select_trunc_lvl = controls_.get_select_trunc_lvl();
-  pass.select_threshold = controls_.get_select_threshold();
-  pass.num_total = d * (d - 1.0) / 2.0;
-
+  // all pair copulas of a vine truncated at 0 count as independence
+  double mbicv = 0.0;
   for (size_t t = 0; t < d_ - 1; ++t) {
-    if (controls_.get_trunc_lvl() < t) {
-      break; // don't need to fit the remaining trees
+    mbicv -= 2.0 * static_cast<double>(d_ - 1 - t) *
+             std::log(1.0 - std::pow(psi0_, t + 1));
+  }
+  double loglik = 0.0;
+  ThresholdPass pass{ mbicv, loglik, 0 };
+
+  bool select_trunc_lvl = controls_.get_select_trunc_lvl();
+  double d = static_cast<double>(d_);
+  double num_total = d * (d - 1.0) / 2.0;
+  double num_changed = 0.0;
+  double mbicv_checked = pass.mbicv;
+  size_t num_trees = std::min(d_ - 1, controls_.get_trunc_lvl());
+  for (size_t t = 0; t < num_trees; ++t) {
+    select_tree(t);
+    double loglik_tree = get_loglik_of_tree(t);
+    loglik += loglik_tree;
+    mbicv += get_mbicv_of_tree(t, loglik_tree);
+    if (!select_trunc_lvl || (mbicv < pass.mbicv)) {
+      pass = { mbicv, loglik, t + 1 };
     }
 
-    // select pair copulas (and possibly tree structure)
-    select_tree(t);
-    pass.num_changed += d - 1 - static_cast<double>(t);
-
-    // update fit statistic
-    double loglik_tree = get_loglik_of_tree(t);
-    pass.loglik += loglik_tree;
-    double mbicv_tree = get_mbicv_of_tree(t, loglik_tree);
-    pass.mbicv_trunc += mbicv_tree;
-
-    // print trace for this tree level
     if (controls_.get_show_trace()) {
       std::cout << "** Tree: " << t;
-      if (pass.select_trunc_lvl) {
-        std::cout << ", mbicv: " << mbicv_tree << ", loglik: " << loglik_tree;
+      if (select_trunc_lvl) {
+        std::cout << ", mbicv: " << mbicv << ", loglik: " << loglik;
       }
       std::cout << std::endl;
       print_pair_copulas_of_tree(t);
     }
 
-    // mbicv comparison for truncation level (check only after 10% of
-    // copulas change to avoid getting stuck in local minimum)
-    check_truncation_rollback(pass, t, loglik_tree, mbicv_tree, needs_break);
+    if (select_trunc_lvl) {
+      num_changed += d - 1.0 - static_cast<double>(t);
+      if (num_changed / num_total > 0.1) {
+        if (pass.mbicv >= mbicv_checked) {
+          break;
+        }
+        num_changed = 0.0;
+        mbicv_checked = pass.mbicv;
+      }
+    }
   }
 
   if (controls_.get_show_trace()) {
-    std::cout << "--> mbicv = " << pass.mbicv << ", loglik = " << pass.loglik
+    std::cout << "--> ";
+    if (select_trunc_lvl) {
+      std::cout << "trunc_lvl = " << pass.trunc_lvl << ", ";
+    }
+    std::cout << "mbicv = " << pass.mbicv << ", loglik = " << pass.loglik
               << std::endl
               << std::endl;
   }
 
   return pass;
-}
-
-//! @brief mBICv truncation check for one tree; may roll back trees by
-//!   decrementing `t` (shared with the enclosing loop, hence by reference).
-inline void
-VinecopSelector::check_truncation_rollback(ThresholdPass& pass,
-                                           size_t& t,
-                                           double loglik_tree,
-                                           double mbicv_tree,
-                                           bool& needs_break)
-{
-  if (pass.num_changed / pass.num_total > 0.1) {
-    pass.num_changed = 0.0;
-    if (pass.select_trunc_lvl & (pass.mbicv_trunc >= pass.mbicv) & (t > 0)) {
-      // mbicv did not improve
-      // check if it can be improved by removing trees
-      pass.loglik -= loglik_tree;
-      pass.mbicv_trunc -= mbicv_tree;
-      while (t > 1) {
-        loglik_tree = get_loglik_of_tree(t - 1);
-        mbicv_tree = get_mbicv_of_tree(t - 1, loglik_tree);
-        if (mbicv_tree <= 0)
-          break;
-        pass.loglik -= loglik_tree;
-        pass.mbicv_trunc -= mbicv_tree;
-        t--;
-      }
-      set_current_fit_as_opt(pass.loglik);
-      controls_.set_trunc_lvl(t);
-      if (!pass.select_threshold) {
-        // fixed threshold, no need to continue
-        needs_break = true;
-      }
-    } else {
-      pass.mbicv = pass.mbicv_trunc;
-    }
-  }
-}
-
-//! @brief Checks whether the mBICv-optimal model has been found and updates
-//!   the running optimum / stopping decision.
-inline void
-VinecopSelector::update_optimum(const ThresholdPass& pass,
-                                double& mbicv_opt,
-                                bool& needs_break,
-                                std::vector<double>& thresholded_crits)
-{
-  if (pass.mbicv == 0.0) {
-    //// CASE: 0-truncated model is best for this threshold
-    set_current_fit_as_opt(pass.loglik);
-    if (!pass.select_threshold) {
-      // threshold is fixed and trunc_lvl has been found -> stop
-      needs_break = true;
-    }
-  } else if (pass.mbicv >= mbicv_opt) {
-    //// CASE: old model is optimal
-    needs_break = true;
-  } else {
-    //// CASE: optimum hasn't been found
-    set_current_fit_as_opt(pass.loglik);
-    mbicv_opt = pass.mbicv;
-    // while loop is only for threshold selection
-    needs_break = needs_break || !pass.select_threshold;
-    // threshold is too close to 0
-    needs_break = needs_break || (controls_.get_threshold() < 0.01);
-    // prepare for possible next iteration
-    thresholded_crits = get_thresholded_crits();
-  }
 }
 
 inline void
@@ -848,20 +799,12 @@ VinecopSelector::get_pc_data(size_t v0, size_t v1, const VineTree& tree)
   return pc_data;
 }
 
-//! @brief Whether tree `t` is the last tree whose h-functions are needed.
-//!
-//! In sparse mode the loop selects one extra tree (index == trunc_lvl) for
-//! the mbicv comparison, in regular mode it stops after tree trunc_lvl - 1.
+//! @brief Whether tree `t` is the last tree to be selected, so that no tree
+//!   above needs its h-functions.
 inline bool
 VinecopSelector::is_last_tree(size_t t) const
 {
-  bool last_tree = (t + 1 >= d_ - 1);
-  if (controls_.needs_sparse_select()) {
-    last_tree = last_tree || (t >= controls_.get_trunc_lvl());
-  } else {
-    last_tree = last_tree || (t + 1 >= controls_.get_trunc_lvl());
-  }
-  return last_tree;
+  return (t + 1 >= d_ - 1) || (t + 1 >= controls_.get_trunc_lvl());
 }
 
 //! @brief Selects and fits next tree of the vine.
@@ -913,15 +856,19 @@ VinecopSelector::select_tree(size_t t)
   trees_[t + 1] = new_tree;
 }
 
+//! @brief Calculates the change in mBICv from adding tree `t` to the vine
+//!   truncated before it, in which the pair copulas of the tree count as
+//!   independence.
+//! @param t The tree.
+//! @param loglik The log-likelihood of the tree.
 inline double
 VinecopSelector::get_mbicv_of_tree(size_t t, double loglik)
 {
   double npars = get_npars_of_tree(t);
-  size_t non_indeps = get_num_non_indeps_of_tree(t);
-  size_t indeps = d_ - t - 1 - non_indeps;
+  auto non_indeps = static_cast<double>(get_num_non_indeps_of_tree(t));
   double psi0 = std::pow(psi0_, t + 1);
-  double log_prior = static_cast<double>(non_indeps) * std::log(psi0) +
-                     static_cast<double>(indeps) * std::log(1.0 - psi0);
+  // the prior of the independence copulas is the same in both vines
+  double log_prior = non_indeps * (std::log(psi0) - std::log(1.0 - psi0));
   double n_eff = static_cast<double>(n_);
   if (controls_.get_weights().size() > 0) {
     n_eff = std::pow(controls_.get_weights().sum(), 2);
@@ -955,7 +902,7 @@ VinecopSelector::get_npars_of_tree(size_t t)
   return npars;
 }
 
-//! @brief Calculates the numbers of independence copulas in a tree.
+//! @brief Calculates the number of non-independence copulas in a tree.
 inline size_t
 VinecopSelector::get_num_non_indeps_of_tree(size_t t)
 {
@@ -963,7 +910,7 @@ VinecopSelector::get_num_non_indeps_of_tree(size_t t)
   // trees_[0] is base tree, see make_base_tree()
   for (const auto& e : boost::edges(trees_[t + 1])) {
     num_non_indeps += static_cast<size_t>(
-      trees_[t + 1][e].pair_copula.get_family() == BicopFamily::indep);
+      trees_[t + 1][e].pair_copula.get_family() != BicopFamily::indep);
   }
   return num_non_indeps;
 }

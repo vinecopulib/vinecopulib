@@ -357,6 +357,37 @@ TEST_F(VinecopTest, fit_statistics_getters_are_correct)
   EXPECT_NEAR(vc.get_mbicv(0.6), vc.mbicv(data, 0.6), 1e-10);
 }
 
+TEST(VinecopTruncate, gives_the_fit_statistics_of_the_truncated_model)
+{
+  auto pcs = Vinecop::make_pair_copula_store(5);
+  for (auto& tree : pcs) {
+    for (auto& pc : tree) {
+      pc = Bicop(BicopFamily::gaussian, 0, Eigen::VectorXd::Constant(1, .5));
+    }
+  }
+  const Vinecop model(DVineStructure(tools_stl::seq_int(1, 5)), pcs);
+  const auto u = model.simulate(500, false, 1, { 1 });
+
+  Vinecop fit(5);
+  fit.select(u, FitControlsVinecop({ BicopFamily::gaussian }));
+  const Vinecop untruncated = fit;
+  for (size_t trunc_lvl : { 3, 1, 0 }) {
+    fit.truncate(trunc_lvl);
+    EXPECT_NEAR(fit.get_loglik(), fit.loglik(u), 1e-8) << trunc_lvl;
+    EXPECT_NEAR(fit.get_aic(), fit.aic(u), 1e-8) << trunc_lvl;
+    EXPECT_NEAR(fit.get_bic(), fit.bic(u), 1e-8) << trunc_lvl;
+    EXPECT_NEAR(fit.get_mbicv(), fit.mbicv(u), 1e-8) << trunc_lvl;
+  }
+
+  // a pair copula set by hand has no log-likelihood, so neither has the vine
+  fit = untruncated;
+  auto pcs_by_hand = fit.get_all_pair_copulas();
+  pcs_by_hand[0][0] = pcs[0][0];
+  fit.set_all_pair_copulas(pcs_by_hand);
+  fit.truncate(2);
+  EXPECT_THROW(fit.get_loglik(), std::runtime_error);
+}
+
 TEST_F(VinecopTest, truncate_methods_works)
 {
   auto pair_copulas = Vinecop::make_pair_copula_store(7, 3);
@@ -2831,6 +2862,129 @@ TEST_F(VinecopTest, sparse_truncation_selection)
   fit.select(u, controls);
   EXPECT_LE(fit.get_rvine_structure().get_trunc_lvl(), 6);
   EXPECT_NEAR(fit.get_loglik(), fit.loglik(u), 0.001);
+}
+
+// With three variables, each tree is checked on its own, so the second tree is
+// kept exactly when it lowers the mBICv.
+TEST(VinecopSelect, truncation_follows_the_mbicv_of_the_last_tree)
+{
+  const size_t n = 200;
+  const double psi0 = 0.99;
+  const double psi = psi0 * psi0; // prior of a non-independence copula, tree 2
+  auto pcs = Vinecop::make_pair_copula_store(3);
+  pcs[0][0] = Bicop(BicopFamily::gaussian, 0, Eigen::VectorXd::Constant(1, .5));
+  pcs[0][1] = pcs[0][0];
+  pcs[1][0] = Bicop(BicopFamily::gaussian, 0, Eigen::VectorXd::Constant(1, .2));
+  const Vinecop model(DVineStructure(std::vector<size_t>{ 1, 2, 3 }), pcs);
+
+  FitControlsVinecop controls({ BicopFamily::indep, BicopFamily::gaussian });
+  controls.set_psi0(psi0);
+  size_t num_sensitive = 0;
+  for (int seed = 1; seed <= 10; ++seed) {
+    const auto u = model.simulate(n, false, 1, { seed });
+    controls.set_select_trunc_lvl(false);
+    Vinecop full(3);
+    full.select(u, controls);
+    Vinecop truncated = full;
+    truncated.truncate(1);
+    const double change = full.get_mbicv(psi0) - truncated.get_mbicv(psi0);
+    const bool keep = change < 0.0;
+    // exchanging the prior's counts of independence and non-independence
+    // copulas in the second tree shifts the change by twice the log-odds of psi
+    const double shift = 2.0 * std::log(psi / (1.0 - psi));
+    const bool indep =
+      full.get_pair_copula(1, 0).get_family() == BicopFamily::indep;
+    num_sensitive +=
+      static_cast<size_t>(keep != (change + (indep ? -shift : shift) < 0.0));
+
+    controls.set_select_trunc_lvl(true);
+    Vinecop selected(3);
+    selected.select(u, controls);
+    EXPECT_EQ(selected.get_trunc_lvl(), keep ? 2u : 1u) << "seed " << seed;
+  }
+  // the prior decides some of these: exchanging its counts flips the outcome
+  EXPECT_GT(num_sensitive, 0u);
+}
+
+// The truncation level selected minimizes the mBICv among the trees fitted;
+// for these vines, they reach the minimum over all levels.
+TEST(VinecopSelect, truncation_minimizes_the_mbicv)
+{
+  const size_t d = 8;
+  FitControlsVinecop controls({ BicopFamily::indep, BicopFamily::gaussian });
+  for (double rho : { 0.3, 0.5 }) {
+    for (double decay : { 0.6, 0.8 }) {
+      auto pcs = Vinecop::make_pair_copula_store(d);
+      for (size_t t = 0; t < d - 1; ++t) {
+        for (auto& pc : pcs[t]) {
+          pc = Bicop(BicopFamily::gaussian,
+                     0,
+                     Eigen::VectorXd::Constant(1, rho * std::pow(decay, t)));
+        }
+      }
+      const Vinecop model(DVineStructure(tools_stl::seq_int(1, d)), pcs);
+      const auto u = model.simulate(200, false, 1, { 1 });
+
+      controls.set_select_trunc_lvl(false);
+      Vinecop full(d);
+      full.select(u, controls);
+      size_t trunc_lvl_min = 0;
+      double mbicv_min = std::numeric_limits<double>::max();
+      for (size_t trunc_lvl = 0; trunc_lvl < d; ++trunc_lvl) {
+        Vinecop truncated = full;
+        truncated.truncate(trunc_lvl);
+        if (truncated.get_mbicv() < mbicv_min) {
+          mbicv_min = truncated.get_mbicv();
+          trunc_lvl_min = trunc_lvl;
+        }
+      }
+
+      controls.set_select_trunc_lvl(true);
+      Vinecop selected(d);
+      selected.select(u, controls);
+      EXPECT_EQ(selected.get_trunc_lvl(), trunc_lvl_min)
+        << "rho " << rho << ", decay " << decay;
+      EXPECT_NEAR(selected.get_mbicv(), mbicv_min, 1e-8);
+    }
+  }
+}
+
+// From 20 variables on, the first tree holds at most 10% of the pair copulas,
+// so the truncation level is first checked after the second tree.
+TEST(VinecopSelect, threshold_and_truncation_selection_end_from_20_variables)
+{
+  const auto u = tools_stats::simulate_uniform(200, 20, false, { 1 });
+  FitControlsVinecop controls({ BicopFamily::indep, BicopFamily::gaussian });
+  controls.set_select_trunc_lvl(true);
+  controls.set_select_threshold(true);
+  Vinecop fit(20);
+  fit.select(u, controls);
+  EXPECT_NEAR(fit.get_loglik(), fit.loglik(u), 1e-8);
+
+  // the threshold search starts from the independence model
+  Vinecop indep = fit;
+  indep.truncate(0);
+  EXPECT_LE(fit.get_mbicv(), indep.get_mbicv());
+}
+
+TEST(VinecopSelect, threshold_selection_keeps_a_given_truncation_level)
+{
+  auto pcs = Vinecop::make_pair_copula_store(6);
+  for (auto& tree : pcs) {
+    for (auto& pc : tree) {
+      pc = Bicop(BicopFamily::gaussian, 0, Eigen::VectorXd::Constant(1, .5));
+    }
+  }
+  const Vinecop model(DVineStructure(tools_stl::seq_int(1, 6)), pcs);
+  const auto u = model.simulate(300, false, 1, { 1 });
+
+  FitControlsVinecop controls({ BicopFamily::indep, BicopFamily::gaussian });
+  controls.set_trunc_lvl(2);
+  controls.set_select_threshold(true);
+  Vinecop fit(6);
+  fit.select(u, controls);
+  EXPECT_EQ(fit.get_trunc_lvl(), 2u);
+  EXPECT_NEAR(fit.get_loglik(), fit.loglik(u), 1e-8);
 }
 
 TEST_F(VinecopTest, sparse_both_selection)
