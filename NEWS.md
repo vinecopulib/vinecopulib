@@ -27,6 +27,11 @@
   truncated model instead of combining its penalty with the log-likelihood of
   the untruncated one (#809)
 
+* Family preselection in `Bicop::select()` compares the two tails using every
+  observation, each with its own weight: it dropped one observation per tail
+  and paired the others with the first weights of the sample. Weighted
+  selections can change (#812, #814)
+
 ### DOCUMENTATION AND TOOLING
 
 * The release workflow and the weekly release-drift check read the version
