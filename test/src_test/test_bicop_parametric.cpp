@@ -1258,6 +1258,66 @@ TEST(BicopMle, reaches_reference_maxima)
   EXPECT_GE(tawn_fit.get_loglik(), Bicop(BicopFamily::tawn, 0, tawn).loglik(u));
 }
 
+// A BB family fits at least as well as a one-parameter family it contains when
+// that family's fit lies within its bounds, also where the likelihood has
+// another local maximum away from the nested family.
+TEST(BicopMle, fits_at_least_as_well_as_nested_families)
+{
+  struct Nested
+  {
+    BicopFamily family;
+    BicopFamily sub;
+    Eigen::Index index; // the coordinate holding the nested parameter
+  };
+  const std::vector<Nested> nested = {
+    { BicopFamily::bb1, BicopFamily::clayton, 0 },
+    { BicopFamily::bb1, BicopFamily::gumbel, 1 },
+    { BicopFamily::bb6, BicopFamily::gumbel, 1 },
+    { BicopFamily::bb6, BicopFamily::joe, 0 },
+    { BicopFamily::bb7, BicopFamily::clayton, 1 },
+    { BicopFamily::bb8, BicopFamily::joe, 0 }
+  };
+  auto check = [&](const Eigen::MatrixXd& u, const Eigen::VectorXd& w) {
+    for (int rotation : { 0, 180 }) {
+      for (const auto& n : nested) {
+        FitControlsBicop controls;
+        controls.set_weights(w);
+        Bicop family(n.family, rotation), sub(n.sub, rotation);
+        family.fit(u, controls);
+        sub.fit(u, controls);
+        const double par = sub.get_parameters()(0);
+        if (par < family.get_parameters_lower_bounds()(n.index) ||
+            par > family.get_parameters_upper_bounds()(n.index)) {
+          continue;
+        }
+        EXPECT_GE(family.get_loglik(),
+                  sub.get_loglik() - 1e-6 * (1 + std::fabs(sub.get_loglik())))
+          << family.str() << " vs " << sub.str();
+      }
+    }
+  };
+  auto gumbel = [](double theta, size_t n, int seed) {
+    return Bicop(BicopFamily::gumbel, 0, Eigen::VectorXd::Constant(1, theta))
+      .simulate(n, false, { seed });
+  };
+
+  // the best BB7 fit at rotation 180 is on the Clayton edge
+  check(gumbel(10, 200, 1), Eigen::VectorXd());
+  // the best BB8 fit at rotation 0 is on the Joe edge, with exponential weights
+  Eigen::VectorXd w(500);
+  for (Eigen::Index i = 0; i < w.size(); ++i) {
+    w(i) = std::pow(0.5, static_cast<double>(w.size() - 1 - i) / 126);
+  }
+  check(gumbel(5, 500, 3), w);
+
+  // #810: BB7 at rotation 180 reaches the Clayton fit (3351.86); the maximum
+  // is next to the Clayton edge, at theta = 1.006 (3352.33)
+  Eigen::MatrixXd u = gumbel(9, 2000, 2);
+  Bicop bb7(BicopFamily::bb7, 180);
+  bb7.fit(u, FitControlsBicop());
+  EXPECT_GT(bb7.get_loglik(), 3351.86);
+}
+
 // Discrete and weighted fits are no worse than the true parameters.
 TEST(BicopMle, discrete_and_weighted_fits)
 {

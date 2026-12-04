@@ -2509,4 +2509,13 @@ Bb7Bicop::get_start_parameters(const double tau)
   return par.cwiseMax(parameters_lower_bounds_.replicate(1, 2))
     .cwiseMin(parameters_upper_bounds_.replicate(1, 2));
 }
+
+//! Clayton at `theta = 1`.
+inline std::vector<std::pair<BicopFamily, Eigen::VectorXd>>
+Bb7Bicop::get_nested_families() const
+{
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  return { { BicopFamily::clayton,
+             (Eigen::VectorXd(2) << 1.0, nan).finished() } };
+}
 }

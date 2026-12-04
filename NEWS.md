@@ -50,6 +50,11 @@
   within a fixed box, multi-parameter fits stalled next to a bound, and BB fits
   started near independence whatever the data (#810, #811)
 
+* BB7 and BB8 fits are no worse than the Clayton and Joe fits they reduce to
+  on an edge of their parameter box, when those lie within their bounds; BB7
+  could stop at a second maximum, 47 log-likelihood points below Clayton
+  (#810, #811)
+
 * BB1, BB6, BB7 and BB8 densities and their parameter derivatives no longer
   lose accuracy to cancellation near the corners of the unit square and next to
   the bounds BB1 theta = 0 and BB8 delta = 1 (a BB7 density was off by 25%, a
