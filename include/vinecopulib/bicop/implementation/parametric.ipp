@@ -189,7 +189,35 @@ ParBicop::fit(const Eigen::MatrixXd& data,
   Eigen::VectorXd pars = optimizer.optimize(start, lb, ub, objective, hessian);
   set_parameters(pars);
   const bool at_best = (best_pars.size() == pars.size()) && (pars == best_pars);
-  set_loglik(at_best ? best_loglik : loglik(data, weights));
+  double ll = at_best ? best_loglik : loglik(data, weights);
+
+  // The likelihood can have a higher maximum on an edge where the family
+  // reduces to a nested family than the one found from the starting values.
+  for (const auto& nested : get_nested_families()) {
+    auto sub =
+      std::static_pointer_cast<ParBicop>(AbstractBicop::create(nested.first));
+    sub->set_var_types(var_types_);
+    sub->fit(data, "mle", 0.0, 0, weights);
+    Eigen::VectorXd edge = nested.second;
+    for (Eigen::Index k = 0; k < edge.size(); ++k) {
+      if (std::isnan(edge(k))) {
+        edge(k) = sub->get_parameters()(0);
+      }
+    }
+    edge = edge.cwiseMax(lb).cwiseMin(ub);
+    const double edge_ll = value(edge) * w_sum;
+    if (edge_ll > ll) {
+      set_parameters(edge);
+      ll = edge_ll;
+    }
+  }
+  set_loglik(ll);
+}
+
+inline std::vector<std::pair<BicopFamily, Eigen::VectorXd>>
+ParBicop::get_nested_families() const
+{
+  return {};
 }
 
 //! ensures that starting values are sufficiently separated from bounds

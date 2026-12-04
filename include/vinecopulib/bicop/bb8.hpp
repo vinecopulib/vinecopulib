@@ -185,6 +185,9 @@ private:
   Eigen::MatrixXd tau_to_parameters(const double& tau) override;
 
   Eigen::MatrixXd get_start_parameters(const double tau) override;
+
+  std::vector<std::pair<BicopFamily, Eigen::VectorXd>> get_nested_families()
+    const override;
 };
 }
 

@@ -75,4 +75,12 @@ Bb8Bicop::get_start_parameters(const double tau)
   return par.cwiseMax(parameters_lower_bounds_.replicate(1, 2))
     .cwiseMin(parameters_upper_bounds_.replicate(1, 2));
 }
+
+//! Joe at `delta = 1`.
+inline std::vector<std::pair<BicopFamily, Eigen::VectorXd>>
+Bb8Bicop::get_nested_families() const
+{
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  return { { BicopFamily::joe, (Eigen::VectorXd(2) << nan, 1.0).finished() } };
+}
 }

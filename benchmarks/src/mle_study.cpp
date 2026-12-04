@@ -11,7 +11,7 @@
 //       deterministic collection of correctly specified and misspecified
 //       samples (continuous, discrete, weighted), and runs family selection.
 //       Records log-likelihoods, parameters, timings and the projected score at
-//       the fit.
+//       the fit, and lists the fits that score below a family they contain.
 //   mle_study compare <base.json> <new.json>
 //       Compares two regression runs. Every decrease is re-evaluated with the
 //       likelihood of the current build at both parameter sets.
@@ -294,6 +294,133 @@ fit(BicopFamily f, int rot, const Dataset& d)
   return res;
 }
 
+//! a number from the JSON output, where non-finite values are written as null
+double
+num(const nlohmann::json& j)
+{
+  return j.is_null() ? -inf : j.get<double>();
+}
+
+// ------------------------------------------------------- nested families
+
+//! A one-parameter family `sub` on an edge of the parameter box of `family`:
+//! `family` at `point`, with coordinate `free` set to the parameter of `sub`.
+//! BB7 contains Joe only in the limit delta -> 0; its edge is delta = 0.01.
+struct Nesting
+{
+  BicopFamily family;
+  BicopFamily sub;
+  VectorXd point;
+  Eigen::Index free;
+};
+
+std::vector<Nesting>
+nestings()
+{
+  auto pt = [](double a, double b) { return (VectorXd(2) << a, b).finished(); };
+  return { { BicopFamily::bb1, BicopFamily::clayton, pt(0, 1), 0 },
+           { BicopFamily::bb1, BicopFamily::gumbel, pt(0, 1), 1 },
+           { BicopFamily::bb6, BicopFamily::gumbel, pt(1, 1), 1 },
+           { BicopFamily::bb6, BicopFamily::joe, pt(1, 1), 0 },
+           { BicopFamily::bb7, BicopFamily::clayton, pt(1, 1), 1 },
+           { BicopFamily::bb7, BicopFamily::joe, pt(1, 0.01), 0 },
+           { BicopFamily::bb8, BicopFamily::joe, pt(1, 1), 0 },
+           { BicopFamily::tawn,
+             BicopFamily::gumbel,
+             (VectorXd(3) << 1, 1, 1).finished(),
+             2 } };
+}
+
+//! For every nesting whose sub-family fit lies inside the box of the larger
+//! family: the larger family's fit, its log-likelihood at the sub-family fit,
+//! and the sub-family's own.
+nlohmann::json
+nested_checks(const std::string& key,
+              const Dataset& d,
+              const std::map<std::pair<BicopFamily, int>, Fit>& fits)
+{
+  nlohmann::json out = nlohmann::json::array();
+  for (const auto& nest : nestings()) {
+    for (int rot : rotations(nest.family, d)) {
+      auto big = fits.find({ nest.family, rot });
+      auto sub = fits.find({ nest.sub, rot });
+      if (big == fits.end() || sub == fits.end())
+        continue;
+      Bicop bc(nest.family);
+      const double par = sub->second.par(0);
+      if (par < bc.get_parameters_lower_bounds()(nest.free) ||
+          par > bc.get_parameters_upper_bounds()(nest.free))
+        continue;
+      VectorXd p = nest.point;
+      p(nest.free) = par;
+      out.push_back(
+        { { "data", key },
+          { "family", fam_name(nest.family) },
+          { "sub", fam_name(nest.sub) },
+          { "rotation", rot },
+          { "loglik", big->second.ll },
+          { "edge_loglik", loglik(make_bicop(nest.family, rot, p, d), d) },
+          { "sub_loglik", sub->second.ll } });
+    }
+  }
+  return out;
+}
+
+//! Prints the nested-family checks of a regression run: fits below the larger
+//! family's log-likelihood at the sub-family fit by more than `tol`
+//! (optimization), and edges where the two families' log-likelihoods differ
+//! by more than `tol` (evaluation).
+void
+report_nested(const nlohmann::json& nested, double tol, const std::string& tag)
+{
+  struct Count
+  {
+    int checks = 0, short_fits = 0, mismatches = 0;
+    double max_short = 0, max_mismatch = 0;
+  };
+  std::map<std::string, Count> counts;
+  std::vector<std::string> lines;
+  for (const auto& c : nested) {
+    const std::string pair =
+      c["family"].get<std::string>() + " >= " + c["sub"].get<std::string>();
+    auto& n = counts[pair];
+    n.checks++;
+    const double edge = num(c["edge_loglik"]);
+    const double shortfall = edge - num(c["loglik"]);
+    const double mismatch = std::fabs(edge - num(c["sub_loglik"]));
+    if (shortfall > tol) {
+      n.short_fits++;
+      std::ostringstream line;
+      line << std::setprecision(6) << c["data"].get<std::string>() << " | "
+           << pair << " " << c["rotation"].get<int>() << ": short by "
+           << shortfall;
+      lines.push_back(line.str());
+    }
+    if (std::isfinite(shortfall))
+      n.max_short = std::max(n.max_short, shortfall);
+    if (mismatch > tol)
+      n.mismatches++;
+    if (std::isfinite(mismatch))
+      n.max_mismatch = std::max(n.max_mismatch, mismatch);
+  }
+  std::cout << "\nnested families (" << tag << "), tolerance " << tol << "\n"
+            << std::left << std::setw(20) << "  family >= sub" << std::right
+            << std::setw(8) << "checks" << std::setw(8) << "short"
+            << std::setw(12) << "max short" << std::setw(10) << "mismatch"
+            << std::setw(13) << "max mismatch"
+            << "\n";
+  for (const auto& kv : counts) {
+    const auto& n = kv.second;
+    std::cout << "  " << std::left << std::setw(18) << kv.first << std::right
+              << std::setw(8) << n.checks << std::setw(8) << n.short_fits
+              << std::setw(12) << std::setprecision(4) << n.max_short
+              << std::setw(10) << n.mismatches << std::setw(13)
+              << n.max_mismatch << "\n";
+  }
+  for (const auto& l : lines)
+    std::cout << "    " << l << "\n";
+}
+
 // ------------------------------------------------------------ case lists
 
 std::vector<Spec>
@@ -398,7 +525,13 @@ issue_specs()
   student.gens = { BicopFamily::student };
   student.par = (MatrixXd(2, 1) << 0.97, 4.0).finished();
   student.n = 2000;
-  return { frank, student };
+  // BB7 has a maximum next to its Clayton edge at rotation 180
+  Spec gumbel;
+  gumbel.gens = { BicopFamily::gumbel };
+  gumbel.par = MatrixXd::Constant(1, 1, 9.0);
+  gumbel.n = 2000;
+  gumbel.seed = 2;
+  return { frank, student, gumbel };
 }
 
 // ------------------------------------------------------------ regression
@@ -408,15 +541,18 @@ run_regression(const std::string& out)
 {
   nlohmann::json fits = nlohmann::json::array();
   nlohmann::json selects = nlohmann::json::array();
+  nlohmann::json nested = nlohmann::json::array();
   auto specs = regression_specs();
   for (const auto& s : issue_specs())
     specs.push_back(s);
   for (const auto& s : specs) {
     Dataset d = make(s);
     std::cerr << s.key() << std::endl;
+    std::map<std::pair<BicopFamily, int>, Fit> by_family;
     for (auto f : families) {
       for (int rot : rotations(f, d)) {
         Fit r = fit(f, rot, d);
+        by_family[{ f, rot }] = r;
         fits.push_back(
           { { "data", s.key() },
             { "family", fam_name(f) },
@@ -429,6 +565,8 @@ run_regression(const std::string& out)
               std::isnan(r.pg) ? nlohmann::json() : nlohmann::json(r.pg) } });
       }
     }
+    for (const auto& c : nested_checks(s.key(), d, by_family))
+      nested.push_back(c);
     FitControlsBicop controls(bicop_families::parametric, "mle");
     if (d.w.size() > 0)
       controls.set_weights(d.w);
@@ -445,21 +583,15 @@ run_regression(const std::string& out)
         { "ms", std::chrono::duration<double, std::milli>(t1 - t0).count() } });
   }
   std::ofstream(out) << nlohmann::json{
-    { "fits", fits }, { "selects", selects }
+    { "fits", fits }, { "selects", selects }, { "nested", nested }
   }.dump(1);
   std::cout << "wrote " << out << " (" << fits.size() << " fits, "
             << selects.size() << " selections)" << std::endl;
+  report_nested(nested, 0.01, out);
   return 0;
 }
 
 // --------------------------------------------------------------- compare
-
-//! a number from the JSON output, where non-finite values are written as null
-double
-num(const nlohmann::json& j)
-{
-  return j.is_null() ? -inf : j.get<double>();
-}
 
 int
 run_compare(const std::string& base_file, const std::string& new_file)
@@ -577,6 +709,11 @@ run_compare(const std::string& base_file, const std::string& new_file)
   }
   std::cout << "\nselection time: base " << ms_b << " ms, new " << ms_n
             << " ms\n";
+  for (const auto& run :
+       { std::make_pair(&base, "base"), std::make_pair(&cur, "new") }) {
+    if (run.first->contains("nested"))
+      report_nested((*run.first)["nested"], 0.01, run.second);
+  }
   return 0;
 }
 
