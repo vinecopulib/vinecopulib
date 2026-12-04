@@ -50,6 +50,8 @@ private:
   // S^(1/theta - 2) (theta - 1 + S) and h_1 = (1 - u_1)^(theta - 1) (1 - b)
   // S^(1/theta - 1). Where S is small (near (1, 1)), it is formed in logs as
   // log S = m + r, with m the log of its larger term a or b (1 - a).
+  //! the terms of the density and h-function shared by `pdf_parts` and
+  //! `hfunc1_parts`
   template<class T>
   struct Terms
   {

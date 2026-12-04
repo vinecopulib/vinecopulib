@@ -91,6 +91,7 @@ protected:
     return leaf<LogPdf>(u, parameters, deriv);
   }
 
+  //! the density `exp(l) q`
   struct Pdf
   {
     template<class T>
@@ -101,6 +102,7 @@ protected:
     }
   };
 
+  //! the log density `l + log(q)`
   struct LogPdf
   {
     template<class T>
@@ -111,6 +113,7 @@ protected:
     }
   };
 
+  //! the first h-function
   struct Hfunc1
   {
     template<class T>
@@ -121,6 +124,7 @@ protected:
     }
   };
 
+  //! the second h-function
   struct Hfunc2
   {
     template<class T>

@@ -67,6 +67,8 @@ private:
   // directly as psi_s^theta (B / z_s)^(1 - theta), which is continuous with
   // its derivatives through psi_s = 0; elsewhere every term carries its exact
   // factor theta - 1 near independence.
+  //! the terms of the density and h-functions shared by `pdf_parts`,
+  //! `hfunc1_parts` and `hfunc2_parts`
   template<class T>
   struct Terms
   {

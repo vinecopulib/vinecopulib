@@ -47,6 +47,8 @@ private:
   // h_1 = exp(-(A - x) - (theta - 1) log(A / x)), where B = x + y - A and
   // am = A - m. Near independence (r^(theta - 1) > e^(theta - 2)) every term
   // carries a factor theta - 1.
+  //! the terms of the density and h-function shared by `pdf_parts` and
+  //! `hfunc1_parts`
   template<class T>
   struct Terms
   {
