@@ -25,23 +25,14 @@ public:
   ClaytonBicop();
 
 private:
-  // generator, its inverse and derivatives for the archimedean copula
-  double generator(
-    const double& u,
-    const Eigen::Ref<const Eigen::VectorXd>& parameters) override;
-
-  double generator_inv(
-    const double& u,
-    const Eigen::Ref<const Eigen::VectorXd>& parameters) override;
-
   // density and h-function, for their values and derivatives
   friend class AutodiffBicop<ClaytonBicop, ArchimedeanBicop>;
 
   // With x = -log(u1), y = -log(u2) and p = (1 - u1^theta)(1 - u2^theta),
   // G = y + log(1 - p) / theta = log(1 - u1^theta + (u1 / u2)^theta) / theta,
   // c = (1 + theta) exp(theta (y - x) + y - (1 + 2 theta) G) and
-  // h_1 = exp(-(1 + theta) G). G is smooth through theta = 0 where p is small
-  // and is formed in logs where p is not.
+  // h_1 = exp(-(1 + theta) G) and C = exp(-x - G). G is smooth through theta =
+  // 0 where p is small and is formed in logs where p is not.
   template<class T>
   static T g(const T& x, const T& y, const T& theta)
   {
@@ -72,6 +63,14 @@ private:
     namespace ad = tools_autodiff;
     const T& theta = par[0];
     return { -(1.0 + theta) * g(-ad::log(u1), -ad::log(u2), theta), T(1.0) };
+  }
+
+  template<class T>
+  static std::array<T, 2> cdf_parts(const T& u1, const T& u2, const T* par)
+  {
+    namespace ad = tools_autodiff;
+    T x = -ad::log(u1);
+    return { -x - g(x, -ad::log(u2), par[0]), T(1.0) };
   }
 
   // inverse hfunction

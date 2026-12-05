@@ -21,22 +21,6 @@ inline ClaytonBicop::ClaytonBicop()
   parameters_upper_bounds_ << 28;
 }
 
-inline double
-ClaytonBicop::generator(const double& u,
-                        const Eigen::Ref<const Eigen::VectorXd>& parameters)
-{
-  double theta = parameters(0);
-  return (std::pow(u, -theta) - 1) / theta;
-}
-
-inline double
-ClaytonBicop::generator_inv(const double& u,
-                            const Eigen::Ref<const Eigen::VectorXd>& parameters)
-{
-  double theta = parameters(0);
-  return std::pow(1 + theta * u, -1 / theta);
-}
-
 inline Eigen::VectorXd
 ClaytonBicop::hinv1_raw(const Eigen::MatrixXd& u,
                         const Eigen::MatrixXd& parameters)

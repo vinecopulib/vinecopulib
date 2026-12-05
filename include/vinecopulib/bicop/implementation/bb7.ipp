@@ -20,24 +20,6 @@ inline Bb7Bicop::Bb7Bicop()
 }
 
 inline double
-Bb7Bicop::generator(const double& u,
-                    const Eigen::Ref<const Eigen::VectorXd>& parameters)
-{
-  double theta = parameters(0);
-  double delta = parameters(1);
-  return std::pow(1 - std::pow(1 - u, theta), -delta) - 1;
-}
-
-inline double
-Bb7Bicop::generator_inv(const double& u,
-                        const Eigen::Ref<const Eigen::VectorXd>& parameters)
-{
-  double theta = parameters(0);
-  double delta = parameters(1);
-  return 1 - std::pow(1 - std::pow(1 + u, -1 / delta), 1 / theta);
-}
-
-inline double
 Bb7Bicop::parameters_to_tau(const Eigen::MatrixXd& parameters)
 {
   double theta = parameters(0);

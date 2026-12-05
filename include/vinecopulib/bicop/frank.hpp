@@ -25,15 +25,6 @@ public:
   FrankBicop();
 
 private:
-  // generator, its inverse and derivatives for the archimedean copula
-  double generator(
-    const double& u,
-    const Eigen::Ref<const Eigen::VectorXd>& parameters) override;
-
-  double generator_inv(
-    const double& u,
-    const Eigen::Ref<const Eigen::VectorXd>& parameters) override;
-
   // density and h-function, for their values and derivatives
   friend class AutodiffBicop<FrankBicop, ArchimedeanBicop>;
 
@@ -67,6 +58,22 @@ private:
   {
     auto t = terms(u1, u2, par[0]);
     return { T(0.0), t[0] / t[1] };
+  }
+
+  // C = -log1p(-theta w) / theta with
+  // w = u1 u2 exprel(-theta u1) exprel(-theta u2) / exprel(-theta), and
+  // 1 - theta w = E / exprel(-theta) where theta w is not small
+  template<class T>
+  static std::array<T, 2> cdf_parts(const T& u1, const T& u2, const T* par)
+  {
+    namespace ad = tools_autodiff;
+    const T& theta = par[0];
+    T x0 = ad::exprel(-theta);
+    T w = u1 * u2 * ad::exprel(-theta * u1) * ad::exprel(-theta * u2) / x0;
+    if (ad::value(theta * w) <= 0.5) {
+      return { T(0.0), w * ad::log1prel(-theta * w) };
+    }
+    return { T(0.0), (ad::log(x0) - ad::log(terms(u1, u2, theta)[1])) / theta };
   }
 
   // link between Kendall's tau and the par_bicop parameter

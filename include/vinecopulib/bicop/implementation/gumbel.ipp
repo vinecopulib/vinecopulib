@@ -19,20 +19,6 @@ inline GumbelBicop::GumbelBicop()
   parameters_upper_bounds_ << 50;
 }
 
-inline double
-GumbelBicop::generator(const double& u,
-                       const Eigen::Ref<const Eigen::VectorXd>& parameters)
-{
-  return std::pow(std::log(1 / u), parameters(0));
-}
-
-inline double
-GumbelBicop::generator_inv(const double& u,
-                           const Eigen::Ref<const Eigen::VectorXd>& parameters)
-{
-  return std::exp(-std::pow(u, 1 / parameters(0)));
-}
-
 inline Eigen::VectorXd
 GumbelBicop::hinv1_raw(const Eigen::MatrixXd& u,
                        const Eigen::MatrixXd& parameters)

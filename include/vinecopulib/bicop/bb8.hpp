@@ -25,22 +25,14 @@ public:
   Bb8Bicop();
 
 private:
-  // generator, its inverse and derivatives for the archimedean copula
-  double generator(
-    const double& u,
-    const Eigen::Ref<const Eigen::VectorXd>& parameters) override;
-
-  double generator_inv(
-    const double& u,
-    const Eigen::Ref<const Eigen::VectorXd>& parameters) override;
-
   // density and h-function, for their values and derivatives
   friend class AutodiffBicop<Bb8Bicop, ArchimedeanBicop>;
 
   // With x_i = 1 - delta u_i, a_i = x_i^theta, B_i = 1 - a_i,
   // K = (1 - delta)^theta, eta = 1 - K and P = B_1 B_2 / eta,
   // c = delta (x_1 x_2)^(theta - 1) (1 - P)^(1/theta - 2) (theta - P) / eta
-  // and h_1 = x_1^(theta - 1) (B_2 / eta) (1 - P)^(1/theta - 1). For small
+  // h_1 = x_1^(theta - 1) (B_2 / eta) (1 - P)^(1/theta - 1) and
+  // C = (1 - (1 - P)^(1/theta)) / delta. For small
   // delta, B_i and eta are formed as z E(z) with z = delta u_i or delta and
   // E(z) = (1 - (1 - z)^theta) / z, which is regular at z = 0. Where P is
   // close to 1, 1 - P = (a_1 B_s + a_2 B_1) / eta with B_s = 1 - s^theta and
@@ -176,6 +168,13 @@ private:
     }
     auto pw = power(x.x1, x.l1, theta - 1.0);
     return { pw[0] + (1.0 / theta - 1.0) * x.log_s, pw[1] * x.r2 };
+  }
+
+  template<class T>
+  static std::array<T, 2> cdf_parts(const T& u1, const T& u2, const T* par)
+  {
+    auto x = terms(u1, u2, par);
+    return { T(0.0), -tools_autodiff::expm1(x.log_s / par[0]) / par[1] };
   }
 
   // link between Kendall's tau and the par_bicop parameter

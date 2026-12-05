@@ -25,15 +25,6 @@ public:
   Bb7Bicop();
 
 private:
-  // generator, its inverse and derivatives for the archimedean copula
-  double generator(
-    const double& u,
-    const Eigen::Ref<const Eigen::VectorXd>& parameters) override;
-
-  double generator_inv(
-    const double& u,
-    const Eigen::Ref<const Eigen::VectorXd>& parameters) override;
-
   // density and h-function, for their values and derivatives
   friend class AutodiffBicop<Bb7Bicop, ArchimedeanBicop>;
 
@@ -59,7 +50,7 @@ private:
   template<class T>
   struct Terms
   {
-    T l1, l2, bn, kn, d, rho, mu, pe, am;
+    T l1, l2, bn, kn, d, rho, em, pm, pe, am;
     bool m1, n_small;
   };
 
@@ -114,10 +105,17 @@ private:
     T r = -ed * ad::expm1(y); // delta R
     z.rho = (ad::value(y) > -0.05) ? ed * z.bn * ad::exprel(y) * ad::log1prel(r)
                                    : ad::log1p(r) / delta;
-    T em = ad::expm1(z.rho);
-    z.mu = ad::log1p(em * z.am / (pm * (1.0 + em)));
-    z.pe = pm + em;
+    z.em = ad::expm1(z.rho);
+    z.pm = pm;
+    z.pe = pm + z.em;
     return z;
+  }
+
+  //! mu = log1p(E (1 - p_m) / (p_m (1 + E)))
+  template<class T>
+  static T mu(const Terms<T>& z)
+  {
+    return tools_autodiff::log1p(z.em * z.am / (z.pm * (1.0 + z.em)));
   }
 
   template<class T>
@@ -132,7 +130,7 @@ private:
     if (ad::value(s) <= ad::value(t)) {
       // the factor theta goes into the exponent where k_n is formed
       T l = (theta - 1.0) * ln - delta * z.d - (1.0 + 2.0 * delta) * z.rho +
-            (1.0 / theta - 1.0) * z.mu;
+            (1.0 / theta - 1.0) * mu(z);
       if (z.n_small) {
         return { l + z.kn, 1.0 + delta + s / (theta * z.pe) };
       }
@@ -140,7 +138,7 @@ private:
     }
     const T& lm = z.m1 ? z.l1 : z.l2;
     return { (theta - 1.0) * ln - theta * lm - (1.0 + delta) * z.d -
-               2.0 * (1.0 + delta) * z.rho + (1.0 / theta - 2.0) * z.mu +
+               2.0 * (1.0 + delta) * z.rho + (1.0 / theta - 2.0) * mu(z) +
                ad::log(theta - 1.0),
              1.0 + t / s };
   }
@@ -150,9 +148,21 @@ private:
   {
     const T &theta = par[0], &delta = par[1];
     auto z = terms(u1, u2, par);
-    T lh = (1.0 / theta - 1.0) * z.mu - (1.0 + delta) * z.rho;
+    T lh = (1.0 / theta - 1.0) * mu(z) - (1.0 + delta) * z.rho;
     T l2 = (theta - 1.0) * (z.l1 - z.l2) - (1.0 + delta) * z.d;
     return { z.m1 ? lh : lh + l2, T(1.0) };
+  }
+
+  // C = 1 - (1 - e^(-x))^(1/theta) with e^(-x) = a_m e^(-rho) and
+  // 1 - e^(-x) = e^(-rho) (p_m + E)
+  template<class T>
+  static std::array<T, 2> cdf_parts(const T& u1, const T& u2, const T* par)
+  {
+    namespace ad = tools_autodiff;
+    auto z = terms(u1, u2, par);
+    T e = z.am * ad::exp(-z.rho);
+    T l = (ad::value(e) < 0.5) ? ad::log1p(-e) : ad::log(z.pe) - z.rho;
+    return { T(0.0), -ad::expm1(l / par[0]) };
   }
 
   // link between Kendall's tau and the par_bicop parameter

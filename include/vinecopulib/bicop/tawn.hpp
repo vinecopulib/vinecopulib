@@ -25,13 +25,9 @@ public:
   TawnBicop();
 
 private:
-  // pickands dependence functions and its derivatives
+  // the Pickands dependence function and its second derivative
   double pickands(const double& t,
                   const Eigen::Ref<const Eigen::VectorXd>& parameters) override;
-
-  double pickands_derivative(
-    const double& t,
-    const Eigen::Ref<const Eigen::VectorXd>& parameters) override;
 
   double pickands_derivative2(
     const double& t,
@@ -62,7 +58,7 @@ private:
   //   log K = x + y - l = B (r - q) - B (1 + q) E   (both terms >= 0),
   //   l_s = dl/dz_s = 1 - psi_s (1 - W),  l_g = dl/dz_g = 1 + psi_g E,
   //   c = K (l_s l_g + (theta - 1) psi_s W / ((1 + q) z_g)),
-  //   h_1 = K u2 dl/dx,  h_2 = K u1 dl/dy.
+  //   h_1 = K u2 dl/dx,  h_2 = K u1 dl/dy,  C = K u1 u2.
   // Where psi_s r^(theta - 1) is tiny (including psi_s = 0) it is formed
   // directly as psi_s^theta (B / z_s)^(1 - theta), which is continuous with
   // its derivatives through psi_s = 0; elsewhere every term carries its exact
@@ -133,6 +129,12 @@ private:
   {
     auto z = terms(u1, u2, par);
     return { z.log_k, u2 * z.l1 };
+  }
+
+  template<class T>
+  static std::array<T, 2> cdf_parts(const T& u1, const T& u2, const T* par)
+  {
+    return { terms(u1, u2, par).log_k, u1 * u2 };
   }
 
   template<class T>

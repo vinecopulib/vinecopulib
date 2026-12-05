@@ -25,22 +25,14 @@ public:
   GumbelBicop();
 
 private:
-  // generator, its inverse and derivatives for the archimedean copula
-  double generator(
-    const double& u,
-    const Eigen::Ref<const Eigen::VectorXd>& parameters) override;
-
-  double generator_inv(
-    const double& u,
-    const Eigen::Ref<const Eigen::VectorXd>& parameters) override;
-
   // density and h-function, for their values and derivatives
   friend class AutodiffBicop<GumbelBicop, ArchimedeanBicop>;
 
   // With x = -log(u1), y = -log(u2), m = max(x, y), s = min(x, y), r = s / m
   // and A = (x^theta + y^theta)^(1/theta) = m e^P, P = log1p(r^theta) / theta,
   // c = exp(B + (theta - 1)(log r - 2 P)) (1 + (theta - 1) / A) and
-  // h_1 = exp(-(A - x) - (theta - 1) log(A / x)), where B = x + y - A and
+  // h_1 = exp(-(A - x) - (theta - 1) log(A / x)) and C = exp(-A), where
+  // B = x + y - A and
   // am = A - m. Near independence (r^(theta - 1) > e^(theta - 2)) every term
   // carries a factor theta - 1.
   //! the terms of the density and h-function shared by `pdf_parts` and
@@ -101,6 +93,13 @@ private:
       return { -z.am - (theta - 1.0) * z.P, T(1.0) };
     }
     return { z.x - z.y - z.am - (theta - 1.0) * (z.P - z.lr), T(1.0) };
+  }
+
+  template<class T>
+  static std::array<T, 2> cdf_parts(const T& u1, const T& u2, const T* par)
+  {
+    auto z = terms(u1, u2, par[0]);
+    return { -(z.m + z.am), T(1.0) };
   }
 
   // inverse hfunction

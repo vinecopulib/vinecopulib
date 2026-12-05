@@ -20,22 +20,6 @@ inline Bb6Bicop::Bb6Bicop()
 }
 
 inline double
-Bb6Bicop::generator(const double& u,
-                    const Eigen::Ref<const Eigen::VectorXd>& parameters)
-{
-  double res = tools_stl::log1p(-std::pow(1 - u, parameters(0)));
-  return std::pow((-1) * res, parameters(1));
-}
-
-inline double
-Bb6Bicop::generator_inv(const double& u,
-                        const Eigen::Ref<const Eigen::VectorXd>& parameters)
-{
-  double res = std::expm1(-std::pow(u, 1 / parameters(1)));
-  return 1 - std::pow(-res, 1 / parameters(0));
-}
-
-inline double
 Bb6Bicop::parameters_to_tau(const Eigen::MatrixXd& parameters)
 {
   double theta = parameters(0);

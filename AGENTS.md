@@ -154,6 +154,7 @@ vinecopulib/
         family.hpp               # BicopFamily enum + bicop_families:: group lists
         fit_controls.hpp         # FitControlsBicop
         abstract.hpp             # AbstractBicop (internal base)
+        autodiff.hpp             # AutodiffBicop: values and derivatives from one closed form
         parametric.hpp, elliptical.hpp, archimedean.hpp,
         extreme_value.hpp, kernel.hpp           # family base classes
         gaussian.hpp ... tll.hpp                # the 13 families
@@ -169,6 +170,7 @@ vinecopulib/
         tools_stats.hpp          # pseudo-obs, QRNG, distributions, dep. measures
         tools_stats_sobol.hpp, tools_stats_ghalton.hpp
         tools_eigen.hpp, tools_stl.hpp
+        tools_autodiff.hpp       # Jet (forward-mode AD) and cancellation-free primitives
         tools_optimization.hpp, tools_transforms.hpp  # Brent/BFGS MLE
         tools_interpolation.hpp  # InterpolationGrid (TLL)
         tools_serialization.hpp, nlohmann_json.hpp # JSON
@@ -188,7 +190,6 @@ vinecopulib/
                                  # (benchmark/ is an old chrono harness, unrelated to benchmarks/)
   benchmarks/                    # google/benchmark suite, parity_dump, quadrature_study
   scripts/                       # parity comparison, benchmark baselines, version check
-  tools/derivs/                  # the derivative-generation tooling
   bench_results/                 # benchmark and parity output (gitignored)
   docs/                          # Doxyfile.in, Doxyfile-mcss.in, *.dox, snippets/
   .github/workflows/             # continuous_integration, release, release-drift, codeql, docs
@@ -489,7 +490,11 @@ For any behavior change:
   (`GaussianBicop`, `ClaytonBicop`, `TllBicop`, …). Subclasses implement
   the `*_raw` primitives (`pdf_raw`, `hfunc1_raw`, …); the base adds
   rotation, discrete handling (`pdf_c_d`, `pdf_d_d`), and numeric
-  inverses.
+  inverses. The Archimedean families and Tawn instead write their density,
+  h-functions and distribution function once (`pdf_parts`, `hfunc1_parts`,
+  `cdf_parts`) and get the `*_raw` values, `cdf` and every derivative from the
+  `AutodiffBicop` mixin
+  ([autodiff.hpp](include/vinecopulib/bicop/autodiff.hpp)).
 - **`FitControlsBicop`**
   ([fit_controls.hpp](include/vinecopulib/bicop/fit_controls.hpp)) — the
   fit knobs: `family_set` (defaults to `bicop_families::all`),
@@ -638,9 +643,12 @@ Conventions:
   the right base — `EllipticalBicop`, `ArchimedeanBicop`,
   `ExtremeValueBicop`, or `KernelBicop`) and
   `bicop/implementation/<name>.ipp` (the `inline` definitions of the
-  `*_raw` primitives and the τ↔parameter maps). Register the tag in the
-  `BicopFamily` enum and the relevant `bicop_families::` group lists in
-  [bicop/family.hpp](include/vinecopulib/bicop/family.hpp), wire it into
+  `*_raw` primitives and the τ↔parameter maps; a family with a closed form
+  can provide `pdf_parts`, `hfunc1_parts` and `cdf_parts` through
+  `AutodiffBicop` instead, which derives the primitives and their
+  derivatives). Register the
+  tag in the `BicopFamily` enum and the relevant `bicop_families::` group
+  lists in [bicop/family.hpp](include/vinecopulib/bicop/family.hpp), wire it into
   candidate generation in `bicop/tools_select`, add a `test/test_*.cpp`
   case, and document it in [NEWS.md](NEWS.md). Downstream wrappers then
   bump their pin.

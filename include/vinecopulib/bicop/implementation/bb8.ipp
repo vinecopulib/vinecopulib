@@ -20,26 +20,6 @@ inline Bb8Bicop::Bb8Bicop()
 }
 
 inline double
-Bb8Bicop::generator(const double& u,
-                    const Eigen::Ref<const Eigen::VectorXd>& parameters)
-{
-  double theta = parameters(0);
-  double delta = parameters(1);
-  double res = (1 - std::pow(1 - delta * u, theta));
-  return -std::log(res / (1 - std::pow(1 - delta, theta)));
-}
-
-inline double
-Bb8Bicop::generator_inv(const double& u,
-                        const Eigen::Ref<const Eigen::VectorXd>& parameters)
-{
-  double theta = parameters(0);
-  double delta = parameters(1);
-  double res = std::exp(-u) * (std::pow(1 - delta, theta) - 1);
-  return (1 - std::pow(1 + res, 1 / theta)) / delta;
-}
-
-inline double
 Bb8Bicop::parameters_to_tau(const Eigen::MatrixXd& parameters)
 {
   double theta = parameters(0);

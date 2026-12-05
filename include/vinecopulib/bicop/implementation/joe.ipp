@@ -21,20 +21,6 @@ inline JoeBicop::JoeBicop()
   parameters_upper_bounds_ << 30;
 }
 
-inline double
-JoeBicop::generator(const double& u,
-                    const Eigen::Ref<const Eigen::VectorXd>& parameters)
-{
-  return (-1) * std::log1p(-std::pow(1 - u, parameters(0)));
-}
-
-inline double
-JoeBicop::generator_inv(const double& u,
-                        const Eigen::Ref<const Eigen::VectorXd>& parameters)
-{
-  return 1 - std::pow(-std::expm1(-u), 1 / parameters(0));
-}
-
 // inverse h-function
 inline Eigen::VectorXd
 JoeBicop::hinv1_raw(const Eigen::MatrixXd& u, const Eigen::MatrixXd& parameters)

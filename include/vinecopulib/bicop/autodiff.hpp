@@ -24,9 +24,10 @@ namespace vinecopulib {
 //!
 //! - `pdf_parts` for the density;
 //! - `hfunc1_parts` for the first h-function and, for a family that is not
-//!   exchangeable, `hfunc2_parts` for the second (used through `Hfunc2`).
+//!   exchangeable, `hfunc2_parts` for the second (used through `Hfunc2`);
+//! - `cdf_parts` for the distribution function (evaluated on `double` only).
 //!
-//! Both parts must be free of cancellation, overflow, and underflow wherever
+//! The parts must be free of cancellation, overflow, and underflow wherever
 //! the value is representable. The values follow, and every first and second
 //! derivative leaf by differentiating `exp(l) q` (or `l + log(q)` for the log
 //! density).
@@ -47,6 +48,12 @@ protected:
                              const Eigen::MatrixXd& parameters) override
   {
     return values<Hfunc1>(u, parameters).cwiseMin(1.0);
+  }
+
+  Eigen::VectorXd cdf(const Eigen::MatrixXd& u,
+                      const Eigen::MatrixXd& parameters) override
+  {
+    return values<Cdf>(u, parameters).cwiseMin(1.0);
   }
 
   Eigen::VectorXd pdf_deriv_raw(const Eigen::MatrixXd& u,
@@ -131,6 +138,17 @@ protected:
     static T eval(const T& u1, const T& u2, const T* par)
     {
       auto lq = Family::template hfunc2_parts<T>(u1, u2, par);
+      return tools_autodiff::exp(lq[0]) * lq[1];
+    }
+  };
+
+  //! the distribution function
+  struct Cdf
+  {
+    template<class T>
+    static T eval(const T& u1, const T& u2, const T* par)
+    {
+      auto lq = Family::template cdf_parts<T>(u1, u2, par);
       return tools_autodiff::exp(lq[0]) * lq[1];
     }
   };

@@ -25,15 +25,6 @@ public:
   Bb6Bicop();
 
 private:
-  // generator, its inverse and derivatives for the archimedean copula
-  double generator(
-    const double& u,
-    const Eigen::Ref<const Eigen::VectorXd>& parameters) override;
-
-  double generator_inv(
-    const double& u,
-    const Eigen::Ref<const Eigen::VectorXd>& parameters) override;
-
   // density and h-function, for their values and derivatives
   friend class AutodiffBicop<Bb6Bicop, ArchimedeanBicop>;
 
@@ -43,7 +34,8 @@ private:
   // Gumbel terms of (x, y) (r = min / max, P = log(s / max), B = x + y - s),
   // c = e^((theta - 1) (l_1 + l_2) + B) m^(1/theta - 2) r^(delta - 1)
   //     e^(-2 (delta - 1) P) (theta - 1 + m + theta (delta - 1) m / s) and
-  // h_1 = e^((theta - 1) l_1 + x - s) m^(1/theta - 1) (x / s)^(delta - 1).
+  // h_1 = e^((theta - 1) l_1 + x - s) m^(1/theta - 1) (x / s)^(delta - 1)
+  // and C = 1 - m^(1/theta).
   // log m is carried relative to theta l_n, n the index of max(x, y), so that
   // it cancels (theta - 1) l_n analytically near (1, 1).
   //! the terms of the density and h-function shared by `pdf_parts` and
@@ -152,6 +144,13 @@ private:
     return { l + (theta - 1.0) * (z.l1 - z.l2) + z.x - z.y - z.am +
                (delta - 1.0) * (z.lr - z.P),
              T(1.0) };
+  }
+
+  template<class T>
+  static std::array<T, 2> cdf_parts(const T& u1, const T& u2, const T* par)
+  {
+    auto z = terms(u1, u2, par);
+    return { T(0.0), -tools_autodiff::expm1(z.lm / par[0]) };
   }
 
   // link between Kendall's tau and the par_bicop parameter

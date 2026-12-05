@@ -1780,4 +1780,45 @@ TEST(BicopNumerics, derivatives_near_independence_and_corners)
     check(Bicop(c.family, 0, par), c.u1, c.u2, bb_leaves, c.ref.data());
   }
 }
+
+TEST(BicopNumerics, cdf_near_corners_and_bounds)
+{
+  struct Case
+  {
+    BicopFamily family;
+    std::vector<double> par;
+    double u1, u2, ref;
+  };
+  // 120-digit references near the corners, near independence and at large
+  // parameters
+  const std::vector<Case> cases = {
+    { BicopFamily::clayton, { 1e-08 }, 0.7, 0.7, 0.4900000006233633 },
+    { BicopFamily::clayton, { 1e-10 }, 1e-4, 1e-4, 1.0000000084830371e-08 },
+    { BicopFamily::gumbel, { 50 }, 1 - 1e-10, 1 - 1e-10, 0.999999999898604 },
+    { BicopFamily::frank, { 35 }, 1 - 1e-10, 1 - 1e-10, 0.9999999998 },
+    { BicopFamily::frank, { -35 }, 1e-4, 1 - 1e-6, 9.999650617878893e-05 },
+    { BicopFamily::joe, { 30 }, 1e-10, 1e-10, 2.9999999913000004e-19 },
+    { BicopFamily::bb1, { 0, 1.5 }, 0.3, 0.3, 0.1479046164950523 },
+    { BicopFamily::bb1, { 7, 7 }, 1e-10, 0.3, 1e-10 },
+    { BicopFamily::bb6, { 6, 1 }, 1e-10, 1e-10, 5.999999997e-20 },
+    { BicopFamily::bb7, { 6, 25 }, 0.9999, 0.9999, 0.999887753795169 },
+    { BicopFamily::bb7, { 6, 0.01 }, 1e-10, 1e-10, 2.4973719747948276e-18 },
+    { BicopFamily::bb8, { 8, 1 }, 0.99, 0.99, 0.9890949226733474 },
+    { BicopFamily::bb8, { 3, 1e-4 }, 0.9, 0.9, 0.8100008101147612 },
+    { BicopFamily::tawn, { 1, 1, 60 }, 0.01, 1e-6, 1e-06 },
+  };
+  for (const auto& c : cases) {
+    Eigen::MatrixXd u(1, 2);
+    u << c.u1, c.u2;
+    Bicop cop(c.family,
+              0,
+              Eigen::Map<const Eigen::VectorXd>(
+                c.par.data(), static_cast<Eigen::Index>(c.par.size())));
+    const double x = cop.cdf(u)(0);
+    EXPECT_LE(std::fabs(x - c.ref), 1e-13 * c.ref)
+      << cop.get_family_name() << " " << cop.get_parameters().transpose()
+      << " at (" << c.u1 << ", " << c.u2 << "): " << x << ", reference "
+      << c.ref;
+  }
+}
 }

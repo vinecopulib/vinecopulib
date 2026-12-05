@@ -25,15 +25,6 @@ public:
   JoeBicop();
 
 private:
-  // generator, its inverse and derivatives for the archimedean copula
-  double generator(
-    const double& u,
-    const Eigen::Ref<const Eigen::VectorXd>& parameters) override;
-
-  double generator_inv(
-    const double& u,
-    const Eigen::Ref<const Eigen::VectorXd>& parameters) override;
-
   // inverse hfunction
   Eigen::VectorXd hinv1_raw(const Eigen::MatrixXd& u,
                             const Eigen::MatrixXd& parameters) override;
@@ -44,14 +35,15 @@ private:
   // With l_i = log(1 - u_i), a = exp(theta l_1), b = exp(theta l_2) and
   // S = a + b - a b, c = (1 - u_1)^(theta - 1) (1 - u_2)^(theta - 1)
   // S^(1/theta - 2) (theta - 1 + S) and h_1 = (1 - u_1)^(theta - 1) (1 - b)
-  // S^(1/theta - 1). Where S is small (near (1, 1)), it is formed in logs as
-  // log S = m + r, with m the log of its larger term a or b (1 - a).
+  // S^(1/theta - 1), and C = 1 - S^(1/theta). Where S is small (near (1, 1)),
+  // it is formed in logs as log S = m + r, with m the log of its larger term a
+  // or b (1 - a).
   //! the terms of the density and h-function shared by `pdf_parts` and
   //! `hfunc1_parts`
   template<class T>
   struct Terms
   {
-    T l1, l2, lmb, log_s, r;
+    T l1, l2, mb, log_s, r;
     bool small_s, a_dominates;
   };
 
@@ -63,9 +55,9 @@ private:
     x.l1 = ad::log1p(-u1);
     x.l2 = ad::log1p(-u2);
     T la = theta * x.l1, lb = theta * x.l2;
-    T ma = -ad::expm1(la), mb = -ad::expm1(lb);
-    x.lmb = ad::log(mb);
-    T p = ma * mb;
+    T ma = -ad::expm1(la);
+    x.mb = -ad::expm1(lb);
+    T p = ma * x.mb;
     x.small_s = ad::value(p) >= 0.5;
     x.a_dominates = false;
     if (!x.small_s) {
@@ -97,12 +89,21 @@ private:
   {
     const T& theta = par[0];
     auto x = terms(u1, u2, theta);
+    T lmb = tools_autodiff::log(x.mb);
     // where a dominates, (theta - 1) l_1 cancels against log S = theta l_1 + r
     if (x.a_dominates) {
-      return { x.lmb + (1.0 / theta - 1.0) * x.r, T(1.0) };
+      return { lmb + (1.0 / theta - 1.0) * x.r, T(1.0) };
     }
-    return { (theta - 1.0) * x.l1 + x.lmb + (1.0 / theta - 1.0) * x.log_s,
+    return { (theta - 1.0) * x.l1 + lmb + (1.0 / theta - 1.0) * x.log_s,
              T(1.0) };
+  }
+
+  template<class T>
+  static std::array<T, 2> cdf_parts(const T& u1, const T& u2, const T* par)
+  {
+    const T& theta = par[0];
+    return { T(0.0),
+             -tools_autodiff::expm1(terms(u1, u2, theta).log_s / theta) };
   }
 
   // link between Kendall's tau and the par_bicop parameter

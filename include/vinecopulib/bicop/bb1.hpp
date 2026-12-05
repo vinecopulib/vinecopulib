@@ -27,18 +27,6 @@ public:
   Bb1Bicop();
 
 private:
-  // generator, its inverse and derivatives for the archimedean copula
-  double generator(
-    const double& u,
-    const Eigen::Ref<const Eigen::VectorXd>& parameters) override;
-
-  double generator_inv(
-    const double& u,
-    const Eigen::Ref<const Eigen::VectorXd>& parameters) override;
-
-  Eigen::VectorXd cdf(const Eigen::MatrixXd& u,
-                      const Eigen::MatrixXd& parameters) override;
-
   // density and h-function, for their values and derivatives
   friend class AutodiffBicop<Bb1Bicop, ArchimedeanBicop>;
 
@@ -123,6 +111,13 @@ private:
     return { -(1.0 + theta) * (z.L + z.xm - z.xs) -
                (delta - 1.0) * (z.P - z.lr),
              T(1.0) };
+  }
+
+  template<class T>
+  static std::array<T, 2> cdf_parts(const T& u1, const T& u2, const T* par)
+  {
+    auto z = terms(u1, u2, par);
+    return { -z.xm - z.L, T(1.0) };
   }
 
   // link between Kendall's tau and the par_bicop parameter

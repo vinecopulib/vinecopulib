@@ -9,18 +9,6 @@
 namespace vinecopulib {
 
 inline Eigen::VectorXd
-ArchimedeanBicop::cdf(const Eigen::MatrixXd& u,
-                      const Eigen::MatrixXd& parameters)
-{
-  auto f = [this](const double& u1,
-                  const double& u2,
-                  const Eigen::Ref<const Eigen::VectorXd>& par) {
-    return generator_inv(generator(u1, par) + generator(u2, par), par);
-  };
-  return tools_eigen::binaryExpr_or_nan(u, parameters, f);
-}
-
-inline Eigen::VectorXd
 ArchimedeanBicop::hfunc2_raw(const Eigen::MatrixXd& u,
                              const Eigen::MatrixXd& parameters)
 {

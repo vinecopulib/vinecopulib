@@ -19,32 +19,6 @@ inline Bb1Bicop::Bb1Bicop()
 }
 
 inline double
-Bb1Bicop::generator(const double& u,
-                    const Eigen::Ref<const Eigen::VectorXd>& parameters)
-{
-  return std::pow(std::pow(u, -parameters(0)) - 1, parameters(1));
-}
-
-inline double
-Bb1Bicop::generator_inv(const double& u,
-                        const Eigen::Ref<const Eigen::VectorXd>& parameters)
-{
-  return std::pow(std::pow(u, 1 / parameters(1)) + 1, -1 / parameters(0));
-}
-
-inline Eigen::VectorXd
-Bb1Bicop::cdf(const Eigen::MatrixXd& u, const Eigen::MatrixXd& parameters)
-{
-  auto f = [](const double& u1,
-              const double& u2,
-              const Eigen::Ref<const Eigen::VectorXd>& par) {
-    auto z = terms<double>(u1, u2, par.data());
-    return std::exp(-z.xm - z.L);
-  };
-  return tools_eigen::binaryExpr_or_nan(u, parameters, f);
-}
-
-inline double
 Bb1Bicop::parameters_to_tau(const Eigen::MatrixXd& parameters)
 {
   return 1 - 2 / (parameters(1) * (parameters(0) + 2));

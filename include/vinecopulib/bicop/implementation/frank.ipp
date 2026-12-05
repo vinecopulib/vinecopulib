@@ -19,22 +19,6 @@ inline FrankBicop::FrankBicop()
   parameters_upper_bounds_ << 35;
 }
 
-inline double
-FrankBicop::generator(const double& u,
-                      const Eigen::Ref<const Eigen::VectorXd>& parameters)
-{
-  double theta = parameters(0);
-  return -std::log(std::expm1(-theta * u) / std::expm1(-theta));
-}
-
-inline double
-FrankBicop::generator_inv(const double& u,
-                          const Eigen::Ref<const Eigen::VectorXd>& parameters)
-{
-  double theta = parameters(0);
-  return -std::log1p(std::expm1(-theta) * std::exp(-u)) / theta;
-}
-
 inline Eigen::MatrixXd
 FrankBicop::tau_to_parameters(const double& tau)
 {

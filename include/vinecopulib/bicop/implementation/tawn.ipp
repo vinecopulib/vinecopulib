@@ -33,21 +33,6 @@ TawnBicop::pickands(const double& t,
 }
 
 inline double
-TawnBicop::pickands_derivative(
-  const double& t,
-  const Eigen::Ref<const Eigen::VectorXd>& parameters)
-{
-  double psi1 = parameters(0);
-  double psi2 = parameters(1);
-  double theta = parameters(2);
-
-  double temp = std::pow(psi2 * t, theta) + std::pow(psi1 * (1 - t), theta);
-  double temp2 = psi2 * std::pow(psi2 * t, theta - 1) -
-                 psi1 * std::pow(psi1 * (1 - t), theta - 1);
-  return psi1 - psi2 + std::pow(temp, 1 / theta - 1) * temp2;
-}
-
-inline double
 TawnBicop::pickands_derivative2(
   const double& t,
   const Eigen::Ref<const Eigen::VectorXd>& parameters)
