@@ -100,7 +100,9 @@ jobs:
 
     runs-on: ${{ matrix.cfg.os }}
     name: ${{ matrix.cfg.os }} (${{ matrix.cfg.name }}, ${{ matrix.cfg.platform }}${{ matrix.cfg.eigen != '' && format(', Eigen {0}', matrix.cfg.eigen) || '' }})
-    timeout-minutes: 90
+    # The sanitized GNU rows compile one test translation unit at a time (each
+    # peaks near 7 GB), which makes them the longest jobs.
+    timeout-minutes: 120
     steps:
       - name: Checkout project
         uses: actions/checkout@v7
