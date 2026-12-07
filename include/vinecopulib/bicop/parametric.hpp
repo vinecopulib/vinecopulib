@@ -18,6 +18,8 @@ namespace vinecopulib {
 //! always work with the Bicop interface.
 class ParBicop : public AbstractBicop
 {
+  friend class Bicop;
+
 protected:
   // Getters and setters
   Eigen::MatrixXd get_parameters() const override;
@@ -40,6 +42,13 @@ protected:
            double,
            size_t,
            const Eigen::VectorXd& weights) override;
+
+  // `fit()` over the parameters from `lower_bounds` up to the family's upper
+  // bounds
+  void fit_above(const Eigen::MatrixXd& data,
+                 const std::string& method,
+                 const Eigen::VectorXd& weights,
+                 const Eigen::MatrixXd& lower_bounds);
 
   double get_npars() const override;
 

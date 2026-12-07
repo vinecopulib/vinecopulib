@@ -12,9 +12,10 @@
   family, with Brent's method for one parameter and a box-constrained
   quasi-Newton method for more, and BB and Tawn fits start from values derived
   from Kendall's tau. Fitted parameters and log-likelihoods change, and so can
-  the family and rotation `Bicop::select()` picks: in particular, Tawn fits are
-  no longer confined to [0.3, 1]² × [1.5, 7], so with few weakly dependent
-  observations a Tawn copula can now win selection (#810, #811)
+  the family and rotation `Bicop::select()` picks. Tawn fits are no longer
+  confined to [0.3, 1]² × [1.5, 7]; only when selection compares Tawn with
+  other families do its two asymmetry weights stay in [0.3, 1], since near zero
+  it approaches independence and overfits (#810, #811)
 
 ### BUG FIXES
 

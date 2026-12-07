@@ -69,6 +69,15 @@ ParBicop::fit(const Eigen::MatrixXd& data,
               size_t,
               const Eigen::VectorXd& weights)
 {
+  fit_above(data, method, weights, get_parameters_lower_bounds());
+}
+
+inline void
+ParBicop::fit_above(const Eigen::MatrixXd& data,
+                    const std::string& method,
+                    const Eigen::VectorXd& weights,
+                    const Eigen::MatrixXd& lower_bounds)
+{
   // for independence copula we don't have to do anything
   if (family_ == BicopFamily::indep) {
     set_loglik(0.0);
@@ -85,7 +94,7 @@ ParBicop::fit(const Eigen::MatrixXd& data,
     return;
   }
 
-  Eigen::VectorXd lb = get_parameters_lower_bounds();
+  Eigen::VectorXd lb = lower_bounds;
   Eigen::VectorXd ub = get_parameters_upper_bounds();
   Eigen::MatrixXd starts = get_start_parameters(winsorize_tau(tau));
   if (method == "itau") {
@@ -158,7 +167,7 @@ ParBicop::fit(const Eigen::MatrixXd& data,
   };
 
   // start from the candidate with the highest likelihood
-  Eigen::VectorXd start = starts.col(0);
+  Eigen::VectorXd start = starts.col(0).cwiseMax(lb).cwiseMin(ub);
   if (starts.cols() > 1) {
     double best = -std::numeric_limits<double>::infinity();
     for (Eigen::Index j = 0; j < starts.cols(); ++j) {
