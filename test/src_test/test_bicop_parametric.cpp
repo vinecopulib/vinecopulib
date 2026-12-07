@@ -1256,6 +1256,13 @@ TEST(BicopMle, reaches_reference_maxima)
   Bicop tawn_fit = fit(u, BicopFamily::tawn, 0);
   EXPECT_GT(tawn_fit.get_parameters()(2), 7.0);
   EXPECT_GE(tawn_fit.get_loglik(), Bicop(BicopFamily::tawn, 0, tawn).loglik(u));
+
+  // strongly asymmetric with a small Kendall's tau (0.09), where equal
+  // asymmetry weights fit worse than independence
+  tawn << 0.15, 1.0, 10.0;
+  u = Bicop(BicopFamily::tawn, 0, tawn).simulate(500, false, { 3 });
+  tawn_fit = fit(u, BicopFamily::tawn, 0);
+  EXPECT_GE(tawn_fit.get_loglik(), Bicop(BicopFamily::tawn, 0, tawn).loglik(u));
 }
 
 // A BB family fits at least as well as a one-parameter family it contains when

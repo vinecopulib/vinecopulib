@@ -10,10 +10,10 @@
 
 * Parametric maximum-likelihood fits search the whole parameter range of the
   family, with Brent's method for one parameter and a box-constrained
-  quasi-Newton method for more, and BB families start from values matched to
-  Kendall's tau. Fitted parameters and log-likelihoods change, and so can the
-  family and rotation `Bicop::select()` picks: in particular, Tawn fits are no
-  longer confined to [0.3, 1]² × [1.5, 7], so with few weakly dependent
+  quasi-Newton method for more, and BB and Tawn fits start from values derived
+  from Kendall's tau. Fitted parameters and log-likelihoods change, and so can
+  the family and rotation `Bicop::select()` picks: in particular, Tawn fits are
+  no longer confined to [0.3, 1]² × [1.5, 7], so with few weakly dependent
   observations a Tawn copula can now win selection (#810, #811)
 
 ### BUG FIXES
