@@ -58,6 +58,6 @@ WarningsAsErrors: '*'
 # Matched against each header's *absolute* path, so this must not be anchored at
 # the repository root. The vendored and generated headers are left out via the
 # alternation; ExcludeHeaderFilterRegex needs clang-tidy 18.
-HeaderFilterRegex: '.*/(include/vinecopulib/(bicop|vinecop)|include/vinecopulib/misc/(tools_(eigen|stl|stats|serialization|interpolation|optimization|transforms|integration|thread|interface|batch|constants|optional)|triangular_array|fit_controls)|test/src_test|benchmarks/src)'
+HeaderFilterRegex: '.*/(include/vinecopulib/(bicop|vinecop)|include/vinecopulib/misc/(tools_(autodiff|eigen|stl|stats|serialization|interpolation|optimization|transforms|integration|thread|interface|batch|constants|optional)|triangular_array|fit_controls)|test/src_test|benchmarks/src)'
 
 FormatStyle: file

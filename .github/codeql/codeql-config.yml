@@ -5,12 +5,8 @@ name: vinecopulib
 queries:
   - uses: security-and-quality
 
-# Two of those maintainability checks cannot be satisfied here.
+# One of those maintainability checks cannot be satisfied here.
 query-filters:
-  # Fires on the derivative dispatch functions in bicop/implementation, which
-  # are generated from tools/derivs and run to hundreds of lines of algebra.
-  - exclude:
-      id: cpp/poorly-documented-function
   # The vendored JSON header is an amalgamation, and the `// #include
   # <nlohmann/detail/...>` provenance markers it is assembled from are comments
   # that parse as code.

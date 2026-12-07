@@ -7,6 +7,7 @@
 #pragma once
 
 #include <vinecopulib/bicop/archimedean.hpp>
+#include <vinecopulib/bicop/autodiff.hpp>
 
 namespace vinecopulib {
 //! @brief The Joe copula.
@@ -17,58 +18,93 @@ namespace vinecopulib {
 //!
 //! @literature
 //! Joe, Harry. Dependence modeling with copulas. CRC Press, 2014.
-class JoeBicop : public ArchimedeanBicop
+class JoeBicop : public AutodiffBicop<JoeBicop, ArchimedeanBicop>
 {
 public:
   // constructor
   JoeBicop();
 
 private:
-  // generator, its inverse and derivatives for the archimedean copula
-  double generator(
-    const double& u,
-    const Eigen::Ref<const Eigen::VectorXd>& parameters) override;
-
-  double generator_inv(
-    const double& u,
-    const Eigen::Ref<const Eigen::VectorXd>& parameters) override;
-
-  double generator_derivative(
-    const double& u,
-    const Eigen::Ref<const Eigen::VectorXd>& parameters) override;
-
-  // pdf
-  Eigen::VectorXd pdf_raw(const Eigen::MatrixXd& u,
-                          const Eigen::MatrixXd& parameters) override;
-
   // inverse hfunction
   Eigen::VectorXd hinv1_raw(const Eigen::MatrixXd& u,
                             const Eigen::MatrixXd& parameters) override;
 
-  // analytic derivatives
-  Eigen::VectorXd pdf_deriv_raw(const Eigen::MatrixXd& u,
-                                const Eigen::MatrixXd& parameters,
-                                const std::string& deriv) override;
+  // density and h-function, for their values and derivatives
+  friend class AutodiffBicop<JoeBicop, ArchimedeanBicop>;
 
-  Eigen::VectorXd pdf_deriv2_raw(const Eigen::MatrixXd& u,
-                                 const Eigen::MatrixXd& parameters,
-                                 const std::string& deriv) override;
+  // With l_i = log(1 - u_i), a = exp(theta l_1), b = exp(theta l_2) and
+  // S = a + b - a b, c = (1 - u_1)^(theta - 1) (1 - u_2)^(theta - 1)
+  // S^(1/theta - 2) (theta - 1 + S) and h_1 = (1 - u_1)^(theta - 1) (1 - b)
+  // S^(1/theta - 1), and C = 1 - S^(1/theta). Where S is small (near (1, 1)),
+  // it is formed in logs as log S = m + r, with m the log of its larger term a
+  // or b (1 - a).
+  //! the terms of the density and h-function shared by `pdf_parts` and
+  //! `hfunc1_parts`
+  template<class T>
+  struct Terms
+  {
+    T l1, l2, mb, log_s, r;
+    bool small_s, a_dominates;
+  };
 
-  Eigen::VectorXd hfunc1_deriv_raw(const Eigen::MatrixXd& u,
-                                   const Eigen::MatrixXd& parameters,
-                                   const std::string& deriv) override;
+  template<class T>
+  static Terms<T> terms(const T& u1, const T& u2, const T& theta)
+  {
+    namespace ad = tools_autodiff;
+    Terms<T> x;
+    x.l1 = ad::log1p(-u1);
+    x.l2 = ad::log1p(-u2);
+    T la = theta * x.l1, lb = theta * x.l2;
+    T ma = -ad::expm1(la);
+    x.mb = -ad::expm1(lb);
+    T p = ma * x.mb;
+    x.small_s = ad::value(p) >= 0.5;
+    x.a_dominates = false;
+    if (!x.small_s) {
+      x.log_s = ad::log1p(-p);
+      return x;
+    }
+    T lbma = lb + ad::log(ma); // log of b (1 - a)
+    x.a_dominates = ad::value(la) >= ad::value(lbma);
+    x.r = x.a_dominates ? ad::log1p(ad::exp(lbma - la))
+                        : ad::log1p(ad::exp(la - lbma));
+    x.log_s = (x.a_dominates ? la : lbma) + x.r;
+    return x;
+  }
 
-  Eigen::VectorXd hfunc1_deriv2_raw(const Eigen::MatrixXd& u,
-                                    const Eigen::MatrixXd& parameters,
-                                    const std::string& deriv) override;
+  template<class T>
+  static std::array<T, 2> pdf_parts(const T& u1, const T& u2, const T* par)
+  {
+    namespace ad = tools_autodiff;
+    const T& theta = par[0];
+    auto x = terms(u1, u2, theta);
+    auto lq = ad::add_exp(theta - 1.0, x.log_s);
+    return { (theta - 1.0) * (x.l1 + x.l2) + (1.0 / theta - 2.0) * x.log_s +
+               lq[0],
+             lq[1] };
+  }
 
-  Eigen::VectorXd logpdf_deriv_raw(const Eigen::MatrixXd& u,
-                                   const Eigen::MatrixXd& parameters,
-                                   const std::string& deriv) override;
+  template<class T>
+  static std::array<T, 2> hfunc1_parts(const T& u1, const T& u2, const T* par)
+  {
+    const T& theta = par[0];
+    auto x = terms(u1, u2, theta);
+    T lmb = tools_autodiff::log(x.mb);
+    // where a dominates, (theta - 1) l_1 cancels against log S = theta l_1 + r
+    if (x.a_dominates) {
+      return { lmb + (1.0 / theta - 1.0) * x.r, T(1.0) };
+    }
+    return { (theta - 1.0) * x.l1 + lmb + (1.0 / theta - 1.0) * x.log_s,
+             T(1.0) };
+  }
 
-  Eigen::VectorXd logpdf_deriv2_raw(const Eigen::MatrixXd& u,
-                                    const Eigen::MatrixXd& parameters,
-                                    const std::string& deriv) override;
+  template<class T>
+  static std::array<T, 2> cdf_parts(const T& u1, const T& u2, const T* par)
+  {
+    const T& theta = par[0];
+    return { T(0.0),
+             -tools_autodiff::expm1(terms(u1, u2, theta).log_s / theta) };
+  }
 
   // link between Kendall's tau and the par_bicop parameter
   Eigen::MatrixXd tau_to_parameters(const double& tau) override;

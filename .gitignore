@@ -90,7 +90,7 @@ Temporary Items
 # and .zenodo.json is intentionally not ignored
 bench_results/
 
-# Python bytecode (tools/derivs codegen)
+# Python bytecode (scripts/)
 __pycache__/
 *.pyc
 
