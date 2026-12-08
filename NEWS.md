@@ -48,6 +48,11 @@
   by 1.6e-3 near (1, 1), and the BB1 one returned 1 at θ = 0. This reaches the
   likelihood of discrete data (#815)
 
+* Family preselection in `Bicop::select()` compares the two tails using every
+  observation, each with its own weight: it dropped one observation per tail
+  and paired the others with the first weights of the sample. Weighted
+  selections can change (#812, #814)
+
 ### BUILD SYSTEM AND DEPENDENCIES
 
 * The Clayton, Gumbel, Frank, Joe, Tawn, BB1, BB6, BB7 and BB8 families
