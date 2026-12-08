@@ -5,7 +5,9 @@
 // vinecopulib or https://vinecopulib.github.io/vinecopulib/.
 
 #include "gtest/gtest.h"
+#include <cmath>
 #include <limits>
+#include <utility>
 #include <vector>
 #include <vinecopulib.hpp>
 #include <vinecopulib/bicop/tools_select.hpp>
@@ -157,5 +159,97 @@ TEST(bicop_select, preselection_treats_a_single_observation_as_independent)
   auto c = tools_select::get_c1c2(u, 0.5, Eigen::VectorXd());
   EXPECT_DOUBLE_EQ(c[0], quadrant_correlation(u, Eigen::VectorXd(), upper));
   EXPECT_EQ(c[1], 0.0);
+}
+
+// family and rotation of each candidate, in order
+std::vector<std::pair<BicopFamily, int>>
+candidates(const Eigen::MatrixXd& u, const FitControlsBicop& controls)
+{
+  std::vector<std::pair<BicopFamily, int>> out;
+  for (const auto& bicop : tools_select::create_candidate_bicops(u, controls)) {
+    out.emplace_back(bicop.get_family(), bicop.get_rotation());
+  }
+  return out;
+}
+
+TEST(bicop_select, candidates_follow_the_family_set_and_the_sign_of_dependence)
+{
+  using candidate_list = std::vector<std::pair<BicopFamily, int>>;
+  const Eigen::VectorXd par = Eigen::VectorXd::Constant(1, 2);
+  const auto u_pos =
+    Bicop(BicopFamily::clayton, 0, par).simulate(300, false, { 1 });
+  const auto u_neg =
+    Bicop(BicopFamily::clayton, 90, par).simulate(300, false, { 1 });
+
+  // Families without rotations, the Frank copula aside, are candidates
+  // whatever the data.
+  const candidate_list fixed = { { BicopFamily::tll, 0 },
+                                 { BicopFamily::indep, 0 },
+                                 { BicopFamily::gaussian, 0 },
+                                 { BicopFamily::student, 0 } };
+  for (bool preselect : { true, false }) {
+    FitControlsBicop controls({ BicopFamily::tll,
+                                BicopFamily::indep,
+                                BicopFamily::gaussian,
+                                BicopFamily::student });
+    controls.set_preselect_families(preselect);
+    EXPECT_EQ(candidates(u_pos, controls), fixed);
+    EXPECT_EQ(candidates(u_neg, controls), fixed);
+    controls.set_allow_rotations(false);
+    EXPECT_EQ(candidates(u_pos, controls), fixed);
+    EXPECT_EQ(candidates(u_neg, controls), fixed);
+  }
+
+  // The rotations of the other families follow the sign of Kendall's tau.
+  FitControlsBicop controls({ BicopFamily::tll, BicopFamily::clayton });
+  controls.set_preselect_families(false);
+  EXPECT_EQ(candidates(u_pos, controls),
+            (candidate_list{ { BicopFamily::tll, 0 },
+                             { BicopFamily::clayton, 0 },
+                             { BicopFamily::clayton, 180 } }));
+  EXPECT_EQ(candidates(u_neg, controls),
+            (candidate_list{ { BicopFamily::tll, 0 },
+                             { BicopFamily::clayton, 90 },
+                             { BicopFamily::clayton, 270 } }));
+  controls.set_allow_rotations(false);
+  EXPECT_EQ(
+    candidates(u_pos, controls),
+    (candidate_list{ { BicopFamily::tll, 0 }, { BicopFamily::clayton, 0 } }));
+  EXPECT_EQ(candidates(u_neg, controls),
+            (candidate_list{ { BicopFamily::tll, 0 } }));
+}
+
+TEST(bicop_select, preselection_drops_frank_when_the_tails_differ)
+{
+  // Preselection keeps the Frank copula only if the two quadrants along the
+  // dependence are about equally correlated, with or without other families
+  // that it could drop.
+  FitControlsBicop controls({ BicopFamily::tll, BicopFamily::frank });
+  using candidate_list = std::vector<std::pair<BicopFamily, int>>;
+  const candidate_list with_frank = { { BicopFamily::tll, 0 },
+                                      { BicopFamily::frank, 0 } };
+  const candidate_list without_frank = { { BicopFamily::tll, 0 } };
+
+  const Eigen::VectorXd theta = Eigen::VectorXd::Constant(1, 4);
+  for (int rotation : { 0, 90 }) {
+    const auto u =
+      Bicop(BicopFamily::clayton, rotation, theta).simulate(1000, false, { 1 });
+    const double tau = (rotation == 0) ? 0.5 : -0.5;
+    const auto c = tools_select::get_c1c2(u, tau, Eigen::VectorXd());
+    ASSERT_GT(std::fabs(c[0] - c[1]), 0.3);
+    EXPECT_EQ(candidates(u, controls), without_frank);
+  }
+
+  const Eigen::VectorXd rho = Eigen::VectorXd::Constant(1, 0.5);
+  const auto u =
+    Bicop(BicopFamily::gaussian, 0, rho).simulate(1000, false, { 1 });
+  const auto c = tools_select::get_c1c2(u, 0.5, Eigen::VectorXd());
+  ASSERT_LT(std::fabs(c[0] - c[1]), 0.3);
+  EXPECT_EQ(candidates(u, controls), with_frank);
+
+  controls.set_preselect_families(false);
+  const auto v =
+    Bicop(BicopFamily::clayton, 0, theta).simulate(1000, false, { 1 });
+  EXPECT_EQ(candidates(v, controls), with_frank);
 }
 }

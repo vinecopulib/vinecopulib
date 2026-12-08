@@ -20,6 +20,9 @@
   grids change in the last digits, and more only where a line of the grid has
   no observation that close: `nonparametric_mult` of 0.1 or less (#NNN)
 
+* Skip Kendall's tau and the tail statistics in `Bicop::select()` when no
+  candidate family uses them, as for `tll` and `indep` (#NNN)
+
 ### BUG FIXES
 
 * Selecting the truncation level or the threshold (`select_trunc_lvl`,

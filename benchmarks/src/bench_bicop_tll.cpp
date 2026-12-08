@@ -57,6 +57,27 @@ register_tll_fit_grid_size(const std::string& method, size_t m, size_t n)
                                });
 }
 
+//! Selection runs the candidate preprocessing on top of the fit, so the two
+//! are only comparable at the same `n`.
+void
+register_tll_select(const std::vector<BicopFamily>& family_set,
+                    const std::string& label,
+                    size_t n)
+{
+  auto data = std::make_shared<const Eigen::MatrixXd>(
+    bench::sim_data(BicopFamily::gaussian, 0, n));
+  FitControlsBicop controls(family_set);
+  benchmark::RegisterBenchmark(
+    ("tll/select/" + label + "/n=" + std::to_string(n)).c_str(),
+    [data, controls](benchmark::State& st) {
+      for (auto _ : st) {
+        Bicop bc;
+        bc.select(*data, controls);
+        benchmark::DoNotOptimize(bc);
+      }
+    });
+}
+
 void
 register_tll_eval(const std::string& method)
 {
@@ -159,6 +180,11 @@ struct Registrar
     // observation reaches does too
     register_tll_fit("constant", 100000);
     register_tll_fit("quadratic", 100000);
+    for (size_t n : { 1000, 100000 }) {
+      register_tll_select({ BicopFamily::tll }, "tll", n);
+      register_tll_select(
+        { BicopFamily::indep, BicopFamily::tll }, "indep+tll", n);
+    }
     // normalization is O(m^2) and n-independent while the fit is O(m^2 n),
     // so the smallest sample is where its share of the fit is largest
     register_tll_fit("constant", 200);
