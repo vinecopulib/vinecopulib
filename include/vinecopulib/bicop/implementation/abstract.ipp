@@ -224,7 +224,15 @@ AbstractBicop::hinv2(const Eigen::MatrixXd& u)
 inline double
 AbstractBicop::loglik(const Eigen::MatrixXd& u, const Eigen::VectorXd& weights)
 {
-  Eigen::MatrixXd log_pdf = this->pdf(u).array().log();
+  return loglik_from_pdf(this->pdf(u), weights);
+}
+
+//! the (weighted) log-likelihood of density values; NaN rows are skipped.
+inline double
+AbstractBicop::loglik_from_pdf(const Eigen::VectorXd& pdf,
+                               const Eigen::VectorXd& weights)
+{
+  Eigen::MatrixXd log_pdf = pdf.array().log();
   if (weights.size() > 0) {
     log_pdf = log_pdf.cwiseProduct(weights);
   }
@@ -264,16 +272,22 @@ AbstractBicop::hinv2_num(const Eigen::MatrixXd& u)
 inline Eigen::VectorXd
 AbstractBicop::pdf(const Eigen::MatrixXd& u, const Eigen::MatrixXd& parameters)
 {
-  Eigen::VectorXd pdf(u.rows());
-  if (var_types_ == std::vector<std::string>{ "c", "c" }) {
-    pdf = pdf_raw(u.leftCols(2), parameters);
-  } else if (var_types_ == std::vector<std::string>{ "d", "d" }) {
-    pdf = pdf_d_d(u, parameters);
-  } else {
-    pdf = pdf_c_d(u, parameters);
-  }
+  Eigen::VectorXd pdf = pdf_untrimmed(u, parameters);
   tools_eigen::trim(pdf, DBL_MIN, DBL_MAX);
   return pdf;
+}
+
+inline Eigen::VectorXd
+AbstractBicop::pdf_untrimmed(const Eigen::MatrixXd& u,
+                             const Eigen::MatrixXd& parameters)
+{
+  if (var_types_ == std::vector<std::string>{ "c", "c" }) {
+    return pdf_raw(u.leftCols(2), parameters);
+  }
+  if (var_types_ == std::vector<std::string>{ "d", "d" }) {
+    return pdf_d_d(u, parameters);
+  }
+  return pdf_c_d(u, parameters);
 }
 
 inline Eigen::VectorXd

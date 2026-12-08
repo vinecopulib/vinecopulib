@@ -195,6 +195,10 @@ struct Registrar
     register_select(
       10, "itau", FitControlsVinecop(bicop_families::itau, "itau"));
     register_select(5, "tll", FitControlsVinecop({ BicopFamily::tll }));
+    register_select(
+      5, "mle", FitControlsVinecop(bicop_families::parametric, "mle"));
+    register_select(
+      10, "mle", FitControlsVinecop(bicop_families::parametric, "mle"));
 
     for (size_t d : { size_t(5), size_t(10), size_t(20) }) {
       for (size_t n : { size_t(200), size_t(1000) })

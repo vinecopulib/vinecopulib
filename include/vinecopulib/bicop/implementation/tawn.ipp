@@ -24,8 +24,9 @@ inline double
 TawnBicop::pickands(const double& t,
                     const Eigen::Ref<const Eigen::VectorXd>& parameters)
 {
-  double psi1 = parameters(0);
-  double psi2 = parameters(1);
+  // psi_i = 0 is a 0/0 form; clamped off zero
+  double psi1 = std::fmax(parameters(0), 1e-10);
+  double psi2 = std::fmax(parameters(1), 1e-10);
   double theta = parameters(2);
 
   double temp = std::pow(psi2 * t, theta) + std::pow(psi1 * (1 - t), theta);
@@ -37,8 +38,9 @@ TawnBicop::pickands_derivative2(
   const double& t,
   const Eigen::Ref<const Eigen::VectorXd>& parameters)
 {
-  double psi1 = parameters(0);
-  double psi2 = parameters(1);
+  // psi_i = 0 is a 0/0 form; clamped off zero
+  double psi1 = std::fmax(parameters(0), 1e-10);
+  double psi2 = std::fmax(parameters(1), 1e-10);
   double theta = parameters(2);
 
   // With x = (psi2 t)^theta and y = (psi1 (1-t))^theta,
@@ -96,18 +98,22 @@ TawnBicop::hfunc2_deriv2_raw(const Eigen::MatrixXd& u,
   return leaf<Hfunc2>(u, parameters, deriv);
 }
 
-inline Eigen::VectorXd
+//! Three starting values: equal asymmetry weights (0.5, 0.5) with
+//! `theta = 1 + 6 |tau|`, as in VineCopula's `BiCopEst.R`, and the dependence
+//! on either side, with weights (0.9, 2 |tau|) or (2 |tau|, 0.9) and
+//! `theta = 2`, which roughly match Kendall's tau. A start that fits worse
+//! than independence can drift to a zero weight, where the likelihood is that
+//! of independence whatever the other parameters. Capping the weights at 0.9
+//! keeps these starts off the upper bound, which the optimizer leaves slowly.
+inline Eigen::MatrixXd
 TawnBicop::get_start_parameters(const double tau)
 {
-  // Initialize the power parameter from Kendall's tau as in VineCopula's
-  // `BiCopEst.R` (theta ~ 1 + 6 * |tau|); a fixed start left it far from the
-  // truth for strongly dependent data and stranded the optimizer. The two
-  // asymmetry weights start at a moderate interior value.
-  Eigen::VectorXd parameters(3);
-  parameters << 0.5, 0.5, 1.0 + 6.0 * std::fabs(tau);
-  parameters = parameters.cwiseMax(this->get_parameters_lower_bounds())
-                 .cwiseMin(this->get_parameters_upper_bounds());
-  return parameters;
+  const double t = std::fabs(tau);
+  const double psi = std::min(0.9, 2 * t);
+  Eigen::MatrixXd par(3, 3);
+  par << 0.5, 0.9, psi, 0.5, psi, 0.9, 1.0 + 6.0 * t, 2.0, 2.0;
+  return par.cwiseMax(parameters_lower_bounds_.replicate(1, 3))
+    .cwiseMin(parameters_upper_bounds_.replicate(1, 3));
 }
 
 inline Eigen::MatrixXd

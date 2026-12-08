@@ -4,9 +4,11 @@
 // the MIT license. For a copy, see the LICENSE file in the root directory of
 // vinecopulib or https://vinecopulib.github.io/vinecopulib/.
 
+#include <algorithm>
 #include <functional>
 #include <mutex>
 #include <vinecopulib/bicop/abstract.hpp>
+#include <vinecopulib/bicop/parametric.hpp>
 #include <vinecopulib/bicop/tools_select.hpp>
 #include <vinecopulib/misc/tools_batch.hpp>
 #include <vinecopulib/misc/tools_interface.hpp>
@@ -2170,6 +2172,12 @@ Bicop::fit(const Eigen::MatrixXd& u, const FitControlsBicop& controls)
 //!
 //! Incomplete observations (i.e., ones with a NaN value) are discarded.
 //!
+//! When the Tawn family is selected among other families, as with the default
+//! `family_set`, its first two parameters (the asymmetry weights) are
+//! restricted to [0.3, 1]. As either weight approaches zero, the Tawn copula
+//! approaches independence whatever its third parameter, and its likelihood
+//! can single out clusters of observations.
+//!
 //! @param u An \f$ n \times 2 \f$ matrix of observations for a continuous
 //!   model. For a model with \f$ k \f$ discrete variables, use an
 //!   \f$ n \times 4 \f$ matrix containing the values and their left-limits;
@@ -2200,6 +2208,11 @@ Bicop::select(const Eigen::MatrixXd& u, FitControlsBicop controls)
     for (auto& bc : bicops) {
       bc.set_var_types(var_types_);
     }
+    const auto families = get_candidate_families(controls);
+    const bool tawn_competes =
+      std::any_of(families.begin(), families.end(), [](BicopFamily f) {
+        return f != BicopFamily::tawn;
+      });
 
     // Estimate all models and select the best one using the
     // selection_criterion
@@ -2208,7 +2221,15 @@ Bicop::select(const Eigen::MatrixXd& u, FitControlsBicop controls)
     auto fit_and_compare = [&](Bicop cop) {
       tools_interface::check_user_interrupt();
       // Estimate the model
-      cop.fit(u_no_nan, controls);
+      if (tawn_competes && (cop.get_family() == BicopFamily::tawn)) {
+        std::static_pointer_cast<ParBicop>(cop.bicop_)
+          ->fit_above(cop.prep_for_abstract(u_no_nan),
+                      controls.get_parametric_method(),
+                      controls.get_weights(),
+                      Eigen::Vector3d(0.3, 0.3, 1.0));
+      } else {
+        cop.fit(u_no_nan, controls);
+      }
 
       // Compute the selection criterion
       double new_criterion;

@@ -8,6 +8,15 @@
   every fitted tree is checked, so selected levels change, and are 0 when no
   tree improves on independence (#809)
 
+* Parametric maximum-likelihood fits search the whole parameter range of the
+  family, with Brent's method for one parameter and a box-constrained
+  quasi-Newton method for more, and BB and Tawn fits start from values derived
+  from Kendall's tau. Fitted parameters and log-likelihoods change, and so can
+  the family and rotation `Bicop::select()` picks. Tawn fits are no longer
+  confined to [0.3, 1]² × [1.5, 7]; only when selection compares Tawn with
+  other families do its two asymmetry weights stay in [0.3, 1], since near zero
+  it approaches independence and overfits (#810, #811)
+
 ### BUG FIXES
 
 * Selecting the truncation level or the threshold (`select_trunc_lvl`,
@@ -53,6 +62,17 @@
   and paired the others with the first weights of the sample. Weighted
   selections can change (#812, #814)
 
+* Maximum-likelihood fits could stop far short of the maximum (by 55 log-
+  likelihood points in #810): one-parameter families were searched only where
+  Kendall's tau was within 0.1 (0.6 for discrete data) of the sample's, Tawn
+  within a fixed box, multi-parameter fits stalled next to a bound, and BB fits
+  started near independence whatever the data (#810, #811)
+
+* BB7 and BB8 fits are no worse than the Clayton and Joe fits they reduce to
+  on an edge of their parameter box, when those lie within their bounds; BB7
+  could stop at a second maximum, 47 log-likelihood points below Clayton
+  (#810, #811)
+
 ### BUILD SYSTEM AND DEPENDENCIES
 
 * The Clayton, Gumbel, Frank, Joe, Tawn, BB1, BB6, BB7 and BB8 families
@@ -61,6 +81,9 @@
   `misc/tools_autodiff.hpp` and `bicop/autodiff.hpp`). This replaces about
   20,000 lines of ported and generated derivative code, and the derivative
   generator in `tools/derivs` (#813, #815)
+
+* The internal header `misc/tools_transforms.hpp` is removed, and Boost's
+  `tools::minima` is no longer used (#811)
 
 ### DOCUMENTATION AND TOOLING
 
@@ -72,6 +95,11 @@
 * CI follows `ubuntu-latest` to Ubuntu 26.04 and GCC 15: clang-tidy stays at
   version 14 on an Ubuntu 24.04 runner, and the coverage build leaves test
   sources out while capturing, which lcov 2.4 requires (#809)
+
+* `mle_study` (in `benchmarks/`) checks maximum-likelihood fits against a
+  derivative-free reference search and audits densities and scores near the
+  parameter bounds; new benchmarks cover misspecified, discrete and weighted
+  fits and family selection (#811)
 
 ## vinecopulib 1.0.1 (October 5, 2026)
 

@@ -158,4 +158,28 @@ TEST(bicop_select, preselection_treats_a_single_observation_as_independent)
   EXPECT_DOUBLE_EQ(c[0], quadrant_correlation(u, Eigen::VectorXd(), upper));
   EXPECT_EQ(c[1], 0.0);
 }
+
+// Selecting among Tawn and other families keeps the Tawn asymmetry parameters
+// at 0.3 or above; selecting within the Tawn family alone does not.
+TEST(bicop_select, restricts_tawn_only_against_other_families)
+{
+  Eigen::VectorXd par(3);
+  par << 0.15, 1.0, 10.0;
+  auto u = Bicop(BicopFamily::tawn, 0, par).simulate(500, false, { 1 });
+  FitControlsBicop controls({ BicopFamily::tawn }, "mle");
+  controls.set_preselect_families(false);
+
+  Bicop alone(u, controls);
+  EXPECT_EQ(alone.get_family(), BicopFamily::tawn);
+  EXPECT_LT(alone.get_parameters()(0), 0.3);
+  EXPECT_GE(alone.get_loglik(), Bicop(BicopFamily::tawn, 0, par).loglik(u));
+
+  controls.set_family_set({ BicopFamily::tawn, BicopFamily::indep });
+  Bicop competing(u, controls);
+  ASSERT_EQ(competing.get_family(), BicopFamily::tawn);
+  EXPECT_GE(competing.get_parameters().topRows(2).minCoeff(), 0.3);
+  EXPECT_LT(competing.get_loglik(), alone.get_loglik());
+  EXPECT_EQ(competing.get_parameters_lower_bounds(),
+            alone.get_parameters_lower_bounds());
+}
 }

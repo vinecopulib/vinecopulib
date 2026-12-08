@@ -40,4 +40,18 @@ Bb1Bicop::tau_to_parameters(const double& tau)
 {
   return no_tau_to_parameters(tau);
 }
+
+//! A starting value on the level curve of Kendall's tau,
+//! `delta = 2 / ((1 - tau) (theta + 2))`, halfway between the Gumbel end
+//! (`theta = 0`) and the Clayton end (`delta = 1`).
+inline Eigen::MatrixXd
+Bb1Bicop::get_start_parameters(const double tau)
+{
+  const double t = std::fabs(tau);
+  const double theta = std::min(t / (1 - t), parameters_upper_bounds_(0));
+  Eigen::VectorXd par(2);
+  par << theta, 2 / ((1 - t) * (theta + 2));
+  return par.cwiseMax(parameters_lower_bounds_)
+    .cwiseMin(parameters_upper_bounds_);
+}
 }

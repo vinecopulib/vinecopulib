@@ -4,6 +4,7 @@
 // the MIT license. For a copy, see the LICENSE file in the root directory of
 // vinecopulib or https://vinecopulib.github.io/vinecopulib/.
 
+#include <vinecopulib/bicop/joe.hpp>
 #include <vinecopulib/misc/tools_integration.hpp>
 #include <vinecopulib/misc/tools_stl.hpp>
 
@@ -47,5 +48,22 @@ inline Eigen::MatrixXd
 Bb6Bicop::tau_to_parameters(const double& tau)
 {
   return no_tau_to_parameters(tau);
+}
+
+//! A starting value on the level curve of Kendall's tau,
+//! `tau = 1 - (1 - tau_Joe(theta)) / delta`: the Gumbel end (`theta = 1`), or
+//! where `delta` reaches its upper bound.
+inline Eigen::MatrixXd
+Bb6Bicop::get_start_parameters(const double tau)
+{
+  const double t = std::fabs(tau);
+  Eigen::VectorXd par(2);
+  par << 1.0, 1 / (1 - t);
+  if (par(1) > parameters_upper_bounds_(1)) {
+    par(1) = parameters_upper_bounds_(1);
+    par(0) = JoeBicop().tau_to_parameters(1 - par(1) * (1 - t))(0);
+  }
+  return par.cwiseMax(parameters_lower_bounds_)
+    .cwiseMin(parameters_upper_bounds_);
 }
 }

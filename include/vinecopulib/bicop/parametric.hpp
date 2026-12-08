@@ -18,6 +18,8 @@ namespace vinecopulib {
 //! always work with the Bicop interface.
 class ParBicop : public AbstractBicop
 {
+  friend class Bicop;
+
 protected:
   // Getters and setters
   Eigen::MatrixXd get_parameters() const override;
@@ -41,11 +43,27 @@ protected:
            size_t,
            const Eigen::VectorXd& weights) override;
 
+  // `fit()` over the parameters from `lower_bounds` up to the family's upper
+  // bounds
+  void fit_above(const Eigen::MatrixXd& data,
+                 const std::string& method,
+                 const Eigen::VectorXd& weights,
+                 const Eigen::MatrixXd& lower_bounds);
+
   double get_npars() const override;
 
   void set_npars(const double& npars) override;
 
-  virtual Eigen::VectorXd get_start_parameters(const double tau) = 0;
+  // candidate starting values (one per column); the fit starts from the one
+  // with the highest likelihood
+  virtual Eigen::MatrixXd get_start_parameters(const double tau) = 0;
+
+  // one-parameter families the family reduces to on an edge of its parameter
+  // box, each with the parameters where the two coincide (the NaN coordinate
+  // takes the nested family's parameter); a fit is at least as good as the
+  // nested families' fits
+  virtual std::vector<std::pair<BicopFamily, Eigen::VectorXd>>
+  get_nested_families() const;
 
   // fallback derivative leaves: central finite differences of the value
   // leaves, so that every parametric family supports the derivative
@@ -82,21 +100,14 @@ private:
     const Eigen::MatrixXd& parameters,
     int comp);
 
-  // central finite differences of a scalar objective `f` w.r.t. each
-  // optimization variable, used as the gradient fallback when no analytic
-  // score is available (e.g. discrete data). Steps are clipped to `[lb, ub]`.
-  Eigen::VectorXd fd_grad(
-    const std::function<double(const Eigen::VectorXd&)>& f,
-    const Eigen::VectorXd& x,
-    const Eigen::VectorXd& lb,
-    const Eigen::VectorXd& ub);
+  double fd_partial(const std::function<double(const Eigen::VectorXd&)>& f,
+                    const Eigen::VectorXd& x,
+                    double f0,
+                    Eigen::Index k,
+                    const Eigen::VectorXd& lb,
+                    const Eigen::VectorXd& ub);
 
   double winsorize_tau(double tau) const;
-
-  void adjust_parameters_bounds(Eigen::MatrixXd& lb,
-                                Eigen::MatrixXd& ub,
-                                const double& tau,
-                                const std::string& method);
 
   void check_parameters(const Eigen::MatrixXd& parameters);
 

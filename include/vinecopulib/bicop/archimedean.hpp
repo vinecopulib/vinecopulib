@@ -40,8 +40,6 @@ private:
   Eigen::VectorXd hfunc2_deriv2_raw(const Eigen::MatrixXd& u,
                                     const Eigen::MatrixXd& parameters,
                                     const std::string& deriv) override;
-
-  Eigen::VectorXd get_start_parameters(const double tau) override;
 };
 }
 
