@@ -10,7 +10,6 @@
 #include <limits>
 #include <memory>
 #include <numeric>
-#include <unsupported/Eigen/FFT>
 #include <vinecopulib/misc/tools_stats_ghalton.hpp>
 #include <vinecopulib/misc/tools_stats_sobol.hpp>
 #include <vinecopulib/misc/tools_stl.hpp>
@@ -431,73 +430,75 @@ find_latent_sample(const Eigen::MatrixXd& u, double b, size_t niter)
   return latent;
 }
 
-// Utility function to compute the next power of 2.
-inline size_t
-next_power_of_two(size_t n)
-{
-  size_t power = 1;
-  while (power < n) {
-    power *= 2;
-  }
-  return power;
-}
-
-//! reusable state for the FFT window smoother: the plan, the window
-//! transform, and the scratch buffers only depend on (fftSize, wl), which is
-//! constant across all `win` calls of one `ace` run
+//! buffers of the window smoother, which `ace` runs many times on sequences
+//! of one length
 struct SmoothingWorkspace
 {
-  Eigen::FFT<double> fft;
-  Eigen::VectorXd xx;
-  Eigen::VectorXcd win_fft, tmp1, tmp2;
-  size_t fft_size{ 0 };
-  size_t wl{ 0 };
+  Eigen::VectorXd sorted, cum, smooth;
 };
 
-//! window smoother
-inline Eigen::VectorXd
-win(const Eigen::VectorXd& x, size_t wl, SmoothingWorkspace& ws)
+//! @brief Centered moving average over `2 * wl + 1` points.
+//!
+//! A window reaching past either end sums the points it covers; the first and
+//! last `wl` positions then take the value of the nearest position that is
+//! `wl` away from its end.
+//!
+//! @param ws Workspace; smooths `ws.sorted` into `ws.smooth`.
+//! @param wl Half-width of the window.
+inline void
+win(SmoothingWorkspace& ws, size_t wl)
 {
-  size_t n = x.size();
-  // pad length to powers of 2 to force FFT to use its fastest algorithm
-  size_t fftSize = next_power_of_two(n + 2 * wl);
+  const Eigen::Index n = ws.sorted.size();
+  const auto half = static_cast<Eigen::Index>(wl);
 
-  if ((ws.fft_size != fftSize) || (ws.wl != wl)) {
-    // the conjugated window transform is constant; compute it once
-    Eigen::VectorXd yy = Eigen::VectorXd::Zero(fftSize);
-    yy.head(2 * wl + 1) = Eigen::VectorXd::Ones(2 * wl + 1);
-    Eigen::VectorXcd tmp = ws.fft.fwd(yy);
-    ws.win_fft = tmp.conjugate();
-    ws.xx = Eigen::VectorXd::Zero(fftSize);
-    ws.fft_size = fftSize;
-    ws.wl = wl;
+  // running sums, each with the rounding error of its additions carried along
+  // (Knuth's two-sum): a window sum is the difference of two of them, so each
+  // has to be accurate to its own last digit
+  ws.cum.resize(n + 1);
+  ws.cum(0) = 0.0;
+  double sum = 0.0;
+  double lost = 0.0;
+  for (Eigen::Index i = 0; i < n; ++i) {
+    const double xi = ws.sorted(i);
+    const double next = sum + xi;
+    const double shift = next - sum;
+    lost += (sum - (next - shift)) + (xi - shift);
+    sum = next;
+    ws.cum(i + 1) = sum + lost;
   }
 
-  ws.xx.setZero();
-  ws.xx.segment(2 * wl, n) = x;
-  ws.fft.fwd(ws.tmp1, ws.xx);
-  ws.tmp1 = ws.tmp1.cwiseProduct(ws.win_fft);
-  ws.fft.inv(ws.tmp2, ws.tmp1);
-
-  Eigen::VectorXd result = ws.tmp2.real().segment(wl, n);
-  result /= 2.0 * static_cast<double>(wl) + 1.0;
-  result.head(wl).setConstant(result(wl));
-  result.tail(wl).setConstant(result(n - wl - 1));
-
-  return result;
+  ws.smooth.resize(n);
+  const double width = 2.0 * static_cast<double>(wl) + 1.0;
+  for (Eigen::Index j = 0; j < n; ++j) {
+    const Eigen::Index lower = std::max<Eigen::Index>(j - half, 0);
+    const Eigen::Index upper = std::min<Eigen::Index>(j + half + 1, n);
+    ws.smooth(j) = (ws.cum(upper) - ws.cum(lower)) / width;
+  }
+  if (half < n) {
+    ws.smooth.head(half).setConstant(ws.smooth(half));
+    ws.smooth.tail(half).setConstant(ws.smooth(n - half - 1));
+  }
 }
 
 //! helper routine for ace (In R, this would be win(x[ind], wl)[ranks])
-inline Eigen::VectorXd
-cef(const Eigen::VectorXd& x,
-    const Eigen::Matrix<size_t, Eigen::Dynamic, 1>& ind,
-    const Eigen::Matrix<size_t, Eigen::Dynamic, 1>& ranks,
+template<typename Derived>
+inline void
+cef(const Eigen::MatrixBase<Derived>& x,
+    const Eigen::Ref<const Eigen::Matrix<size_t, Eigen::Dynamic, 1>>& ind,
+    const Eigen::Ref<const Eigen::Matrix<size_t, Eigen::Dynamic, 1>>& ranks,
     size_t wl,
-    SmoothingWorkspace& ws)
+    SmoothingWorkspace& ws,
+    Eigen::Ref<Eigen::VectorXd> out)
 {
-  Eigen::VectorXd cey = x(ind);
-  cey = win(cey, wl, ws);
-  return cey(ranks);
+  const Eigen::Index n = ind.size();
+  ws.sorted.resize(n);
+  for (Eigen::Index j = 0; j < n; ++j) {
+    ws.sorted(j) = x.coeff(static_cast<Eigen::Index>(ind(j)));
+  }
+  win(ws, wl);
+  for (Eigen::Index i = 0; i < n; ++i) {
+    out(i) = ws.smooth(static_cast<Eigen::Index>(ranks(i)));
+  }
 }
 
 //! alternating conditional expectation algorithm
@@ -569,8 +570,12 @@ ace(const Eigen::MatrixXd& data,                        // data
     // inner loop (expectation of the second variable given the first)
     while (inner_iter <= inner_iter_max && inner_abs_err > inner_abs_tol) {
       // conditional expectation
-      phi.col(1) =
-        cef(phi.col(0).cwiseProduct(w), ind.col(1), ranks.col(1), wl, ws);
+      cef(phi.col(0).cwiseProduct(w),
+          ind.col(1),
+          ranks.col(1),
+          wl,
+          ws,
+          phi.col(1));
 
       // center and standardize
       double m1 = phi.col(1).sum() / n_dbl;
@@ -587,8 +592,8 @@ ace(const Eigen::MatrixXd& data,                        // data
     }
 
     // conditional expectation
-    phi.col(0) =
-      cef(phi.col(1).cwiseProduct(w), ind.col(0), ranks.col(0), wl, ws);
+    cef(
+      phi.col(1).cwiseProduct(w), ind.col(0), ranks.col(0), wl, ws, phi.col(0));
 
     // center and standardize
     double m0 = phi.col(0).sum() / n_dbl;

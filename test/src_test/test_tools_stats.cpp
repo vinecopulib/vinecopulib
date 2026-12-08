@@ -7,6 +7,9 @@
 #include "include/test_utils.hpp"
 #include "gtest/gtest.h"
 #include <algorithm>
+#include <cmath>
+#include <numeric>
+#include <vector>
 #include <vinecopulib.hpp>
 
 namespace test_tools_stats {
@@ -104,6 +107,148 @@ TEST(test_tools_stats, mcor_works)
   weights.block(5000, 0, 5000, 1) = Eigen::VectorXd::Zero(5000);
   a2 = tools_stats::pairwise_mcor(Z, weights);
   ASSERT_TRUE(std::fabs(a1 - a2) < 0.05);
+}
+
+namespace {
+
+//! `tools_stats::pairwise_mcor()` restated, with every window mean summed
+//! term by term in `long double` (`running = false`) or taken from running
+//! sums in `long double` (`running = true`).
+double
+mcor_reference(Eigen::MatrixXd x, const Eigen::VectorXd& weights, bool running)
+{
+  using ld = long double;
+  if (tools_stats::swaps_pair(x)) {
+    x.col(0).swap(x.col(1));
+  }
+  const auto n = static_cast<size_t>(x.rows());
+  const auto nd = static_cast<double>(n);
+  const auto wl = static_cast<size_t>(std::ceil(nd / 5));
+  Eigen::VectorXd w = Eigen::VectorXd::Ones(x.rows());
+  if (weights.size() > 0) {
+    w = weights;
+  }
+
+  // position in sorted order -> observation, and observation -> rank
+  std::vector<std::vector<size_t>> ind(2, std::vector<size_t>(n));
+  std::vector<std::vector<size_t>> ranks(2, std::vector<size_t>(n));
+  Eigen::MatrixXd phi(x.rows(), 2);
+  for (size_t c = 0; c < 2; ++c) {
+    std::iota(ind[c].begin(), ind[c].end(), 0);
+    std::stable_sort(ind[c].begin(), ind[c].end(), [&](size_t i, size_t j) {
+      return x(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(c)) <
+             x(static_cast<Eigen::Index>(j), static_cast<Eigen::Index>(c));
+    });
+    for (size_t j = 0; j < n; ++j) {
+      ranks[c][ind[c][j]] = j;
+    }
+    for (size_t i = 0; i < n; ++i) {
+      phi(static_cast<Eigen::Index>(i), static_cast<Eigen::Index>(c)) =
+        static_cast<double>(ranks[c][i]);
+    }
+  }
+  phi.array() -= (nd - 1.0) / 2.0 - 1.0;
+  phi /= std::sqrt(nd * (nd - 1.0) / 12.0);
+  if (weights.size() > 0) {
+    phi.col(0) = phi.col(0).cwiseProduct(w);
+    phi.col(1) = phi.col(1).cwiseProduct(w);
+  }
+
+  // phi.col(to) = the smoothed, standardized phi.col(from)
+  auto update = [&](Eigen::Index from, Eigen::Index to) {
+    const auto& order = ind[static_cast<size_t>(to)];
+    std::vector<ld> sorted(n);
+    for (size_t j = 0; j < n; ++j) {
+      const auto i = static_cast<Eigen::Index>(order[j]);
+      sorted[j] = static_cast<ld>(phi(i, from) * w(i));
+    }
+    std::vector<ld> cum(n + 1, 0.0L);
+    for (size_t j = 0; j < n; ++j) {
+      cum[j + 1] = cum[j] + sorted[j];
+    }
+    std::vector<double> smooth(n);
+    for (size_t j = 0; j < n; ++j) {
+      const size_t lower = (j > wl) ? (j - wl) : 0;
+      const size_t upper = std::min(n, j + wl + 1);
+      ld sum = 0.0L;
+      if (running) {
+        sum = cum[upper] - cum[lower];
+      } else {
+        for (size_t k = lower; k < upper; ++k) {
+          sum += sorted[k];
+        }
+      }
+      smooth[j] =
+        static_cast<double>(sum / (2.0L * static_cast<ld>(wl) + 1.0L));
+    }
+    for (size_t j = 0; j < wl; ++j) {
+      smooth[j] = smooth[wl];
+    }
+    for (size_t j = n - wl; j < n; ++j) {
+      smooth[j] = smooth[n - wl - 1];
+    }
+    for (size_t i = 0; i < n; ++i) {
+      phi(static_cast<Eigen::Index>(i), to) =
+        smooth[ranks[static_cast<size_t>(to)][i]];
+    }
+    phi.col(to).array() -= phi.col(to).sum() / nd;
+    phi.col(to) /= std::sqrt(phi.col(to).cwiseAbs2().sum() / (nd - 1));
+  };
+  auto gap = [&]() { return (phi.col(1) - phi.col(0)).cwiseAbs2().sum() / nd; };
+
+  double outer_eps = 1.0;
+  double outer_err = 1.0;
+  for (int outer = 0; outer < 100 && outer_err > 2e-15; ++outer) {
+    double inner_eps = 1.0;
+    double inner_err = 1.0;
+    for (int inner = 0; inner < 10 && inner_err > 1e-4; ++inner) {
+      update(0, 1);
+      inner_err = std::fabs(inner_eps - gap());
+      inner_eps = gap();
+    }
+    update(1, 0);
+    outer_err = std::fabs(outer_eps - gap());
+    outer_eps = gap();
+  }
+  return wdm::wdm(phi, "cor", weights)(0, 1);
+}
+
+} // namespace
+
+// the window means of the smoother are the sums of the points they cover
+TEST(test_tools_stats, mcor_smooths_by_centered_moving_averages)
+{
+  const Eigen::MatrixXd par = Eigen::MatrixXd::Constant(1, 1, 0.7);
+  const Bicop gaussian(BicopFamily::gaussian, 0, par);
+  const Bicop clayton(BicopFamily::clayton, 0, 4.0 * par);
+  for (size_t n : { 11, 12, 50, 500 }) {
+    for (const auto& cop : { gaussian, clayton }) {
+      const Eigen::MatrixXd x =
+        tools_stats::qnorm(cop.simulate(n, false, { 9 }));
+      const Eigen::VectorXd weights =
+        0.5 + tools_stats::simulate_uniform(n, 1, false, { 4 }).array();
+      EXPECT_NEAR(tools_stats::pairwise_mcor(x),
+                  mcor_reference(x, Eigen::VectorXd(), false),
+                  1e-12)
+        << cop.get_family_name() << ", n = " << n;
+      EXPECT_NEAR(tools_stats::pairwise_mcor(x, weights),
+                  mcor_reference(x, weights, false),
+                  1e-12)
+        << cop.get_family_name() << ", weighted, n = " << n;
+    }
+  }
+}
+
+// and they stay accurate when the running sums behind them are long
+TEST(test_tools_stats, mcor_smoother_is_accurate_in_large_samples)
+{
+  const Bicop cop(
+    BicopFamily::clayton, 0, Eigen::MatrixXd::Constant(1, 1, 3.0));
+  const Eigen::MatrixXd x =
+    tools_stats::qnorm(cop.simulate(20000, false, { 9 }));
+  EXPECT_NEAR(tools_stats::pairwise_mcor(x),
+              mcor_reference(x, Eigen::VectorXd(), true),
+              1e-12);
 }
 
 TEST(test_tools_stats, cxi_works)

@@ -8,6 +8,12 @@
   every fitted tree is checked, so selected levels change, and are 0 when no
   tree improves on independence (#809)
 
+### PERFORMANCE
+
+* Smooth in linear time in `tools_stats::pairwise_mcor()`, which sets the
+  bandwidth of `tll`: running sums replace the two Fourier transforms of each
+  smoothing step. Values change in the last digits (#NNN)
+
 ### BUG FIXES
 
 * Selecting the truncation level or the threshold (`select_trunc_lvl`,
