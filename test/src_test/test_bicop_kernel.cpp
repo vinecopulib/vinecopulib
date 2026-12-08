@@ -9,6 +9,7 @@
 #include "include/test_utils.hpp"
 #include <cmath>
 #include <limits>
+#include <tuple>
 #include <vinecopulib/bicop/tll.hpp>
 
 namespace test_bicop_kernel {
@@ -576,6 +577,71 @@ brute_force_local_likelihood(const Eigen::Vector2d& x,
   return { std::exp(a(0)), kernel0 / n * M.inverse()(0, 0) };
 }
 
+// The closed forms of the local likelihood estimate and of its influence at
+// one point, written from the formulas: kernel sums over the observations in
+// the coordinates whitened by the bandwidth. With a finite `reach`, only the
+// observations within that many bandwidths in both coordinates enter, and
+// `status` says whether any does (1), none does (0), or one sits so close to
+// the edge of the window that rounding decides (-1).
+std::pair<double, double>
+closed_form_local_likelihood(
+  const Eigen::Vector2d& x,
+  const Eigen::MatrixXd& data,
+  const Eigen::Matrix2d& B,
+  const std::string& method,
+  const Eigen::VectorXd& weights,
+  double reach = std::numeric_limits<double>::infinity(),
+  int* status = nullptr)
+{
+  const double two_pi = 2.0 * 3.14159265358979323846;
+  const double kernel0 = 1.0 / (two_pi * std::sqrt(B.determinant()));
+  const Eigen::Matrix2d L = B.llt().matrixL();
+  const auto n = static_cast<double>(data.rows());
+
+  // whitened differences and their kernel weights
+  Eigen::MatrixXd v(data.rows(), 2);
+  Eigen::VectorXd kernel(data.rows());
+  Eigen::VectorXd w = Eigen::VectorXd::Ones(data.rows());
+  if (weights.size() > 0) {
+    w = weights;
+  }
+  int reached = 0;
+  for (Eigen::Index i = 0; i < data.rows(); ++i) {
+    const Eigen::Vector2d t = data.row(i).transpose() - x;
+    v.row(i) = L.triangularView<Eigen::Lower>().solve(t).transpose();
+    const double farthest = v.row(i).cwiseAbs().maxCoeff();
+    if (std::fabs(farthest - reach) < 1e-6) {
+      reached = -1;
+    }
+    const bool inside = farthest <= reach;
+    kernel(i) = inside ? std::exp(-0.5 * v.row(i).squaredNorm()) : 0.0;
+    if (inside && reached == 0) {
+      reached = 1;
+    }
+  }
+  if (status != nullptr) {
+    *status = reached;
+  }
+  const Eigen::VectorXd wk = w.cwiseProduct(kernel);
+  const double f = kernel0 * wk.sum() / n;
+  const Eigen::Vector2d mu = v.transpose() * wk / wk.sum();
+  const double influence = kernel0 / (n * f) * (wk.sum() / kernel.sum());
+  if (method == "constant") {
+    return { f, influence };
+  }
+  if (method == "linear") {
+    return { f * std::exp(-0.5 * mu.squaredNorm()),
+             influence * (1.0 + mu.squaredNorm()) };
+  }
+  Eigen::MatrixXd centered = v;
+  centered.rowwise() -= mu.transpose();
+  const Eigen::Matrix2d S =
+    centered.transpose() * wk.asDiagonal() * centered / wk.sum();
+  return { f * std::exp(-0.5 * mu.dot(S.inverse() * mu)) /
+             std::sqrt(S.determinant()),
+           std::numeric_limits<double>::quiet_NaN() };
+}
+
 } // namespace
 
 TEST(test_bicop_kernel, local_likelihood_maximizes_the_local_likelihood)
@@ -587,28 +653,164 @@ TEST(test_bicop_kernel, local_likelihood_maximizes_the_local_likelihood)
     tools_stats::qnorm(bc.simulate(200, false, { 3 }));
   Eigen::Matrix2d B;
   B << 0.3, 0.18, 0.18, 0.3;
-  Eigen::MatrixXd x(4, 2);
-  x << 0.4, -0.2, 0.0, 0.0, 1.5, 1.2, -1.0, 1.0;
+  const Eigen::VectorXd nodes = Eigen::VectorXd::LinSpaced(7, -1.5, 1.5);
+  const Eigen::Index m = nodes.size();
+  // pairs of nodes, by their indices
+  Eigen::Matrix<Eigen::Index, 4, 2> pairs;
+  pairs << 4, 2, 3, 3, 6, 5, 1, 5;
   const Eigen::VectorXd weights =
     1.0 + tools_stats::simulate_uniform(200, 1, false, { 4 }).array();
 
   TllLocalLikelihood tll;
   for (const std::string method : { "constant", "linear", "quadratic" }) {
     const Eigen::MatrixXd fit =
-      tll.fit_local_likelihood(x, data, B, method, Eigen::VectorXd());
+      tll.fit_local_likelihood(nodes, data, B, method, Eigen::VectorXd());
     const Eigen::MatrixXd weighted =
-      tll.fit_local_likelihood(x, data, B, method, weights);
-    for (Eigen::Index k = 0; k < x.rows(); ++k) {
-      const auto [estimate, influence] = brute_force_local_likelihood(
-        x.row(k).transpose(), data, B, method, Eigen::VectorXd());
-      EXPECT_NEAR(fit(k, 0) / estimate, 1.0, 1e-9) << method << " " << k;
-      EXPECT_NEAR(fit(k, 1) / influence, 1.0, 1e-9) << method << " " << k;
+      tll.fit_local_likelihood(nodes, data, B, method, weights);
+    ASSERT_EQ(fit.rows(), m * m);
+    for (Eigen::Index p = 0; p < pairs.rows(); ++p) {
+      const Eigen::Index k = pairs(p, 0) * m + pairs(p, 1);
+      const Eigen::Vector2d x(nodes(pairs(p, 0)), nodes(pairs(p, 1)));
+      const auto [estimate, influence] =
+        brute_force_local_likelihood(x, data, B, method, Eigen::VectorXd());
+      EXPECT_NEAR(fit(k, 0) / estimate, 1.0, 1e-9) << method << " " << p;
+      EXPECT_NEAR(fit(k, 1) / influence, 1.0, 1e-9) << method << " " << p;
       const double weighted_estimate =
-        brute_force_local_likelihood(
-          x.row(k).transpose(), data, B, method, weights)
-          .first;
+        brute_force_local_likelihood(x, data, B, method, weights).first;
       EXPECT_NEAR(weighted(k, 0) / weighted_estimate, 1.0, 1e-9)
-        << method << " " << k;
+        << method << " " << p;
+    }
+  }
+}
+
+// An observation enters the sums of the nodes within ten bandwidths of it in
+// both whitened coordinates, and the kernel along a row of nodes comes from a
+// recurrence. At every node, down to the faintest, the estimate has to be the
+// one that the closed forms give with the same observations; and wherever it
+// has mass, the one they give with all of them.
+TEST(test_bicop_kernel, local_likelihood_window_keeps_the_sums)
+{
+  auto bc =
+    Bicop(BicopFamily::gaussian, 0, Eigen::MatrixXd::Constant(1, 1, 0.8));
+  const Eigen::MatrixXd data =
+    tools_stats::qnorm(bc.simulate(400, false, { 3 }));
+  const Eigen::VectorXd weights =
+    0.5 + tools_stats::simulate_uniform(400, 1, false, { 4 }).array();
+  const Eigen::VectorXd nodes = Eigen::VectorXd::LinSpaced(30, -3.25, 3.25);
+  const Eigen::Index m = nodes.size();
+  const double reach = 10.0;
+
+  TllLocalLikelihood tll;
+  // from a kernel that spans the grid to one that falls by `exp(-400)` from a
+  // node to the next
+  for (double scale : { 0.5, 0.05, 0.004, 0.001, 0.00015 }) {
+    Eigen::Matrix2d B;
+    B << 1.0, 0.8, 0.8, 1.0;
+    B *= scale;
+    for (const std::string method : { "constant", "linear", "quadratic" }) {
+      for (const auto& w : { Eigen::VectorXd(), weights }) {
+        const Eigen::MatrixXd fit =
+          tll.fit_local_likelihood(nodes, data, B, method, w);
+        Eigen::MatrixXd windowed(m * m, 2);
+        Eigen::VectorXd full(m * m);
+        Eigen::VectorXi status(m * m);
+        for (Eigen::Index a = 0; a < m; ++a) {
+          for (Eigen::Index b = 0; b < m; ++b) {
+            const Eigen::Vector2d x(nodes(a), nodes(b));
+            const Eigen::Index k = a * m + b;
+            std::tie(windowed(k, 0), windowed(k, 1)) =
+              closed_form_local_likelihood(
+                x, data, B, method, w, reach, &status(k));
+            full(k) = closed_form_local_likelihood(x, data, B, method, w).first;
+          }
+        }
+        const double largest = full.maxCoeff();
+        Eigen::Index compared = 0;
+        Eigen::Index faint = 0;
+        Eigen::Index out_of_reach = 0;
+        for (Eigen::Index k = 0; k < m * m; ++k) {
+          const std::string where = method + ", node " + std::to_string(k) +
+                                    ", scale " + std::to_string(scale);
+          if (status(k) == 0) {
+            ++out_of_reach;
+            EXPECT_EQ(fit(k, 0), 0.0) << where;
+            EXPECT_EQ(fit(k, 1), std::numeric_limits<double>::infinity())
+              << where;
+            continue;
+          }
+          const bool has_mass = full(k) > 1e-6 * largest;
+          if (has_mass) {
+            EXPECT_NEAR(fit(k, 0) / full(k), 1.0, 1e-9) << where;
+          }
+          // the quadratic fit is only well conditioned where it has mass
+          if (status(k) == 1 && (method != "quadratic" || has_mass)) {
+            ++compared;
+            faint += (windowed(k, 0) < 1e-20 * largest);
+            EXPECT_NEAR(fit(k, 0) / windowed(k, 0), 1.0, 1e-9) << where;
+            if (method != "quadratic") {
+              EXPECT_NEAR(fit(k, 1) / windowed(k, 1), 1.0, 1e-9) << where;
+            }
+          }
+        }
+        // every kind of node occurs, or the test checks nothing
+        if (method != "quadratic") {
+          EXPECT_GT(compared, 100) << method << ", scale " << scale;
+        } else if (scale > 0.01) {
+          EXPECT_GT(compared, 20) << method << ", scale " << scale;
+        }
+        if (scale < 0.01) {
+          EXPECT_GT(out_of_reach, 100) << method << ", scale " << scale;
+          if (method == "constant") {
+            EXPECT_GT(faint, 20) << method << ", scale " << scale;
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST(test_bicop_kernel, local_likelihood_needs_equally_spaced_nodes)
+{
+  const Eigen::MatrixXd data =
+    tools_stats::qnorm(tools_stats::simulate_uniform(50, 2, false, { 3 }));
+  const Eigen::Matrix2d B = 0.1 * Eigen::Matrix2d::Identity();
+  Eigen::VectorXd nodes = Eigen::VectorXd::LinSpaced(10, -3.0, 3.0);
+
+  TllLocalLikelihood tll;
+  EXPECT_NO_THROW(
+    tll.fit_local_likelihood(nodes, data, B, "constant", Eigen::VectorXd()));
+  nodes(4) += 0.01;
+  EXPECT_ANY_THROW(
+    tll.fit_local_likelihood(nodes, data, B, "constant", Eigen::VectorXd()));
+  EXPECT_ANY_THROW(tll.fit_local_likelihood(
+    nodes.reverse(), data, B, "constant", Eigen::VectorXd()));
+}
+
+// With a bandwidth far below the node spacing, most nodes have no observation
+// within reach. The fit has to stay a density with a finite number of
+// parameters all the same.
+TEST(test_bicop_kernel, fit_survives_a_bandwidth_below_the_node_spacing)
+{
+  auto bc =
+    Bicop(BicopFamily::gaussian, 0, Eigen::MatrixXd::Constant(1, 1, 0.7));
+  const Eigen::MatrixXd data = bc.simulate(300, false, { 5 });
+  const Eigen::VectorXd weights =
+    0.5 + tools_stats::simulate_uniform(300, 1, false, { 4 }).array();
+  for (const std::string method : { "constant", "linear", "quadratic" }) {
+    for (const auto& w : { Eigen::VectorXd(), weights }) {
+      for (double mult : { 0.02, 0.002 }) {
+        FitControlsBicop controls({ BicopFamily::tll });
+        controls.set_nonparametric_method(method);
+        controls.set_nonparametric_mult(mult);
+        controls.set_weights(w);
+        Bicop tll(BicopFamily::tll);
+        tll.fit(data, controls);
+        EXPECT_TRUE((std::isfinite)(tll.get_npars())) << method;
+        EXPECT_TRUE((std::isfinite)(tll.get_loglik())) << method;
+        EXPECT_TRUE(tll.get_parameters().allFinite()) << method;
+        EXPECT_GE(tll.get_parameters().minCoeff(), 0.0) << method;
+        EXPECT_TRUE(tll.pdf(data).allFinite()) << method;
+      }
     }
   }
 }
@@ -626,17 +828,16 @@ TEST(test_bicop_kernel, quadratic_influence_is_at_least_the_constant_one)
     tools_stats::to_pseudo_obs(bc.simulate(1000, false, { 7 })));
   Eigen::Matrix2d B;
   B << 0.09, -0.083, -0.083, 0.09;
-  const Eigen::MatrixXd x =
-    tools_eigen::expand_grid(Eigen::VectorXd::LinSpaced(30, -3.25, 3.25));
+  const Eigen::VectorXd nodes = Eigen::VectorXd::LinSpaced(30, -3.25, 3.25);
 
   TllLocalLikelihood tll;
   const Eigen::MatrixXd constant =
-    tll.fit_local_likelihood(x, data, B, "constant", Eigen::VectorXd());
+    tll.fit_local_likelihood(nodes, data, B, "constant", Eigen::VectorXd());
   const Eigen::MatrixXd quadratic =
-    tll.fit_local_likelihood(x, data, B, "quadratic", Eigen::VectorXd());
+    tll.fit_local_likelihood(nodes, data, B, "quadratic", Eigen::VectorXd());
   size_t finite = 0;
   size_t sparse = 0;
-  for (Eigen::Index k = 0; k < x.rows(); ++k) {
+  for (Eigen::Index k = 0; k < quadratic.rows(); ++k) {
     EXPECT_GE(quadratic(k, 1), constant(k, 1) * (1.0 - 1e-12)) << "node " << k;
     finite += (std::isfinite)(quadratic(k, 1));
     sparse += (constant(k, 1) > 1e6);
@@ -650,8 +851,7 @@ TEST(test_bicop_kernel,
 {
   Eigen::Matrix2d B;
   B << 0.3, 0.18, 0.18, 0.3;
-  const Eigen::MatrixXd x =
-    tools_eigen::expand_grid(Eigen::VectorXd::LinSpaced(7, -1.5, 1.5));
+  const Eigen::VectorXd nodes = Eigen::VectorXd::LinSpaced(7, -1.5, 1.5);
 
   // one observation, two, and three or forty on a line
   TllLocalLikelihood tll;
@@ -662,8 +862,8 @@ TEST(test_bicop_kernel,
       data.row(i) << -0.9 + 1.7 * t, 0.35 - 1.3 * t;
     }
     const Eigen::MatrixXd fit =
-      tll.fit_local_likelihood(x, data, B, "quadratic", Eigen::VectorXd());
-    for (Eigen::Index k = 0; k < x.rows(); ++k) {
+      tll.fit_local_likelihood(nodes, data, B, "quadratic", Eigen::VectorXd());
+    for (Eigen::Index k = 0; k < fit.rows(); ++k) {
       EXPECT_EQ(fit(k, 1), std::numeric_limits<double>::infinity())
         << count << " observations, node " << k;
     }

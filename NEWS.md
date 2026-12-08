@@ -14,6 +14,12 @@
   bandwidth of `tll`: running sums replace the two Fourier transforms of each
   smoothing step. Values change in the last digits (#NNN)
 
+* Speed up `tll` fits: the kernel along a row of the grid comes from a
+  recurrence that costs two exponentials per observation, and an observation
+  only enters the sums of the grid points within ten bandwidths of it. Fitted
+  grids change in the last digits, and more only where a line of the grid has
+  no observation that close: `nonparametric_mult` of 0.1 or less (#NNN)
+
 ### BUG FIXES
 
 * Selecting the truncation level or the threshold (`select_trunc_lvl`,

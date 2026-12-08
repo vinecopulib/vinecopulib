@@ -24,15 +24,13 @@ public:
   TllBicop();
 
 protected:
-  Eigen::MatrixXd fit_local_likelihood(const Eigen::MatrixXd& x,
+  Eigen::MatrixXd fit_local_likelihood(const Eigen::VectorXd& nodes,
                                        const Eigen::MatrixXd& x_data,
                                        const Eigen::Matrix2d& B,
                                        const std::string& method,
                                        const Eigen::VectorXd& weights);
 
 private:
-  static Eigen::VectorXd gaussian_kernel_2d(const Eigen::MatrixXd& x);
-
   static Eigen::VectorXd multiplicity(const Eigen::MatrixXd& x, double scale);
 
   Eigen::Matrix2d select_bandwidth(const Eigen::MatrixXd& x,

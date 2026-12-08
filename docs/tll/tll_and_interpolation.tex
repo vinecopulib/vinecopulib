@@ -125,6 +125,29 @@ a closed form is not finite, the estimate is set to $0$. The code evaluates
 these forms after whitening the data by the Cholesky factor of $B$, in which
 the bandwidth is the identity.
 
+\subsection{Evaluation on the grid}
+\label{sec:window}
+
+The estimate is only needed at the nodes of the grid
+(Section~\ref{sec:grid}), which are equally spaced on the normal scale. With
+$B = L L^\top$ and $d = L^{-1}(Z_i - x)$, the kernel is $W_B(0)\,
+e^{-\|d\|^2 / 2}$. Since $L$ is lower triangular, $d_1$ depends on the first
+coordinate of the node alone, and along the second coordinate $d_2$ falls by
+$\delta = (t_{k+1} - t_k) / L_{22}$ from one node to the next. The kernel at
+the next node is therefore the kernel at this one times $r = e^{\delta (d_2 -
+\delta / 2)}$, and the next ratio is $r\, e^{-\delta^2}$: a row of nodes costs
+two exponentials per observation. The code runs four such recurrences side by
+side, each over every fourth node.
+
+An observation enters the sums of a node only if $|d_1| \leq 10$ and $|d_2|
+\leq 10$. A term left out is below $e^{-50}\, W_B(0)$, less than the rounding
+error of any sum that holds an observation within five bandwidths. A node
+that no observation reaches gets $\hat f = 0$ and an infinite influence, the
+limit of~\eqref{eq:infl} as $\tilde f \to 0$; a line of the grid made of such
+nodes stays at zero when the margins are normalized
+(Section~\ref{sec:normalization}). The covariance $\Sigma$ is accumulated
+around $\mu$ in a second pass over the observations.
+
 \subsection{Bandwidth}
 \label{sec:bandwidth}
 
