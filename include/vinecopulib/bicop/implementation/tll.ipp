@@ -4,6 +4,7 @@
 // the MIT license. For a copy, see the LICENSE file in the root directory of
 // vinecopulib or https://vinecopulib.github.io/vinecopulib/.
 
+#include <limits>
 #include <numeric>
 #include <vinecopulib/bicop/family.hpp>
 #include <vinecopulib/misc/tools_interpolation.hpp>
@@ -159,6 +160,10 @@ TllBicop::fit_local_likelihood(const Eigen::MatrixXd& x,
 //! the kernel at zero and `m` and `C` the mean and covariance of the
 //! non-constant terms of the local polynomial under `N(mu, S)`, in the
 //! whitened coordinates.
+//!
+//! The quadratic fit needs a positive definite `S`. Where the observations
+//! that carry the kernel weight lie on a line or in a single point, `S` is
+//! singular, `C` with it, and the influence is infinite.
 inline double
 TllBicop::calculate_infl(const size_t& n,
                          const double& f0,
@@ -182,6 +187,12 @@ TllBicop::calculate_infl(const size_t& n,
     // the terms are v ~ N(mu, I)
     q = mu.squaredNorm();
   } else {
+    // a determinant within rounding of zero
+    if (!((S(0, 0) > 0.0) && (S(1, 1) > 0.0) &&
+          (S.determinant() > 1e-12 * S(0, 0) * S(1, 1)))) {
+      return std::numeric_limits<double>::infinity();
+    }
+
     // the terms are (v1, v2, v1^2 / 2, v1 v2, v2^2 / 2) with v ~ N(mu, S);
     // their moments follow from Isserlis' theorem
     const Eigen::Index ij[3][2] = { { 0, 0 }, { 0, 1 }, { 1, 1 } };
@@ -206,6 +217,11 @@ TllBicop::calculate_infl(const size_t& n,
       }
     }
     q = mean.dot(cov.ldlt().solve(mean));
+  }
+  if (!(q >= 0.0)) {
+    // `q` is a sum of squares or a quadratic form of a covariance; it only
+    // comes out negative, or undefined, where it is too large to resolve
+    return std::numeric_limits<double>::infinity();
   }
 
   return kernel0 * det_irB / f0 * (1.0 + q) * weight / static_cast<double>(n);

@@ -7,6 +7,7 @@
 #include "include/kernel_test.hpp"
 #include "include/r_parity.hpp"
 #include "include/test_utils.hpp"
+#include <cmath>
 #include <limits>
 #include <vinecopulib/bicop/tll.hpp>
 
@@ -608,6 +609,63 @@ TEST(test_bicop_kernel, local_likelihood_maximizes_the_local_likelihood)
           .first;
       EXPECT_NEAR(weighted(k, 0) / weighted_estimate, 1.0, 1e-9)
         << method << " " << k;
+    }
+  }
+}
+
+// With `K_i` the kernel at observation `i`, scaled to one at zero, the
+// influence of the constant fit is `1 / sum_i K_i`. The quadratic fit has six
+// coefficients where the constant one has one, and its influence is larger.
+TEST(test_bicop_kernel, quadratic_influence_is_at_least_the_constant_one)
+{
+  // strong dependence and a narrow bandwidth: most nodes have few
+  // observations near them
+  auto bc =
+    Bicop(BicopFamily::clayton, 90, Eigen::MatrixXd::Constant(1, 1, 8.0));
+  const Eigen::MatrixXd data = tools_stats::qnorm(
+    tools_stats::to_pseudo_obs(bc.simulate(1000, false, { 7 })));
+  Eigen::Matrix2d B;
+  B << 0.09, -0.083, -0.083, 0.09;
+  const Eigen::MatrixXd x =
+    tools_eigen::expand_grid(Eigen::VectorXd::LinSpaced(30, -3.25, 3.25));
+
+  TllLocalLikelihood tll;
+  const Eigen::MatrixXd constant =
+    tll.fit_local_likelihood(x, data, B, "constant", Eigen::VectorXd());
+  const Eigen::MatrixXd quadratic =
+    tll.fit_local_likelihood(x, data, B, "quadratic", Eigen::VectorXd());
+  size_t finite = 0;
+  size_t sparse = 0;
+  for (Eigen::Index k = 0; k < x.rows(); ++k) {
+    EXPECT_GE(quadratic(k, 1), constant(k, 1) * (1.0 - 1e-12)) << "node " << k;
+    finite += (std::isfinite)(quadratic(k, 1));
+    sparse += (constant(k, 1) > 1e6);
+  }
+  EXPECT_GT(finite, 100u);
+  EXPECT_GT(sparse, 100u);
+}
+
+TEST(test_bicop_kernel,
+     quadratic_influence_is_infinite_without_a_local_covariance)
+{
+  Eigen::Matrix2d B;
+  B << 0.3, 0.18, 0.18, 0.3;
+  const Eigen::MatrixXd x =
+    tools_eigen::expand_grid(Eigen::VectorXd::LinSpaced(7, -1.5, 1.5));
+
+  // one observation, two, and three or forty on a line
+  TllLocalLikelihood tll;
+  for (Eigen::Index count : { 1, 2, 3, 40 }) {
+    Eigen::MatrixXd data(count, 2);
+    for (Eigen::Index i = 0; i < count; ++i) {
+      const double t = static_cast<double>(i) / static_cast<double>(count);
+      data.row(i) << -0.9 + 1.7 * t, 0.35 - 1.3 * t;
+    }
+    const Eigen::MatrixXd fit =
+      tll.fit_local_likelihood(x, data, B, "quadratic", Eigen::VectorXd());
+    for (Eigen::Index k = 0; k < x.rows(); ++k) {
+      EXPECT_EQ(fit(k, 1), std::numeric_limits<double>::infinity())
+        << count << " observations, node " << k;
     }
   }
 }

@@ -53,6 +53,11 @@
   and paired the others with the first weights of the sample. Weighted
   selections can change (#812, #814)
 
+* The number of parameters of a quadratic `tll` fit (`get_npars()`) no longer
+  depends on rounding at grid points with too few observations nearby to
+  estimate a local covariance. Their influence is infinite, and came out with
+  either sign; fits with a small `nonparametric_mult` change (#NNN)
+
 ### BUILD SYSTEM AND DEPENDENCIES
 
 * The Clayton, Gumbel, Frank, Joe, Tawn, BB1, BB6, BB7 and BB8 families

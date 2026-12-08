@@ -179,6 +179,14 @@ listed in Appendix~\ref{app:edf}. With weights, the influence is multiplied by
 the local mean weight $\sum_i \omega_i W_B(Z_i - x) / \sum_i W_B(Z_i - x)$
 (\code{TllBicop::calculate\_infl}).
 
+Since $\bar C$ is a covariance, the influence is at least that of the constant
+fit. For $p = 2$, $\bar C$ is singular when $\Sigma$ is. Up to rounding, that
+is where the observations that carry the kernel weight lie on a line or in a
+single point, and the influence is then infinite unless $x$ lies on that line
+or is that point. The code sets it to $+\infty$ where $|\Sigma| \leq
+10^{-12}\, \Sigma_{11} \Sigma_{22}$, a determinant within rounding of zero,
+and where the computed form $\bar m^\top \bar C^{-1} \bar m$ is negative.
+
 The influence is computed at the grid nodes, clamped to $[-0.2, 1.3]$, and
 interpolated bilinearly at the data on the copula scale, without
 normalization. The number of parameters is $\max(\nu, 1)$, and the
