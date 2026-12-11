@@ -8,6 +8,7 @@
 #include "gtest/gtest.h"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
 #include <vector>
 #include <vinecopulib.hpp>
@@ -111,16 +112,18 @@ TEST(test_tools_stats, mcor_works)
 
 namespace {
 
-//! `tools_stats::pairwise_mcor()` restated, with every window mean summed
-//! term by term in `long double` (`running = false`) or taken from running
-//! sums in `long double` (`running = true`).
-double
-mcor_reference(Eigen::MatrixXd x, const Eigen::VectorXd& weights, bool running)
+//! `tools_stats::ace()` restated: `rounds` rounds from the standardized ranks,
+//! or from `start`, with every window mean summed term by term in
+//! `long double` (`running = false`) or taken from running sums in
+//! `long double` (`running = true`).
+Eigen::MatrixXd
+ace_reference(const Eigen::MatrixXd& x,
+              const Eigen::VectorXd& weights,
+              bool running,
+              int rounds,
+              const Eigen::MatrixXd& start = Eigen::MatrixXd())
 {
   using ld = long double;
-  if (tools_stats::swaps_pair(x)) {
-    x.col(0).swap(x.col(1));
-  }
   const auto n = static_cast<size_t>(x.rows());
   const auto nd = static_cast<double>(n);
   const auto wl = static_cast<size_t>(std::ceil(nd / 5));
@@ -152,6 +155,9 @@ mcor_reference(Eigen::MatrixXd x, const Eigen::VectorXd& weights, bool running)
   if (weights.size() > 0) {
     phi.col(0) = phi.col(0).cwiseProduct(w);
     phi.col(1) = phi.col(1).cwiseProduct(w);
+  }
+  if (start.size() > 0) {
+    phi = start;
   }
 
   // phi.col(to) = the smoothed, standardized phi.col(from)
@@ -194,29 +200,18 @@ mcor_reference(Eigen::MatrixXd x, const Eigen::VectorXd& weights, bool running)
     phi.col(to).array() -= phi.col(to).sum() / nd;
     phi.col(to) /= std::sqrt(phi.col(to).cwiseAbs2().sum() / (nd - 1));
   };
-  auto gap = [&]() { return (phi.col(1) - phi.col(0)).cwiseAbs2().sum() / nd; };
 
-  double outer_eps = 1.0;
-  double outer_err = 1.0;
-  for (int outer = 0; outer < 100 && outer_err > 2e-15; ++outer) {
-    double inner_eps = 1.0;
-    double inner_err = 1.0;
-    for (int inner = 0; inner < 10 && inner_err > 1e-4; ++inner) {
-      update(0, 1);
-      inner_err = std::fabs(inner_eps - gap());
-      inner_eps = gap();
-    }
+  for (int round = 0; round < rounds; ++round) {
+    update(0, 1);
     update(1, 0);
-    outer_err = std::fabs(outer_eps - gap());
-    outer_eps = gap();
   }
-  return wdm::wdm(phi, "cor", weights)(0, 1);
+  return phi;
 }
 
 } // namespace
 
 // the window means of the smoother are the sums of the points they cover
-TEST(test_tools_stats, mcor_smooths_by_centered_moving_averages)
+TEST(test_tools_stats, ace_smooths_by_centered_moving_averages)
 {
   const Eigen::MatrixXd par = Eigen::MatrixXd::Constant(1, 1, 0.7);
   const Bicop gaussian(BicopFamily::gaussian, 0, par);
@@ -227,28 +222,54 @@ TEST(test_tools_stats, mcor_smooths_by_centered_moving_averages)
         tools_stats::qnorm(cop.simulate(n, false, { 9 }));
       const Eigen::VectorXd weights =
         0.5 + tools_stats::simulate_uniform(n, 1, false, { 4 }).array();
-      EXPECT_NEAR(tools_stats::pairwise_mcor(x),
-                  mcor_reference(x, Eigen::VectorXd(), false),
+      for (const auto& w : { Eigen::VectorXd(), weights }) {
+        const Eigen::MatrixXd phi = tools_stats::ace(x, w, 0, 4);
+        EXPECT_LE((phi - ace_reference(x, w, false, 4)).cwiseAbs().maxCoeff(),
                   1e-12)
-        << cop.get_family_name() << ", n = " << n;
-      EXPECT_NEAR(tools_stats::pairwise_mcor(x, weights),
-                  mcor_reference(x, weights, false),
-                  1e-12)
-        << cop.get_family_name() << ", weighted, n = " << n;
+          << cop.get_family_name() << ", n = " << n << ", " << w.size()
+          << " weights";
+      }
     }
   }
 }
 
 // and they stay accurate when the running sums behind them are long
-TEST(test_tools_stats, mcor_smoother_is_accurate_in_large_samples)
+TEST(test_tools_stats, ace_smoother_is_accurate_in_large_samples)
 {
   const Bicop cop(
     BicopFamily::clayton, 0, Eigen::MatrixXd::Constant(1, 1, 3.0));
   const Eigen::MatrixXd x =
     tools_stats::qnorm(cop.simulate(20000, false, { 9 }));
-  EXPECT_NEAR(tools_stats::pairwise_mcor(x),
-              mcor_reference(x, Eigen::VectorXd(), true),
-              1e-12);
+  const Eigen::MatrixXd phi = tools_stats::ace(x, Eigen::VectorXd(), 0, 4);
+  EXPECT_LE(
+    (phi - ace_reference(x, Eigen::VectorXd(), true, 4)).cwiseAbs().maxCoeff(),
+    1e-12);
+}
+
+// The rounds end when the criterion stops changing. Its rounding error grows
+// with the sample, and a tolerance below that error lets the rounds run out.
+TEST(test_tools_stats, ace_stops_at_the_rounding_error_of_its_criterion)
+{
+  const Bicop cop(
+    BicopFamily::clayton, 0, Eigen::MatrixXd::Constant(1, 1, 3.0));
+  for (size_t n : { 2000, 50000 }) {
+    const Eigen::MatrixXd x = tools_stats::qnorm(cop.simulate(n, false, { 9 }));
+    const Eigen::MatrixXd settled =
+      tools_stats::ace(x, Eigen::VectorXd(), 0, 40);
+
+    // forty rounds are not used up: allowing more changes nothing
+    EXPECT_TRUE((settled.array() == tools_stats::ace(x).array()).all())
+      << "n = " << n;
+
+    // and one more round leaves the correlation where it is
+    const Eigen::MatrixXd next =
+      ace_reference(x, Eigen::VectorXd(), true, 1, settled);
+    EXPECT_NEAR(wdm::wdm(next, "cor")(0, 1),
+                wdm::wdm(settled, "cor")(0, 1),
+                20.0 * static_cast<double>(n) *
+                  std::numeric_limits<double>::epsilon())
+      << "n = " << n;
+  }
 }
 
 TEST(test_tools_stats, cxi_works)

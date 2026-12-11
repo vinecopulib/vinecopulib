@@ -501,19 +501,29 @@ cef(const Eigen::MatrixBase<Derived>& x,
   }
 }
 
-//! alternating conditional expectation algorithm
+//! @brief Alternating conditional expectations of two variables.
+//!
+//! Starting from the standardized ranks, the transform of each variable is
+//! set in turn to the conditional expectation of the other's transform given
+//! that variable, centered and standardized. The conditional expectation is a
+//! moving average over the `2 * wl + 1` nearest observations in the order of
+//! the variable. The rounds stop when the mean squared difference between the
+//! two transforms no longer changes by more than its rounding error, or after
+//! `iter_max` of them. Under independence or weak dependence the transforms
+//! may keep cycling instead of settling.
+//!
+//! @param data Two columns of observations.
+//! @param weights Optional weights for the observations.
+//! @param wl Half-width of the moving average; `0` stands for `ceil(n / 5)`.
+//! @param iter_max Largest number of rounds.
+//! @return The two transformed variables, one per column.
 inline Eigen::MatrixXd
-ace(const Eigen::MatrixXd& data,                        // data
-    const Eigen::VectorXd& weights = Eigen::VectorXd(), // weights
-    size_t wl = 0,                // window length for the smoother
-    size_t outer_iter_max = 100,  // max number of outer iterations
-    size_t inner_iter_max = 10,   // max number of inner iterations
-    double outer_abs_tol = 2e-15, // outer stopping criterion
-    double inner_abs_tol = 1e-4)  // inner stopping criterion
+ace(const Eigen::MatrixXd& data,
+    const Eigen::VectorXd& weights,
+    size_t wl,
+    size_t iter_max)
 {
-  // sample size and memory allocation for the outer/inner loops
   size_t n = data.rows();
-  Eigen::VectorXd tmp(n);
 
   size_t nw = weights.size();
   Eigen::VectorXd w(n);
@@ -554,62 +564,29 @@ ace(const Eigen::MatrixXd& data,                        // data
     phi.col(1) = phi.col(1).cwiseProduct(w);
   }
 
-  // initialize variables for the outer loop
-  size_t outer_iter = 1;
-  double outer_eps = 1.0;
-  double outer_abs_err = 1.0;
+  // The stopping criterion is a mean of `n` squares, which rounding moves by
+  // up to `n` times the machine epsilon of its value: a smaller change is none.
+  const double tol = n_dbl * std::numeric_limits<double>::epsilon();
   SmoothingWorkspace ws;
-
-  // outer loop (expectation of the first variable given the second)
-  while (outer_iter <= outer_iter_max && outer_abs_err > outer_abs_tol) {
-    // initialize variables for the inner loop
-    size_t inner_iter = 1;
-    double inner_eps = 1.0;
-    double inner_abs_err = 1.0;
-
-    // inner loop (expectation of the second variable given the first)
-    while (inner_iter <= inner_iter_max && inner_abs_err > inner_abs_tol) {
-      // conditional expectation
-      cef(phi.col(0).cwiseProduct(w),
-          ind.col(1),
-          ranks.col(1),
+  double gap = 1.0;
+  double change = 1.0;
+  for (size_t iter = 0; iter < iter_max && change > tol * gap; ++iter) {
+    // the second variable given the first, then the first given the second
+    for (Eigen::Index to : { 1, 0 }) {
+      cef(phi.col(1 - to).cwiseProduct(w),
+          ind.col(to),
+          ranks.col(to),
           wl,
           ws,
-          phi.col(1));
-
-      // center and standardize
-      double m1 = phi.col(1).sum() / n_dbl;
-      phi.col(1).array() -= m1;
-      double s1 = std::sqrt(phi.col(1).cwiseAbs2().sum() / (n_dbl - 1));
-      phi.col(1) /= s1;
-
-      // compute error and increase step
-      inner_abs_err = inner_eps;
-      tmp = (phi.col(1) - phi.col(0));
-      inner_eps = tmp.cwiseAbs2().sum() / n_dbl;
-      inner_abs_err = std::fabs(inner_abs_err - inner_eps);
-      inner_iter = inner_iter + 1;
+          phi.col(to));
+      phi.col(to).array() -= phi.col(to).sum() / n_dbl;
+      phi.col(to) /= std::sqrt(phi.col(to).cwiseAbs2().sum() / (n_dbl - 1));
     }
-
-    // conditional expectation
-    cef(
-      phi.col(1).cwiseProduct(w), ind.col(0), ranks.col(0), wl, ws, phi.col(0));
-
-    // center and standardize
-    double m0 = phi.col(0).sum() / n_dbl;
-    phi.col(0).array() -= m0;
-    double s0 = std::sqrt(phi.col(0).cwiseAbs2().sum() / (n_dbl - 1));
-    phi.col(0) /= s0;
-
-    // compute error and increase step
-    outer_abs_err = outer_eps;
-    tmp = (phi.col(1) - phi.col(0));
-    outer_eps = tmp.cwiseAbs2().sum() / n_dbl;
-    outer_abs_err = std::fabs(outer_abs_err - outer_eps);
-    outer_iter = outer_iter + 1;
+    const double previous = gap;
+    gap = (phi.col(1) - phi.col(0)).cwiseAbs2().sum() / n_dbl;
+    change = std::fabs(gap - previous);
   }
 
-  // return result
   return phi;
 }
 
@@ -618,7 +595,10 @@ ace(const Eigen::MatrixXd& data,                        // data
 
 //! calculates the pairwise maximum correlation coefficient.
 //!
-//! @details Symmetric in the two variables, as the measure is by definition.
+//! @details The correlation of the two variables transformed by `ace()`.
+//! Symmetric in the two variables, as the measure is by definition. Where the
+//! transforms do not settle, under independence or weak dependence, the value
+//! is the one after 100 rounds of `ace()`: small, and of either sign.
 inline double
 pairwise_mcor(const Eigen::MatrixXd& x, const Eigen::VectorXd& weights)
 {

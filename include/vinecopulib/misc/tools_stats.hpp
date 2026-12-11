@@ -192,6 +192,12 @@ pair_soft_pseudo_obs(const Eigen::MatrixXd& data,
                      double scale = default_soft_scale(),
                      const std::vector<int>& seeds = { 5 });
 
+Eigen::MatrixXd
+ace(const Eigen::MatrixXd& data,
+    const Eigen::VectorXd& weights = Eigen::VectorXd(),
+    size_t wl = 0,
+    size_t iter_max = 100);
+
 double
 pairwise_mcor(const Eigen::MatrixXd& x,
               const Eigen::VectorXd& weights = Eigen::VectorXd());

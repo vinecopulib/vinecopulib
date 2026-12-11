@@ -10,9 +10,10 @@
 
 ### PERFORMANCE
 
-* Smooth in linear time in `tools_stats::pairwise_mcor()`, which sets the
-  bandwidth of `tll`: running sums replace the two Fourier transforms of each
-  smoothing step. Values change in the last digits (#NNN)
+* Speed up `tools_stats::pairwise_mcor()`, which sets the bandwidth of `tll`:
+  running sums replace the two Fourier transforms of each smoothing step, and
+  the iteration stops once its criterion changes by less than its rounding
+  error instead of running all its rounds in large samples (#NNN)
 
 * Speed up `tll` fits: the kernel along a row of the grid comes from a
   recurrence that costs two exponentials per observation, and an observation
