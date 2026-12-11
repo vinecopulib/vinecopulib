@@ -272,6 +272,52 @@ TEST(test_tools_stats, ace_stops_at_the_rounding_error_of_its_criterion)
   }
 }
 
+TEST(test_tools_stats, ace_ends_at_a_constant_conditional_expectation)
+{
+  // Ten observations, given by their ranks. In the fourth round the transform
+  // to smooth takes two values, and every window of five holds the larger one
+  // twice: its moving average is constant.
+  Eigen::MatrixXd x(10, 2);
+  x << 1, 6, 8, 8, 0, 1, 7, 0, 5, 2, 4, 4, 6, 9, 2, 3, 3, 7, 9, 5;
+
+  // three rounds leave two standardized transforms
+  const Eigen::MatrixXd before = tools_stats::ace(x, Eigen::VectorXd(), 0, 3);
+  for (Eigen::Index k = 0; k < 2; ++k) {
+    EXPECT_NEAR(before.col(k).sum(), 0.0, 1e-12);
+    EXPECT_NEAR(before.col(k).squaredNorm(), 9.0, 1e-12);
+  }
+
+  // the fourth has nothing to standardize
+  EXPECT_TRUE(
+    (tools_stats::ace(x, Eigen::VectorXd(), 0, 4).array() == 0.0).all());
+  EXPECT_TRUE((tools_stats::ace(x).array() == 0.0).all());
+  EXPECT_EQ(tools_stats::pairwise_mcor(x), 0.0);
+  EXPECT_EQ(tools_stats::pairwise_mcor(x, Eigen::VectorXd::Ones(10)), 0.0);
+
+  // with three observations the window covers them all
+  EXPECT_EQ(tools_stats::pairwise_mcor(x.topRows(3)), 0.0);
+  EXPECT_EQ(tools_stats::pairwise_mcor(x.topRows(2)), 0.0);
+}
+
+TEST(test_tools_stats, pairwise_mcor_is_finite_in_small_samples)
+{
+  for (size_t n = 2; n <= 16; ++n) {
+    const Eigen::VectorXd weights =
+      Eigen::VectorXd::LinSpaced(static_cast<Eigen::Index>(n), 0.5, 1.5);
+    for (int seed = 1; seed <= 40; ++seed) {
+      const Eigen::MatrixXd u =
+        tools_stats::simulate_uniform(n, 2, false, { seed });
+      for (double mcor : { tools_stats::pairwise_mcor(u),
+                           tools_stats::pairwise_mcor(u, weights) }) {
+        EXPECT_TRUE(std::isfinite(mcor)) << "n = " << n << ", seed = " << seed;
+        // the correlation of two equal transforms may round to just above one
+        EXPECT_LE(std::fabs(mcor), 1.0 + 1e-15)
+          << "n = " << n << ", seed = " << seed;
+      }
+    }
+  }
+}
+
 TEST(test_tools_stats, cxi_works)
 {
   std::vector<int> seeds = { 1, 2, 3, 4, 5 };

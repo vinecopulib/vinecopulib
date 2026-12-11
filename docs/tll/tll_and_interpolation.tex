@@ -172,7 +172,10 @@ The maximal correlation is estimated by alternating conditional expectations
 is replaced in turn by the running mean of the other, over a window of
 half-width $\lceil n / 5 \rceil$ in its rank order, and standardized;
 $\hat\rho_{\max}$ is the correlation of the two transformed variables
-(\code{pairwise\_mcor}).
+(\code{pairwise\_mcor}). Where a running mean comes out constant, which
+happens with about a dozen observations or fewer, there is nothing to
+standardize: $\hat\rho_{\max}$ is zero and the last factor of the bandwidth
+is one, its limit as $\hat\rho_{\max} \to 0$.
 
 \section{Effective degrees of freedom and log-likelihood}
 \label{sec:edf}

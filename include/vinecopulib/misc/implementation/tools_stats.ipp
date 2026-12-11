@@ -512,6 +512,12 @@ cef(const Eigen::MatrixBase<Derived>& x,
 //! `iter_max` of them. Under independence or weak dependence the transforms
 //! may keep cycling instead of settling.
 //!
+//! A conditional expectation that comes out constant has no variance to
+//! standardize: the transform it was taken of says nothing about the other
+//! variable. The rounds end there and both transforms are returned as zero.
+//! That happens in samples of about a dozen observations or fewer, where the
+//! window covers most of them, and always with fewer than four.
+//!
 //! @param data Two columns of observations.
 //! @param weights Optional weights for the observations.
 //! @param wl Half-width of the moving average; `0` stands for `ceil(n / 5)`.
@@ -566,7 +572,17 @@ ace(const Eigen::MatrixXd& data,
 
   // The stopping criterion is a mean of `n` squares, which rounding moves by
   // up to `n` times the machine epsilon of its value: a smaller change is none.
-  const double tol = n_dbl * std::numeric_limits<double>::epsilon();
+  const double epsilon = std::numeric_limits<double>::epsilon();
+  const double tol = n_dbl * epsilon;
+  // A smoothed value is a difference of two running sums over the window
+  // width. With `mass` the sum of the magnitudes smoothed, its rounding error
+  // and that of centering the column stay below `n + 4` machine epsilons of
+  // `mass / width`. For a standardized transform, whose squares sum to
+  // `n - 1`, `mass` is at most `mass_max`.
+  const double slack =
+    (n_dbl + 4.0) * epsilon / (2.0 * static_cast<double>(wl) + 1.0);
+  const double mass_max = std::sqrt(w.squaredNorm() * (n_dbl - 1.0));
+  double mass = phi.col(0).cwiseProduct(w).cwiseAbs().sum();
   SmoothingWorkspace ws;
   double gap = 1.0;
   double change = 1.0;
@@ -580,7 +596,15 @@ ace(const Eigen::MatrixXd& data,
           ws,
           phi.col(to));
       phi.col(to).array() -= phi.col(to).sum() / n_dbl;
-      phi.col(to) /= std::sqrt(phi.col(to).cwiseAbs2().sum() / (n_dbl - 1));
+      const double spread = phi.col(to).cwiseAbs2().sum();
+      const double noise = slack * mass;
+      if (spread <= n_dbl * noise * noise) {
+        // constant up to rounding: nothing to standardize
+        phi.setZero();
+        return phi;
+      }
+      phi.col(to) /= std::sqrt(spread / (n_dbl - 1));
+      mass = mass_max;
     }
     const double previous = gap;
     gap = (phi.col(1) - phi.col(0)).cwiseAbs2().sum() / n_dbl;
@@ -598,7 +622,8 @@ ace(const Eigen::MatrixXd& data,
 //! @details The correlation of the two variables transformed by `ace()`.
 //! Symmetric in the two variables, as the measure is by definition. Where the
 //! transforms do not settle, under independence or weak dependence, the value
-//! is the one after 100 rounds of `ace()`: small, and of either sign.
+//! is the one after 100 rounds of `ace()`: small, and of either sign. Where
+//! `ace()` meets a constant conditional expectation, it is zero.
 inline double
 pairwise_mcor(const Eigen::MatrixXd& x, const Eigen::VectorXd& weights)
 {
@@ -608,6 +633,9 @@ pairwise_mcor(const Eigen::MatrixXd& x, const Eigen::VectorXd& weights)
     v.col(0).swap(v.col(1));
   }
   Eigen::MatrixXd phi = ace(v, weights);
+  if ((phi.array() == 0.0).all()) {
+    return 0.0;
+  }
   return wdm::wdm(phi, "cor", weights)(0, 1);
 }
 

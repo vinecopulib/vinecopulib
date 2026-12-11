@@ -74,6 +74,12 @@
   estimate a local covariance. Their influence is infinite, and came out with
   either sign; fits with a small `nonparametric_mult` change (#NNN)
 
+* `tools_stats::pairwise_mcor()` is zero where a transform of the algorithm
+  behind it comes out constant, which happens in samples of about a dozen
+  observations or fewer. It returned NaN there, or the rounding error of the
+  constant standardized to a value of order one, and the bandwidth of a `tll`
+  fit inherited it (#NNN)
+
 ### BUILD SYSTEM AND DEPENDENCIES
 
 * The Clayton, Gumbel, Frank, Joe, Tawn, BB1, BB6, BB7 and BB8 families
