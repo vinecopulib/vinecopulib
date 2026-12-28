@@ -497,20 +497,10 @@ win(const Eigen::VectorXd& x,
   const Eigen::Index n = x.size();
   const auto half = static_cast<Eigen::Index>(wl);
 
-  // running sums, each with the rounding error of its additions carried along
-  // (Knuth's two-sum): a window sum is the difference of two of them, so each
-  // has to be accurate to its own last digit
   cum.resize(n + 1);
   cum(0) = 0.0;
-  double sum = 0.0;
-  double lost = 0.0;
   for (Eigen::Index i = 0; i < n; ++i) {
-    const double xi = x(i);
-    const double next = sum + xi;
-    const double shift = next - sum;
-    lost += (sum - (next - shift)) + (xi - shift);
-    sum = next;
-    cum(i + 1) = sum + lost;
+    cum(i + 1) = cum(i) + x(i);
   }
 
   out.resize(n);
