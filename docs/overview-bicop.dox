@@ -36,6 +36,7 @@ Hessian of the log-likelihood in @ref inference.
 |               | BB8                   | `bb8`       | 2 |
 | Extreme-Value | Tawn                  | `tawn`      | 3 |
 | Nonparametric | Transformation kernel | `tll`       | (a grid) |
+|               | ATOMS8                | `atoms8`    | 52, penalized |
 
 Each family's parameter ranges, admissible rotations and tail behavior are
 documented on the `BicopFamily` enum itself.
@@ -45,8 +46,8 @@ Several convenience vectors of families live in the sub-namespace
 
 | vector | contents |
 |--------|----------|
-| `all` | every family |
-| `parametric` | all except `tll` |
+| `all` | every family except `atoms8` |
+| `parametric` | all except `tll` and `atoms8` |
 | `nonparametric` | `indep` and `tll` |
 | `one_par` | `gaussian`, `clayton`, `gumbel`, `frank`, `joe` |
 | `two_par` | `student`, `bb1`, `bb6`, `bb7`, `bb8` |
@@ -55,13 +56,19 @@ Several convenience vectors of families live in the sub-namespace
 | `archimedean` | `clayton`, `gumbel`, `frank`, `joe`, `bb1`, `bb6`, `bb7`, `bb8` |
 | `extreme_value` | `tawn`, `gumbel` |
 | `bb` | `bb1`, `bb6`, `bb7`, `bb8` |
-| `rotationless` | `indep`, `gaussian`, `student`, `frank`, `tll` — they already cover both signs of dependence |
+| `rotationless` | `indep`, `gaussian`, `student`, `frank`, `tll`, `atoms8` — they already cover both signs of dependence |
 | `lt` | stronger lower-tail dependence: `clayton`, `bb1`, `bb7`, `tawn` |
 | `ut` | stronger upper-tail dependence: `gumbel`, `joe`, `bb1`, `bb6`, `bb7`, `bb8`, `tawn` |
 | `itau` | estimation by Kendall's \f$ \tau \f$ inversion is available: `indep`, `gaussian`, `student`, `clayton`, `gumbel`, `frank`, `joe` |
 | `analytic_derivs` | closed-form density and h-function derivatives; other parametric families fall back to finite differences |
 
 @snippet bicop.cpp families
+
+The nonparametric family `atoms8` is an exponential family of polynomials in the
+normal scores and tail shapes, fitted by penalized maximum likelihood. It belongs
+to no set that is a default; name it to use it:
+
+@snippet bicop.cpp atoms8
 
 @section bicop-custom Set up a custom bivariate copula model
 
@@ -100,7 +107,8 @@ understanding the second argument of `select()`, an object of the class
 - `std::string nonparametric_method` — the degree of the density approximation
   for the transformation kernel estimator: `"constant"` (default), `"linear"` or
   `"quadratic"`.
-- `double nonparametric_mult` — a factor multiplying the smoothing parameters.
+- `double nonparametric_mult` — a factor multiplying the smoothing parameters: the
+  bandwidth of `tll` and the penalty of `atoms8`.
 - `size_t nonparametric_grid_size` — the size of the interpolation grid backing
   `tll` (default `30`).
 - `std::string selection_criterion` — `"loglik"`, `"aic"` (default), `"bic"` or

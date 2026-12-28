@@ -24,6 +24,8 @@ public:
   TllBicop();
 
 protected:
+  BicopPtr clone() const override;
+
   Eigen::MatrixXd fit_local_likelihood(const Eigen::VectorXd& nodes,
                                        const Eigen::MatrixXd& x_data,
                                        const Eigen::Matrix2d& B,

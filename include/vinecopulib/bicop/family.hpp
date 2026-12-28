@@ -68,7 +68,15 @@ enum class BicopFamily
   //! finite parametric form: the copula density is fit on a grid in the
   //! inverse-normal-transformed copula space. Data-driven rotation and
   //! tail behavior; Kendall's tau is rank-based on the fitted density.
-  tll
+  tll,
+  //! ATOMS8 nonparametric estimator: an exponential family of 44 polynomials
+  //! in the normal scores and 8 tail shapes, fitted by penalized maximum
+  //! likelihood and rescaled to uniform margins. 52 parameters (any real
+  //! numbers) with fewer effective degrees of freedom; rotationless; Kendall's
+  //! tau is rank-based on the fitted density. Not in the sets
+  //! `bicop_families::all` and `bicop_families::nonparametric`: a family set
+  //! has to name it.
+  atoms8
 };
 
 std::string
@@ -80,7 +88,7 @@ get_family_enum(const std::string& family);
 //! Convenience definitions of sets of bivariate copula families
 namespace bicop_families {
 
-//! All implemented families
+//! All implemented families, except for `atoms8`
 const std::vector<BicopFamily> all = {
   BicopFamily::indep,   BicopFamily::gaussian, BicopFamily::student,
   BicopFamily::clayton, BicopFamily::gumbel,   BicopFamily::frank,
@@ -97,7 +105,7 @@ const std::vector<BicopFamily> parametric = {
   BicopFamily::bb7,     BicopFamily::bb8,      BicopFamily::tawn
 };
 
-//! All nonparametric families
+//! All nonparametric families, except for `atoms8`
 const std::vector<BicopFamily> nonparametric = { BicopFamily::indep,
                                                  BicopFamily::tll };
 
@@ -141,11 +149,10 @@ const std::vector<BicopFamily> bb = { BicopFamily::bb1,
 //! @brief All copulas that don't have a rotation.
 //!
 //! (because they already cover positive and negative dependence)
-const std::vector<BicopFamily> rotationless = { BicopFamily::indep,
-                                                BicopFamily::gaussian,
-                                                BicopFamily::student,
-                                                BicopFamily::frank,
-                                                BicopFamily::tll };
+const std::vector<BicopFamily> rotationless = {
+  BicopFamily::indep, BicopFamily::gaussian, BicopFamily::student,
+  BicopFamily::frank, BicopFamily::tll,      BicopFamily::atoms8
+};
 
 //! Families with stronger dependence in the lower tail
 const std::vector<BicopFamily> lt = { BicopFamily::clayton,

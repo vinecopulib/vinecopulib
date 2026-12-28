@@ -41,6 +41,7 @@ using BicopPtr = std::shared_ptr<AbstractBicop>;
 //! |               | Joe-Frank (BB8)       | "bb8"                 |
 //! | Extreme-Value | Tawn                  | "tawn"                |
 //! | Nonparametric | Transformation kernel | "tll"                 |
+//! |               | ATOMS8                | "atoms8"              |
 //! ```
 //!
 class Bicop

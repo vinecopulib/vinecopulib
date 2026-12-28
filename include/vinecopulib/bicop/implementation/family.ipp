@@ -30,7 +30,8 @@ family_name_table()
     { BicopFamily::bb7, "BB7" },
     { BicopFamily::bb8, "BB8" },
     { BicopFamily::tawn, "Tawn" },
-    { BicopFamily::tll, "TLL" }
+    { BicopFamily::tll, "TLL" },
+    { BicopFamily::atoms8, "ATOMS8" }
   };
   return table;
 }

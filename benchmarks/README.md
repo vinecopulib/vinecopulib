@@ -38,6 +38,7 @@ Useful flags:
 
 | file | covers |
 | --- | --- |
+| `src/bench_bicop_atoms8.cpp` | the nonparametric `atoms8` family |
 | `src/bench_bicop_families.cpp` | per-family evaluation, fitting, discrete dispatch |
 | `src/bench_bicop_tll.cpp` | the nonparametric `tll` family |
 | `src/bench_interpolation.cpp` | `InterpolationGrid` |

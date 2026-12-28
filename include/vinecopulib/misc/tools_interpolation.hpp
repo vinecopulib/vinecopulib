@@ -35,18 +35,18 @@ public:
 
   void flip();
 
-  Eigen::VectorXd interpolate(const tools_eigen::ConstMatRef& x);
+  Eigen::VectorXd interpolate(const tools_eigen::ConstMatRef& x) const;
 
   Eigen::VectorXd integrate_1d(const tools_eigen::ConstMatRef& u,
-                               size_t cond_var);
+                               size_t cond_var) const;
 
   //! solves `integrate_1d(...) = p` for the non-conditioning coordinate;
   //! direct inversion of the piecewise-quadratic conditional cdf (used for
   //! the h-function inverses of kernel copulas).
   Eigen::VectorXd inverse_integrate_1d(const tools_eigen::ConstMatRef& u,
-                                       size_t cond_var);
+                                       size_t cond_var) const;
 
-  Eigen::VectorXd integrate_2d(const tools_eigen::ConstMatRef& u);
+  Eigen::VectorXd integrate_2d(const tools_eigen::ConstMatRef& u) const;
 
   //! @brief mass of the interpolant over one rectangle, without the
   //! cancellation a difference of four `integrate_2d()` values carries.

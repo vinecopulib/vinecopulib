@@ -8,6 +8,15 @@
   every fitted tree is checked, so selected levels change, and are 0 when no
   tree improves on independence (#809)
 
+### NEW FEATURES
+
+* Add the nonparametric family `atoms8`, the pair copula of Kiirikki's atomvine:
+  a penalized exponential family of 44 polynomials in the normal scores and 8
+  tail shapes, for continuous and discrete variables. It is not in
+  `bicop_families::all` or `bicop_families::nonparametric`, so defaults do not
+  change and a family set has to name it. `docs/atoms8/atoms8.tex` describes the
+  estimator (#821)
+
 ### PERFORMANCE
 
 * Speed up `tools_stats::pairwise_mcor()`, which sets the bandwidth of `tll`:
@@ -36,6 +45,9 @@
 * Helpers in `tools_stats` changed along the way: `ace()` takes fewer
   arguments, `win()` and `BoxCovering` take other types, and `cef()`,
   `next_power_of_two()` and `SmoothingWorkspace` are gone (#816)
+
+* Copy a `tll` pair copula without rebuilding its interpolation grid, which the
+  copies share (#821)
 
 ### BUG FIXES
 
@@ -90,6 +102,9 @@
 
 * A `tll` fit to a single observation, or with all the weight on one, returns
   a finite model. It read out of bounds or had no parameters (#816)
+
+* `Bicop::parameters_to_beta()` of a `tll` copula uses the parameters it is
+  given; it returned the coefficient at the parameters of the object (#821)
 
 * `tools_stats::pairwise_mcor()` is zero where a transform of the algorithm
   behind it comes out constant, which happens in samples of about a dozen

@@ -58,6 +58,9 @@ protected:
     BicopFamily family = BicopFamily::indep,
     const Eigen::MatrixXd& parameters = Eigen::MatrixXd());
 
+  //! an independent copy, fit statistics and variable types included
+  virtual std::shared_ptr<AbstractBicop> clone() const;
+
   // Getters and setters
   BicopFamily get_family() const;
 

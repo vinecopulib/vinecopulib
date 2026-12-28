@@ -235,6 +235,39 @@ TEST(test_bicop_kernel_margins, flip_is_an_involution)
   EXPECT_EQ(before, tll.get_parameters());
 }
 
+// Both maps evaluate the parameters they are given, not the ones stored, and
+// leave the object as it was.
+TEST(test_bicop_kernel, dependence_measures_use_their_argument)
+{
+  const Bicop strong = fit_tll(0.9, 1000);
+  const Bicop weak = fit_tll(0.1, 1000);
+  Bicop bc = weak;
+  bc.set_var_types({ "d", "c" });
+  EXPECT_EQ(bc.parameters_to_tau(strong.get_parameters()), strong.get_tau());
+  EXPECT_EQ(bc.parameters_to_beta(strong.get_parameters()), strong.get_beta());
+  EXPECT_GT(strong.get_beta(), weak.get_beta() + 0.3);
+  EXPECT_EQ(bc.get_parameters(), weak.get_parameters());
+  EXPECT_EQ(bc.get_var_types(), (std::vector<std::string>{ "d", "c" }));
+}
+
+// Copies share the grid; changing one must not reach the other.
+TEST(test_bicop_kernel, copies_are_independent)
+{
+  const Bicop original = fit_tll(0.7, 1000);
+  const Eigen::MatrixXd grid = original.get_parameters();
+  Bicop copy = original;
+  EXPECT_EQ(copy.get_loglik(), original.get_loglik());
+  EXPECT_EQ(copy.get_npars(), original.get_npars());
+  copy.flip();
+  EXPECT_EQ(original.get_parameters(), grid);
+  EXPECT_EQ(copy.get_parameters(), grid.transpose());
+  copy.set_parameters(Eigen::MatrixXd::Ones(30, 30));
+  EXPECT_EQ(original.get_parameters(), grid);
+  copy = original;
+  copy.fit(tools_stats::simulate_uniform(100, 2, false, { 1 }));
+  EXPECT_EQ(original.get_parameters(), grid);
+}
+
 // The default grid is already uniform, so normalizing it must be a no-op.
 TEST(test_bicop_kernel_margins, independence_grid_is_exactly_uniform)
 {

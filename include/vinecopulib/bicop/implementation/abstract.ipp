@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <stdexcept>
 
+#include <vinecopulib/bicop/atoms8.hpp>
 #include <vinecopulib/bicop/bb1.hpp>
 #include <vinecopulib/bicop/bb6.hpp>
 #include <vinecopulib/bicop/bb7.hpp>
@@ -78,6 +79,9 @@ AbstractBicop::create(BicopFamily family, const Eigen::MatrixXd& parameters)
     case BicopFamily::tll:
       new_bicop = BicopPtr(new TllBicop());
       break;
+    case BicopFamily::atoms8:
+      new_bicop = BicopPtr(new Atoms8Bicop());
+      break;
 
     default:
       throw std::runtime_error(std::string("Family not implemented"));
@@ -91,6 +95,16 @@ AbstractBicop::create(BicopFamily family, const Eigen::MatrixXd& parameters)
 }
 
 //!@}
+
+inline BicopPtr
+AbstractBicop::clone() const
+{
+  auto copy = create(family_, get_parameters());
+  copy->set_npars(get_npars());
+  copy->loglik_ = loglik_;
+  copy->var_types_ = var_types_;
+  return copy;
+}
 
 //! Fallback for families that cannot be parametrized by Kendall's tau alone:
 //! everything outside `bicop_families::itau`, plus `student`, whose tau pins

@@ -62,14 +62,11 @@ inline Bicop::Bicop(const Eigen::MatrixXd& u,
 //!
 //! @param other Bicop object to copy.
 inline Bicop::Bicop(const Bicop& other)
-  : Bicop(other.get_family(),
-          other.get_rotation(),
-          other.get_parameters(),
-          other.get_var_types())
+  : bicop_(other.bicop_->clone())
+  , rotation_(other.rotation_)
+  , nobs_(other.nobs_)
+  , var_types_(other.var_types_)
 {
-  nobs_ = other.nobs_;
-  bicop_->set_loglik(other.bicop_->get_loglik());
-  bicop_->set_npars(other.bicop_->get_npars());
 }
 
 //! @brief Copy assignment operator (deep copy)
@@ -1753,7 +1750,7 @@ Bicop::parameters_to_tau(const Eigen::MatrixXd& parameters) const
 //! | BB7 | \f$ 2^{-1/\delta} \f$ | \f$ 2 - 2^{1/\theta} \f$ |
 //! | BB8 | \f$ 0 \f$ | \f$ 2 - 2^{1/\theta} \f$ if \f$ \delta=1 \f$, else 0 |
 //! | Tawn (extreme-value) | \f$ 0 \f$ | \f$ 2 (1 - A(1/2)) \f$ |
-//! | TLL (nonparametric) | \c NaN | \c NaN |
+//! | TLL, ATOMS8 (nonparametric) | \c NaN | \c NaN |
 //!
 //! Here \f$ \theta \f$ (and \f$ \delta \f$ for two-parameter families) denote
 //! the copula parameters and \f$ A \f$ the Pickands dependence function. For
@@ -1791,7 +1788,7 @@ Bicop::parameters_to_taildep(const Eigen::MatrixXd& parameters) const
 //!
 //! @details Blomqvist's beta is computed from the copula cdf as
 //! \f$ \beta = 4\, C(0.5, 0.5) - 1 \f$, using the same formula for every
-//! family (including the nonparametric `tll`).
+//! family (including the nonparametric ones).
 //!
 //! @param parameters The parameters (must be a valid parametrization of
 //!     the current family).
@@ -2045,6 +2042,9 @@ Bicop::str() const
             << "\n";
   if (get_family() == BicopFamily::tll) {
     bicop_str << "  parameters = [30x30 grid] with " << get_npars()
+              << " d.f.\n";
+  } else if (get_family() == BicopFamily::atoms8) {
+    bicop_str << "  parameters = [52 coefficients] with " << get_npars()
               << " d.f.\n";
   } else if (get_family() != BicopFamily::indep) {
     bicop_str << "  parameters = " << get_parameters() << "\n";

@@ -6,6 +6,7 @@
 set(EXECUTABLE_OUTPUT_PATH ${PROJECT_BINARY_DIR}/bin)
 
 add_executable(bench_all
+        src/bench_bicop_atoms8.cpp
         src/bench_bicop_families.cpp
         src/bench_bicop_tll.cpp
         src/bench_interpolation.cpp
