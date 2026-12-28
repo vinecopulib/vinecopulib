@@ -33,6 +33,10 @@
 * Skip Kendall's tau and the tail statistics in `Bicop::select()` when no
   candidate family uses them, as for `tll` and `indep` (#816)
 
+* Helpers in `tools_stats` changed along the way: `ace()` takes fewer
+  arguments, `win()` and `BoxCovering` take other types, and `cef()`,
+  `next_power_of_two()` and `SmoothingWorkspace` are gone (#816)
+
 ### BUG FIXES
 
 * Selecting the truncation level or the threshold (`select_trunc_lvl`,
@@ -79,9 +83,13 @@
   selections can change (#812, #814)
 
 * The number of parameters of a quadratic `tll` fit (`get_npars()`) no longer
-  depends on rounding at grid points with too few observations nearby to
-  estimate a local covariance. Their influence is infinite, and came out with
-  either sign; fits with a small `nonparametric_mult` change (#816)
+  depends on rounding at grid points whose observations nearby are too few, or
+  too close to a line, to estimate a local covariance. It changes for a small
+  `nonparametric_mult` and under nearly perfect dependence. Fits to perfectly
+  dependent ranks change altogether, and are as meaningless as before (#816)
+
+* A `tll` fit to a single observation, or with all the weight on one, returns
+  a finite model. It read out of bounds or had no parameters (#816)
 
 * `tools_stats::pairwise_mcor()` is zero where a transform of the algorithm
   behind it comes out constant, which happens in samples of about a dozen

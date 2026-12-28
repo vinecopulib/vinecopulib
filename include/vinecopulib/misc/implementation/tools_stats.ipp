@@ -662,8 +662,8 @@ ace(const Eigen::MatrixXd& data,
 //! @details The correlation of the two variables transformed by `ace()`.
 //! Symmetric in the two variables, as the measure is by definition. Where the
 //! transforms do not settle, under independence or weak dependence, the value
-//! is the one after 100 rounds of `ace()`: small, and of either sign. Where
-//! `ace()` meets a constant conditional expectation, it is zero.
+//! is the one after 100 rounds of `ace()`, of either sign. Where `ace()` meets
+//! a constant conditional expectation, it is zero.
 inline double
 pairwise_mcor(const Eigen::MatrixXd& x, const Eigen::VectorXd& weights)
 {
