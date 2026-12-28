@@ -235,7 +235,9 @@ Optimizer::brent(double x0,
 //!   on the corresponding block of the Hessian approximation `B`;
 //! - searches along the projection arc `P(z + alpha d)`, halving `alpha`,
 //!   for sufficient decrease relative to the actual step;
-//! - falls back to a scaled projected-gradient step when that fails, and
+//! - takes the best step and restarts `B` where the gradient is unbounded and
+//!   no decrease is sufficient;
+//! - falls back to a scaled projected-gradient step when the search fails, and
 //!   stops as stalled when that fails too;
 //! - updates `B` by BFGS when the curvature condition holds.
 //!
@@ -318,8 +320,13 @@ Optimizer::bfgs(const Eigen::VectorXd& initial_parameters,
     }
   }
 
-  // projected Armijo search from z along d; on success, z, m, g are updated
+  // projected Armijo search from z along d; on success, z, m, g and B are
+  // updated. Where the gradient is unbounded, as at a cusp on a bound, no
+  // decrease is sufficient: the best step is taken once shorter ones no longer
+  // improve on it.
   auto line_search = [&](const Eigen::VectorXd& d) -> bool {
+    Eigen::VectorXd z_best;
+    double m_best = m - 1e-10 * (1.0 + std::fabs(m));
     for (double alpha = 1.0; alpha >= alpha_min; alpha /= 2) {
       if (run_calls_ >= controls_.maxeval) {
         return false;
@@ -332,15 +339,33 @@ Optimizer::bfgs(const Eigen::VectorXd& initial_parameters,
       const bool first = (alpha == 1.0);
       double m_new;
       Eigen::VectorXd g_new(n);
-      if (!eval(z_new, first, m_new, g_new) || !(m_new <= m + c1 * gs)) {
+      const bool finite = eval(z_new, first, m_new, g_new);
+      const bool sufficient = finite && (m_new <= m + c1 * gs);
+      if (!sufficient) {
+        if (finite && m_new < m_best) {
+          z_best = z_new;
+          m_best = m_new;
+          continue;
+        }
+        if (z_best.size() == 0) {
+          continue;
+        }
+        z_new = z_best;
+      }
+      if (!(first && sufficient) && !eval(z_new, true, m_new, g_new)) {
         continue;
       }
-      if (!first && !eval(z_new, true, m_new, g_new)) {
-        continue;
-      }
-      // BFGS update of B with the step just taken
       const Eigen::VectorXd s = z_new - z;
       const Eigen::VectorXd y = g_new - g;
+      z = z_new;
+      m = m_new;
+      g = g_new;
+      if (!sufficient) {
+        B = initial_hessian(g);
+        rescale = true;
+        return true;
+      }
+      // BFGS update of B with the step just taken
       const double sy = s.dot(y);
       const bool curvature = sy > 1e-10 * s.norm() * y.norm();
       if (rescale && curvature) {
@@ -359,9 +384,6 @@ Optimizer::bfgs(const Eigen::VectorXd& initial_parameters,
           B = B_new;
         }
       }
-      z = z_new;
-      m = m_new;
-      g = g_new;
       return true;
     }
     return false;

@@ -368,6 +368,26 @@ TEST(test_tools_optimization, wrong_gradient_stalls_without_loss)
   EXPECT_EQ(res, x0);
 }
 
+// At a cusp on the bound, the gradient is so large that no step decreases the
+// objective by a fraction of what it predicts.
+TEST(test_tools_optimization, leaves_a_cusp_on_a_bound)
+{
+  Objective f = [](const Eigen::VectorXd& x, Eigen::VectorXd& grad) {
+    const double r = 1.0 - x(0) + 1e-20;
+    if (grad.size() > 0) {
+      grad(0) = 2.0 / x(0) - 1.0 / r;
+      grad(1) = -2.0 * (x(1) - 0.3);
+    }
+    return 2.0 * std::log(x(0)) + std::log(r) - std::pow(x(1) - 0.3, 2);
+  };
+  Optimizer opt;
+  auto res = opt.optimize(vec({ 1.0, 0.9 }), vec({ 0.1, 0 }), vec({ 1, 1 }), f);
+  EXPECT_EQ(opt.get_status(), Status::converged);
+  EXPECT_NEAR(res(0), 2.0 / 3.0, 1e-5);
+  EXPECT_NEAR(res(1), 0.3, 1e-5);
+  EXPECT_LT(opt.get_objective_calls(), 60u);
+}
+
 TEST(test_tools_optimization, size_checks_throw)
 {
   // `noexcept` keeps -Wnoexcept quiet: the throw under test comes from
