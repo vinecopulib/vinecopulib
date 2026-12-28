@@ -122,39 +122,42 @@ ParBicop::fit_above(const Eigen::MatrixXd& data,
     }
     return w.dot(log_pdf.max(log_min).matrix()) / w_sum;
   };
-  auto value = [&](const Eigen::VectorXd& pars) {
-    return average(pdf(data, pars.transpose()).array().log());
+  auto log_pdf = [&](const Eigen::MatrixXd& u, const Eigen::MatrixXd& pars) {
+    return Eigen::VectorXd(pdf(u, pars).array().log());
   };
   // log density and scores at the last parameters they were requested for: the
   // starting Hessian and the optimizer's first evaluation share them
   Eigen::VectorXd last;
   Eigen::MatrixXd terms;
   auto update_terms = [&](const Eigen::VectorXd& pars) {
-    if (last.size() == 0 || !last.isApprox(pars, 1e-14)) {
+    if (last.size() > 0 && last.isApprox(pars, 1e-14)) {
+      return;
+    }
+    last = pars;
+    if (continuous) {
       terms = logpdf_and_scores(data, pars.transpose());
-      last = pars;
+    } else {
+      terms.setConstant(data.rows(), pars.size() + 1, NAN);
+      terms.col(0) = log_pdf(data, pars.transpose());
+    }
+    for (Eigen::Index k = 1; k < terms.cols(); ++k) {
+      // floored densities do not depend on the parameters
+      terms.col(k) =
+        (terms.col(0).array() < log_min).select(0.0, terms.col(k)).eval();
+      if (!terms.col(k).allFinite()) {
+        terms.col(k) =
+          fd_deriv(log_pdf, data, pars.transpose(), static_cast<int>(k) - 1);
+      }
     }
   };
   tools_optimization::Objective objective = [&](const Eigen::VectorXd& pars,
                                                 Eigen::VectorXd& grad) {
-    const bool scores = continuous && (grad.size() > 0);
-    if (scores) {
-      update_terms(pars);
+    if (grad.size() == 0) {
+      return average(log_pdf(data, pars.transpose()));
     }
-    const double val = scores ? average(terms.col(0)) : value(pars);
-    for (Eigen::Index k = 0; k < grad.size() && std::isfinite(val); ++k) {
-      if (scores) {
-        // floored densities do not depend on the parameters
-        grad(k) = (terms.col(0).array() < log_min)
-                    .select(0.0, w.array() * terms.col(k + 1).array())
-                    .sum() /
-                  w_sum;
-      }
-      if (!scores || !std::isfinite(grad(k))) {
-        grad(k) = fd_partial(value, pars, val, k, lb, ub);
-      }
-    }
-    return val;
+    update_terms(pars);
+    grad = terms.rightCols(pars.size()).transpose() * w / w_sum;
+    return average(terms.col(0));
   };
 
   // the likelihood can have several local maxima: every starting value is
@@ -165,7 +168,7 @@ ParBicop::fit_above(const Eigen::MatrixXd& data,
     Eigen::VectorXd start = starts.col(j).cwiseMax(lb).cwiseMin(ub);
     // the outer product of the scores at the start approximates the Hessian
     Eigen::MatrixXd hessian;
-    if (continuous && (lb.array() < ub.array()).count() > 1) {
+    if ((lb.array() < ub.array()).count() > 1) {
       update_terms(start);
       const auto s = terms.rightCols(start.size());
       hessian = s.transpose() * w.asDiagonal() * s / w_sum;
@@ -340,36 +343,6 @@ ParBicop::fd_deriv(
   Eigen::ArrayXd eps = u_plus.col(col).array() - u_minus.col(col).array();
   return ((f(u_plus, parameters) - f(u_minus, parameters)).array() / eps)
     .matrix();
-}
-
-//! finite difference of `f` in coordinate `k` at `x`, where `f0 = f(x)`:
-//! central when both neighbors lie within `[lb, ub]` and `f` is finite there,
-//! one-sided when only one does, NaN when neither does.
-inline double
-ParBicop::fd_partial(const std::function<double(const Eigen::VectorXd&)>& f,
-                     const Eigen::VectorXd& x,
-                     double f0,
-                     Eigen::Index k,
-                     const Eigen::VectorXd& lb,
-                     const Eigen::VectorXd& ub)
-{
-  const double eps = 1e-4 * std::max(1.0, std::fabs(x(k)));
-  const double nan = std::numeric_limits<double>::quiet_NaN();
-  Eigen::VectorXd xp = x, xm = x;
-  xp(k) = std::min(x(k) + eps, ub(k));
-  xm(k) = std::max(x(k) - eps, lb(k));
-  const double fp = (xp(k) > x(k)) ? f(xp) : nan;
-  const double fm = (xm(k) < x(k)) ? f(xm) : nan;
-  if (std::isfinite(fp) && std::isfinite(fm)) {
-    return (fp - fm) / (xp(k) - xm(k));
-  }
-  if (std::isfinite(fp) && std::isfinite(f0)) {
-    return (fp - f0) / (xp(k) - x(k));
-  }
-  if (std::isfinite(fm) && std::isfinite(f0)) {
-    return (f0 - fm) / (x(k) - xm(k));
-  }
-  return nan;
 }
 
 inline Eigen::VectorXd

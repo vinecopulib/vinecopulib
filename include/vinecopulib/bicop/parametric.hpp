@@ -98,13 +98,6 @@ private:
     const Eigen::MatrixXd& parameters,
     int comp);
 
-  double fd_partial(const std::function<double(const Eigen::VectorXd&)>& f,
-                    const Eigen::VectorXd& x,
-                    double f0,
-                    Eigen::Index k,
-                    const Eigen::VectorXd& lb,
-                    const Eigen::VectorXd& ub);
-
   double winsorize_tau(double tau) const;
 
   void check_parameters(const Eigen::MatrixXd& parameters);
