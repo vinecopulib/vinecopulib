@@ -54,7 +54,8 @@ protected:
 
   void set_npars(const double& npars) override;
 
-  // starting values, one per column; a fit optimizes each and keeps the best
+  // starting values, one per column, which a fit moves into the box; it
+  // optimizes each and keeps the best
   virtual Eigen::MatrixXd get_start_parameters(const double tau) = 0;
 
   // the log density and, in one further column per parameter, its derivatives

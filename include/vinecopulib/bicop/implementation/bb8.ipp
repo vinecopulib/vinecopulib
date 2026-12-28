@@ -72,7 +72,6 @@ Bb8Bicop::get_start_parameters(const double tau)
   Eigen::MatrixXd par(2, 2);
   par << JoeBicop().tau_to_parameters(t)(0), theta_max, 0.99,
     -std::expm1(-eta / theta_max);
-  return par.cwiseMax(parameters_lower_bounds_.replicate(1, 2))
-    .cwiseMin(parameters_upper_bounds_.replicate(1, 2));
+  return par;
 }
 }

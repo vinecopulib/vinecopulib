@@ -63,7 +63,6 @@ Bb6Bicop::get_start_parameters(const double tau)
     par(1) = parameters_upper_bounds_(1);
     par(0) = JoeBicop().tau_to_parameters(1 - par(1) * (1 - t))(0);
   }
-  return par.cwiseMax(parameters_lower_bounds_)
-    .cwiseMin(parameters_upper_bounds_);
+  return par;
 }
 }

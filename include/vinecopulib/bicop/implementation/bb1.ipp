@@ -51,7 +51,6 @@ Bb1Bicop::get_start_parameters(const double tau)
   const double theta = std::min(t / (1 - t), parameters_upper_bounds_(0));
   Eigen::VectorXd par(2);
   par << theta, 2 / ((1 - t) * (theta + 2));
-  return par.cwiseMax(parameters_lower_bounds_)
-    .cwiseMin(parameters_upper_bounds_);
+  return par;
 }
 }

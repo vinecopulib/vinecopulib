@@ -68,7 +68,6 @@ Bb7Bicop::get_start_parameters(const double tau)
   Eigen::MatrixXd par(2, 2);
   par << (1.0 + theta) / 2, 1.05, (parameters_lower_bounds_(1) + delta) / 2,
     delta;
-  return par.cwiseMax(parameters_lower_bounds_.replicate(1, 2))
-    .cwiseMin(parameters_upper_bounds_.replicate(1, 2));
+  return par;
 }
 }
