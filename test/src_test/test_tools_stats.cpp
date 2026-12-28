@@ -272,6 +272,34 @@ TEST(test_tools_stats, ace_stops_at_the_rounding_error_of_its_criterion)
   }
 }
 
+// The transforms only depend on the order of the observations, whether it is
+// read off pseudo-observations or found by sorting.
+TEST(test_tools_stats, ace_depends_on_the_ranks_only)
+{
+  const Bicop cop(
+    BicopFamily::clayton, 0, Eigen::MatrixXd::Constant(1, 1, 3.0));
+  for (size_t n : { 11, 500, 20000 }) {
+    const Eigen::MatrixXd u = cop.simulate(n, false, { 9 });
+    const Eigen::MatrixXd ranked = tools_stats::to_pseudo_obs(u);
+    // values in (0, 1) that round to repeated ranks
+    const Eigen::MatrixXd squeezed = 0.5 * u;
+    const Eigen::MatrixXd phi = tools_stats::ace(tools_stats::qnorm(u));
+    for (const auto& x : { u, ranked, squeezed }) {
+      EXPECT_TRUE((tools_stats::ace(x).array() == phi.array()).all())
+        << "n = " << n;
+    }
+
+    // tied observations keep the order in which they come
+    const Eigen::MatrixXd tied = (10.0 * u).array().ceil() / 10.0;
+    EXPECT_LE((tools_stats::ace(tied, Eigen::VectorXd(), 0, 4) -
+               ace_reference(tied, Eigen::VectorXd(), true, 4))
+                .cwiseAbs()
+                .maxCoeff(),
+              1e-12)
+      << "n = " << n;
+  }
+}
+
 TEST(test_tools_stats, ace_ends_at_a_constant_conditional_expectation)
 {
   // Ten observations, given by their ranks. In the fourth round the transform

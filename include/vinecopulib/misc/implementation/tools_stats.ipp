@@ -430,144 +430,141 @@ find_latent_sample(const Eigen::MatrixXd& u, double b, size_t niter)
   return latent;
 }
 
-//! buffers of the window smoother, which `ace` runs many times on sequences
-//! of one length
-struct SmoothingWorkspace
-{
-  Eigen::VectorXd sorted, cum, smooth;
-};
-
 //! @brief Centered moving average over `2 * wl + 1` points.
 //!
 //! A window reaching past either end sums the points it covers; the first and
 //! last `wl` positions then take the value of the nearest position that is
 //! `wl` away from its end.
 //!
-//! @param ws Workspace; smooths `ws.sorted` into `ws.smooth`.
+//! @param x The sequence.
 //! @param wl Half-width of the window.
+//! @param cum Buffer for the running sums.
+//! @param out Overwritten by the averages.
 inline void
-win(SmoothingWorkspace& ws, size_t wl)
+win(const Eigen::VectorXd& x,
+    size_t wl,
+    Eigen::VectorXd& cum,
+    Eigen::VectorXd& out)
 {
-  const Eigen::Index n = ws.sorted.size();
+  const Eigen::Index n = x.size();
   const auto half = static_cast<Eigen::Index>(wl);
 
   // running sums, each with the rounding error of its additions carried along
   // (Knuth's two-sum): a window sum is the difference of two of them, so each
   // has to be accurate to its own last digit
-  ws.cum.resize(n + 1);
-  ws.cum(0) = 0.0;
+  cum.resize(n + 1);
+  cum(0) = 0.0;
   double sum = 0.0;
   double lost = 0.0;
   for (Eigen::Index i = 0; i < n; ++i) {
-    const double xi = ws.sorted(i);
+    const double xi = x(i);
     const double next = sum + xi;
     const double shift = next - sum;
     lost += (sum - (next - shift)) + (xi - shift);
     sum = next;
-    ws.cum(i + 1) = sum + lost;
+    cum(i + 1) = sum + lost;
   }
 
-  ws.smooth.resize(n);
+  out.resize(n);
   const double width = 2.0 * static_cast<double>(wl) + 1.0;
   for (Eigen::Index j = 0; j < n; ++j) {
     const Eigen::Index lower = std::max<Eigen::Index>(j - half, 0);
     const Eigen::Index upper = std::min<Eigen::Index>(j + half + 1, n);
-    ws.smooth(j) = (ws.cum(upper) - ws.cum(lower)) / width;
+    out(j) = (cum(upper) - cum(lower)) / width;
   }
   if (half < n) {
-    ws.smooth.head(half).setConstant(ws.smooth(half));
-    ws.smooth.tail(half).setConstant(ws.smooth(n - half - 1));
+    out.head(half).setConstant(out(half));
+    out.tail(half).setConstant(out(n - half - 1));
   }
 }
 
-//! helper routine for ace (In R, this would be win(x[ind], wl)[ranks])
-template<typename Derived>
-inline void
-cef(const Eigen::MatrixBase<Derived>& x,
-    const Eigen::Ref<const Eigen::Matrix<size_t, Eigen::Dynamic, 1>>& ind,
-    const Eigen::Ref<const Eigen::Matrix<size_t, Eigen::Dynamic, 1>>& ranks,
-    size_t wl,
-    SmoothingWorkspace& ws,
-    Eigen::Ref<Eigen::VectorXd> out)
+//! the order of a variable: the index of its smallest value, of the next one,
+//! and so on; ties keep the order of their indices.
+inline Eigen::VectorXi
+get_order_1d(const Eigen::Ref<const Eigen::VectorXd>& x)
 {
-  const Eigen::Index n = ind.size();
-  ws.sorted.resize(n);
-  for (Eigen::Index j = 0; j < n; ++j) {
-    ws.sorted(j) = x.coeff(static_cast<Eigen::Index>(ind(j)));
-  }
-  win(ws, wl);
+  const Eigen::Index n = x.size();
+  // `(n + 1) * x` rounds to the ranks if `x` holds pseudo-observations; if it
+  // rounds to every integer from 1 to `n`, these are the ranks whatever `x` is
+  Eigen::VectorXi order = Eigen::VectorXi::Constant(n, -1);
+  const Eigen::ArrayXd scaled = x.array() * static_cast<double>(n + 1);
   for (Eigen::Index i = 0; i < n; ++i) {
-    out(i) = ws.smooth(static_cast<Eigen::Index>(ranks(i)));
+    const double rank = std::floor(scaled(i) + 0.5);
+    if (!(rank >= 1.0) || !(rank <= static_cast<double>(n)) ||
+        (order(static_cast<Eigen::Index>(rank) - 1) >= 0)) {
+      const auto sorted = tools_stl::get_order(wdm::utils::convert_vec(x));
+      std::copy(sorted.begin(), sorted.end(), order.data());
+      break;
+    }
+    order(static_cast<Eigen::Index>(rank) - 1) = static_cast<int>(i);
   }
+  return order;
 }
 
 //! @brief Alternating conditional expectations of two variables.
 //!
-//! Starting from the standardized ranks, the transform of each variable is
-//! set in turn to the conditional expectation of the other's transform given
-//! that variable, centered and standardized. The conditional expectation is a
-//! moving average over the `2 * wl + 1` nearest observations in the order of
-//! the variable. The rounds stop when the mean squared difference between the
-//! two transforms no longer changes by more than its rounding error, or after
-//! `iter_max` of them. Under independence or weak dependence the transforms
-//! may keep cycling instead of settling.
-//!
-//! A conditional expectation that comes out constant has no variance to
-//! standardize: the transform it was taken of says nothing about the other
-//! variable. The rounds end there and both transforms are returned as zero.
-//! That happens in samples of about a dozen observations or fewer, where the
-//! window covers most of them, and always with fewer than four.
+//! Transforms each of two variables so that the correlation between the
+//! transforms is as large as possible, with conditional expectations estimated
+//! by moving averages. Under independence or weak dependence the transforms
+//! may not settle within `iter_max` rounds. Both are zero where one of them
+//! comes out constant, which happens in samples of about a dozen observations
+//! or fewer, and always with fewer than four.
 //!
 //! @param data Two columns of observations.
 //! @param weights Optional weights for the observations.
-//! @param wl Half-width of the moving average; `0` stands for `ceil(n / 5)`.
+//! @param wl Half-width of the moving average, in observations; `0` stands
+//!   for `ceil(n / 5)`.
 //! @param iter_max Largest number of rounds.
-//! @return The two transformed variables, one per column.
+//! @return The two transformed variables, one per column, with mean zero and
+//!   variance one.
 inline Eigen::MatrixXd
 ace(const Eigen::MatrixXd& data,
     const Eigen::VectorXd& weights,
     size_t wl,
     size_t iter_max)
 {
-  size_t n = data.rows();
-
-  size_t nw = weights.size();
-  Eigen::VectorXd w(n);
-  if (nw == 0) {
-    w = Eigen::VectorXd::Ones(n);
-  } else {
-    if (nw != n) {
-      throw std::runtime_error("weights should have a length equal to "
-                               "the number of rows in data");
-    }
-    w = weights;
+  const Eigen::Index n = data.rows();
+  const bool weighted = weights.size() > 0;
+  if (weighted && (weights.size() != n)) {
+    throw std::runtime_error("weights should have a length equal to "
+                             "the number of rows in data");
   }
 
   // default window size
-  double n_dbl = static_cast<double>(n);
+  const auto n_dbl = static_cast<double>(n);
   if (wl == 0) {
     wl = static_cast<size_t>(std::ceil(n_dbl / 5));
   }
 
-  // assign order/ranks to ind/ranks
-  Eigen::Matrix<size_t, Eigen::Dynamic, 2> ind(n, 2);
-  Eigen::Matrix<size_t, Eigen::Dynamic, 2> ranks(n, 2);
-  for (size_t i = 0; i < 2; i++) {
-    std::vector<double> xvec(data.data() + n * i, data.data() + n * (i + 1));
-    auto order = tools_stl::get_order(xvec);
-    for (auto j : order) {
-      ind(j, i) = order[j];
-      ranks(order[j], i) = j;
+  // The transform of a variable is kept in the order of that variable, in
+  // which it is smoothed, along with the weights. `partner` is the position of
+  // the same observations in the order of the other variable.
+  std::array<Eigen::VectorXi, 2> order;
+  std::array<Eigen::VectorXi, 2> partner;
+  std::array<Eigen::VectorXd, 2> w;
+  std::array<Eigen::VectorXd, 2> phi;
+  for (size_t i : { 0, 1 }) {
+    order[i] = get_order_1d(data.col(static_cast<Eigen::Index>(i)));
+    phi[i] = Eigen::VectorXd::LinSpaced(n, 0.0, n_dbl - 1.0);
+    phi[i].array() -= (n_dbl - 1.0) / 2.0 - 1.0;
+    phi[i] /= std::sqrt(n_dbl * (n_dbl - 1.0) / 12.0);
+    if (weighted) {
+      w[i].resize(n);
+      for (Eigen::Index j = 0; j < n; ++j) {
+        w[i](j) = weights(order[i](j));
+      }
+      phi[i] = phi[i].cwiseProduct(w[i]);
     }
   }
-
-  // initialize output
-  Eigen::MatrixXd phi = ranks.cast<double>();
-  phi.array() -= (n_dbl - 1.0) / 2.0 - 1.0;
-  phi /= std::sqrt(n_dbl * (n_dbl - 1.0) / 12.0);
-  if (nw > 0) {
-    phi.col(0) = phi.col(0).cwiseProduct(w);
-    phi.col(1) = phi.col(1).cwiseProduct(w);
+  for (size_t i : { 0, 1 }) {
+    Eigen::VectorXi rank(n);
+    for (Eigen::Index j = 0; j < n; ++j) {
+      rank(order[1 - i](j)) = static_cast<int>(j);
+    }
+    partner[i].resize(n);
+    for (Eigen::Index j = 0; j < n; ++j) {
+      partner[i](j) = rank(order[i](j));
+    }
   }
 
   // The stopping criterion is a mean of `n` squares, which rounding moves by
@@ -581,37 +578,47 @@ ace(const Eigen::MatrixXd& data,
   // `n - 1`, `mass` is at most `mass_max`.
   const double slack =
     (n_dbl + 4.0) * epsilon / (2.0 * static_cast<double>(wl) + 1.0);
-  const double mass_max = std::sqrt(w.squaredNorm() * (n_dbl - 1.0));
-  double mass = phi.col(0).cwiseProduct(w).cwiseAbs().sum();
-  SmoothingWorkspace ws;
+  const double w_squared = weighted ? weights.squaredNorm() : n_dbl;
+  const double mass_max = std::sqrt(w_squared * (n_dbl - 1.0));
+  double mass = weighted ? phi[0].cwiseProduct(w[0]).cwiseAbs().sum()
+                         : phi[0].cwiseAbs().sum();
+  Eigen::VectorXd other(n);
+  Eigen::VectorXd product;
+  Eigen::VectorXd cum;
   double gap = 1.0;
   double change = 1.0;
   for (size_t iter = 0; iter < iter_max && change > tol * gap; ++iter) {
     // the second variable given the first, then the first given the second
-    for (Eigen::Index to : { 1, 0 }) {
-      cef(phi.col(1 - to).cwiseProduct(w),
-          ind.col(to),
-          ranks.col(to),
-          wl,
-          ws,
-          phi.col(to));
-      phi.col(to).array() -= phi.col(to).sum() / n_dbl;
-      const double spread = phi.col(to).cwiseAbs2().sum();
+    for (size_t to : { 1, 0 }) {
+      for (Eigen::Index j = 0; j < n; ++j) {
+        other(j) = phi[1 - to](partner[to](j));
+      }
+      if (weighted) {
+        product = other.cwiseProduct(w[to]);
+      }
+      win(weighted ? product : other, wl, cum, phi[to]);
+      phi[to].array() -= phi[to].sum() / n_dbl;
+      const double spread = phi[to].squaredNorm();
       const double noise = slack * mass;
       if (spread <= n_dbl * noise * noise) {
         // constant up to rounding: nothing to standardize
-        phi.setZero();
-        return phi;
+        return Eigen::MatrixXd::Zero(n, 2);
       }
-      phi.col(to) /= std::sqrt(spread / (n_dbl - 1));
+      phi[to] /= std::sqrt(spread / (n_dbl - 1));
       mass = mass_max;
     }
     const double previous = gap;
-    gap = (phi.col(1) - phi.col(0)).cwiseAbs2().sum() / n_dbl;
+    gap = (other - phi[0]).squaredNorm() / n_dbl;
     change = std::fabs(gap - previous);
   }
 
-  return phi;
+  Eigen::MatrixXd out(n, 2);
+  for (size_t i : { 0, 1 }) {
+    for (Eigen::Index j = 0; j < n; ++j) {
+      out(order[i](j), static_cast<Eigen::Index>(i)) = phi[i](j);
+    }
+  }
+  return out;
 }
 
 //! @name Dependence measures

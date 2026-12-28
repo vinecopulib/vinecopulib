@@ -11,9 +11,10 @@
 ### PERFORMANCE
 
 * Speed up `tools_stats::pairwise_mcor()`, which sets the bandwidth of `tll`:
-  running sums replace the two Fourier transforms of each smoothing step, and
-  the iteration stops once its criterion changes by less than its rounding
-  error instead of running all its rounds in large samples (#816)
+  running sums replace the two Fourier transforms of each smoothing step, the
+  iteration stops once its criterion changes by less than its rounding error
+  instead of running all its rounds in large samples, and pseudo-observations
+  are not sorted again (#816)
 
 * Speed up `tll` fits: the sums over the observations at the grid points are
   products of small matrices. They leave out observations far from a grid

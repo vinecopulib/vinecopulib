@@ -23,10 +23,14 @@ inline TllBicop::TllBicop()
   family_ = BicopFamily::tll;
 }
 
-//! selects the bandwidth matrix for local líkelihood estimator (covariance
+//! selects the bandwidth matrix for local likelihood estimator (covariance
 //! times appropriate factor).
+//!
+//! @param psobs Pseudo-observations.
+//! @param x The same observations on the normal scale.
 inline Eigen::Matrix2d
-TllBicop::select_bandwidth(const Eigen::MatrixXd& x,
+TllBicop::select_bandwidth(const Eigen::MatrixXd& psobs,
+                           const Eigen::MatrixXd& x,
                            const std::string& method,
                            const Eigen::VectorXd& weights)
 {
@@ -49,7 +53,7 @@ TllBicop::select_bandwidth(const Eigen::MatrixXd& x,
     }
     mult = 1.5 * std::pow(n, -1.0 / (2.0 * degree + 1.0));
   }
-  double mcor = tools_stats::pairwise_mcor(x, weights);
+  double mcor = tools_stats::pairwise_mcor(psobs, weights);
   double scale = std::pow(std::fabs(cor / mcor), 0.5 * mcor);
 
   return mult * cov * scale;
@@ -483,7 +487,7 @@ TllBicop::fit(const Eigen::MatrixXd& data,
   Eigen::MatrixXd z_data = tools_stats::qnorm(psobs);
 
   // find bandwidth matrix
-  Eigen::Matrix2d B = select_bandwidth(z_data, method, weights);
+  Eigen::Matrix2d B = select_bandwidth(psobs, z_data, method, weights);
   B *= mult;
 
   // find latent sample in case observations are discrete
