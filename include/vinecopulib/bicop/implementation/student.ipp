@@ -643,7 +643,7 @@ StudentBicop::hinv1_raw(const Eigen::MatrixXd& u,
   return out;
 }
 
-inline Eigen::VectorXd
+inline Eigen::MatrixXd
 StudentBicop::get_start_parameters(const double tau)
 {
   Eigen::VectorXd parameters = get_parameters();

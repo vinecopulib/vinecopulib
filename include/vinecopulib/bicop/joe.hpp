@@ -24,6 +24,10 @@ public:
   // constructor
   JoeBicop();
 
+  // link between Kendall's tau and the par_bicop parameter (also used for the
+  // starting values of the BB families that contain the Joe copula)
+  Eigen::MatrixXd tau_to_parameters(const double& tau) override;
+
 private:
   // inverse hfunction
   Eigen::VectorXd hinv1_raw(const Eigen::MatrixXd& u,
@@ -106,14 +110,11 @@ private:
              -tools_autodiff::expm1(terms(u1, u2, theta).log_s / theta) };
   }
 
-  // link between Kendall's tau and the par_bicop parameter
-  Eigen::MatrixXd tau_to_parameters(const double& tau) override;
-
   double parameters_to_tau(const Eigen::MatrixXd& par) override;
 
   Eigen::MatrixXd parameters_to_taildep(const Eigen::MatrixXd& par) override;
 
-  Eigen::VectorXd get_start_parameters(const double tau) override;
+  Eigen::MatrixXd get_start_parameters(const double tau) override;
 };
 }
 

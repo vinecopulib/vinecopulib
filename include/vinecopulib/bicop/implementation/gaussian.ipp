@@ -476,7 +476,7 @@ GaussianBicop::logpdf_deriv2_raw(const Eigen::MatrixXd& u,
   return AbstractBicop::logpdf_deriv2_raw(u, parameters, deriv);
 }
 
-inline Eigen::VectorXd
+inline Eigen::MatrixXd
 GaussianBicop::get_start_parameters(const double tau)
 {
   return tau_to_parameters(tau);

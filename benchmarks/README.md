@@ -45,6 +45,7 @@ Useful flags:
 | `src/bench_vinecop.cpp` | vine selection, evaluation, simulation, Rosenblatt |
 | `src/bench_main.cpp` | hand-rolled `main` |
 | `src/helpers.hpp` | seeded fixtures shared by all of the above |
+| `src/mle_study.cpp` | standalone: parametric maximum-likelihood fits against a reference search |
 | `src/normalization_study.cpp` | standalone: TLL margin normalization and the knot clamp |
 | `src/quadrature_study.cpp` | standalone: the Kendall's-tau integration rule |
 
@@ -120,4 +121,26 @@ when changing the scheme, its iteration bound, or the clamp.
 ```bash
 cmake --build build-bench -j --target normalization_study
 build-bench/bin/normalization_study
+```
+
+## The maximum-likelihood study
+
+`src/mle_study.cpp` checks parametric maximum-likelihood fits, continuous,
+discrete and weighted, in two ways:
+
+- fits of the families with several parameters are compared with those of the
+  one-parameter families nested in them (BB1 with Clayton and Gumbel, BB8 with
+  Joe, ...), over a range of dependence strengths;
+- fits on a targeted set of hard cases are compared with a derivative-free
+  reference: a grid over the whole parameter box, clustered near the bounds,
+  then Nelder-Mead from the best grid points. The distinct local maxima on the
+  grid are printed too. The reference is a numerical check, not a certified
+  global maximum.
+
+Fits short by more than 0.01 are marked `!!`. It is a study, not a regression
+test: run it when changing the optimizer, the starting values or a density.
+
+```bash
+cmake --build build-bench -j --target mle_study
+build-bench/bin/mle_study
 ```

@@ -73,7 +73,7 @@ IndepBicop::parameters_to_taildep(const Eigen::MatrixXd&)
   return Eigen::MatrixXd::Zero(2, 2);
 }
 
-inline Eigen::VectorXd
+inline Eigen::MatrixXd
 IndepBicop::get_start_parameters(const double tau)
 {
   return tau_to_parameters(tau);

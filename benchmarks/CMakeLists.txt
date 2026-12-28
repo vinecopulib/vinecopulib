@@ -24,3 +24,7 @@ target_link_libraries(quadrature_study PRIVATE vinecopulib)
 add_executable(normalization_study src/normalization_study.cpp)
 target_link_libraries(normalization_study PRIVATE vinecopulib)
 target_include_directories(normalization_study PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+
+add_executable(mle_study src/mle_study.cpp)
+target_link_libraries(mle_study PRIVATE vinecopulib)
+target_include_directories(mle_study PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)

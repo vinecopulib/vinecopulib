@@ -29,6 +29,7 @@ public:
 private:
   // density and h-function, for their values and derivatives
   friend class AutodiffBicop<Bb1Bicop, ArchimedeanBicop>;
+  static constexpr int num_parameters = 2;
 
   // With x_i = -log(u_i), a_i = (1 - u_i^theta) / theta and
   // y_i = a_i / u_i^theta, let m index the smaller u_i (the larger y_i) and s
@@ -126,6 +127,8 @@ private:
   Eigen::MatrixXd parameters_to_taildep(const Eigen::MatrixXd& par) override;
 
   Eigen::MatrixXd tau_to_parameters(const double& tau) override;
+
+  Eigen::MatrixXd get_start_parameters(const double tau) override;
 };
 }
 

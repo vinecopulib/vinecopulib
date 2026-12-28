@@ -43,7 +43,7 @@ FrankBicop::parameters_to_tau(const Eigen::MatrixXd& parameters)
   return (parameters(0) >= 0) ? tau : -tau;
 }
 
-inline Eigen::VectorXd
+inline Eigen::MatrixXd
 FrankBicop::get_start_parameters(const double tau)
 {
   Eigen::VectorXd par = tau_to_parameters(tau);

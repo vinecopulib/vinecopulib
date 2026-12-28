@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <benchmark/benchmark.h>
 #include <memory>
+#include <sstream>
 
 using namespace vinecopulib;
 
@@ -69,33 +70,52 @@ void
 register_fit_benchmarks(BicopFamily family)
 {
   const std::string fam_name = get_family_name(family);
+  FitControlsBicop controls_mle({ family });
+  controls_mle.set_parametric_method("mle");
+  for (size_t n : { size_t(200), size_t(1000), size_t(5000) }) {
+    auto data =
+      std::make_shared<const Eigen::MatrixXd>(bench::sim_data(family, 0, n));
+    benchmark::RegisterBenchmark(
+      "bicop/fit_mle/" + fam_name + "/n=" + std::to_string(n),
+      [family, data, controls_mle](benchmark::State& st) {
+        for (auto _ : st) {
+          Bicop bc(family);
+          bc.fit(*data, controls_mle);
+          benchmark::DoNotOptimize(bc);
+        }
+      });
+  }
+
   const size_t n = 1000;
   auto data =
     std::make_shared<const Eigen::MatrixXd>(bench::sim_data(family, 0, n));
-
-  FitControlsBicop controls_mle({ family });
-  controls_mle.set_parametric_method("mle");
-  benchmark::RegisterBenchmark(
-    ("bicop/fit_mle/" + fam_name + "/n=1000").c_str(),
-    [family, data, controls_mle](benchmark::State& st) {
-      for (auto _ : st) {
-        Bicop bc(family);
-        bc.fit(*data, controls_mle);
-        benchmark::DoNotOptimize(bc);
-      }
-    });
-
   const auto& itau_families = bicop_families::itau;
   if (std::find(itau_families.begin(), itau_families.end(), family) !=
       itau_families.end()) {
     FitControlsBicop controls_itau({ family });
     controls_itau.set_parametric_method("itau");
     benchmark::RegisterBenchmark(
-      ("bicop/fit_itau/" + fam_name + "/n=1000").c_str(),
+      "bicop/fit_itau/" + fam_name + "/n=1000",
       [family, data, controls_itau](benchmark::State& st) {
         for (auto _ : st) {
           Bicop bc(family);
           bc.fit(*data, controls_itau);
+          benchmark::DoNotOptimize(bc);
+        }
+      });
+  }
+
+  // misspecified fits, as performed during family selection
+  for (auto gen : bench::tau_families) {
+    auto u =
+      std::make_shared<const Eigen::MatrixXd>(bench::sim_data_tau(gen, 0.5, n));
+    benchmark::RegisterBenchmark(
+      "bicop/fit_mle_misspec/" + fam_name + "/data=" + get_family_name(gen) +
+        "/n=1000",
+      [family, u, controls_mle](benchmark::State& st) {
+        for (auto _ : st) {
+          Bicop bc(family);
+          bc.fit(*u, controls_mle);
           benchmark::DoNotOptimize(bc);
         }
       });
@@ -124,6 +144,68 @@ register_discrete_benchmarks(BicopFamily family)
       for (auto _ : st)
         benchmark::DoNotOptimize(bc.hfunc1(*data));
     });
+
+  FitControlsBicop controls({ family }, "mle");
+  benchmark::RegisterBenchmark("bicop/fit_mle_disc/" + fam_name + "/n=1000",
+                               [family, data, controls](benchmark::State& st) {
+                                 for (auto _ : st) {
+                                   Bicop bc(family);
+                                   bc.set_var_types({ "d", "c" });
+                                   bc.fit(*data, controls);
+                                   benchmark::DoNotOptimize(bc);
+                                 }
+                               });
+
+  auto u_cont =
+    std::make_shared<const Eigen::MatrixXd>(bench::sim_data(family, 0, n));
+  FitControlsBicop controls_w({ family }, "mle");
+  controls_w.set_weights(bench::weights(n));
+  benchmark::RegisterBenchmark(
+    "bicop/fit_mle_weighted/" + fam_name + "/n=1000",
+    [family, u_cont, controls_w](benchmark::State& st) {
+      for (auto _ : st) {
+        Bicop bc(family);
+        bc.fit(*u_cont, controls_w);
+        benchmark::DoNotOptimize(bc);
+      }
+    });
+}
+
+void
+register_select_benchmarks()
+{
+  auto reg = [](const std::string& set_name,
+                const std::vector<BicopFamily>& set,
+                BicopFamily gen,
+                double tau,
+                size_t n) {
+    auto u =
+      std::make_shared<const Eigen::MatrixXd>(bench::sim_data_tau(gen, tau, n));
+    FitControlsBicop controls(set, "mle");
+    std::ostringstream name;
+    name << "bicop/select/" << set_name << "/data=" << get_family_name(gen)
+         << "/tau=" << tau << "/n=" << n;
+    benchmark::RegisterBenchmark(name.str(),
+                                 [u, controls](benchmark::State& st) {
+                                   for (auto _ : st) {
+                                     Bicop bc;
+                                     bc.select(*u, controls);
+                                     benchmark::DoNotOptimize(bc);
+                                   }
+                                 });
+  };
+  for (auto gen : bench::tau_families) {
+    for (double tau : { 0.2, 0.5, 0.8 }) {
+      for (size_t n : { size_t(200), size_t(1000) }) {
+        reg("parametric", bicop_families::parametric, gen, tau, n);
+      }
+    }
+  }
+  for (auto gen : { BicopFamily::clayton, BicopFamily::student }) {
+    for (size_t n : { size_t(200), size_t(1000) }) {
+      reg("all", bicop_families::all, gen, 0.5, n);
+    }
+  }
 }
 
 void
@@ -155,9 +237,11 @@ struct Registrar
       register_eval_benchmarks(family);
       register_fit_benchmarks(family);
     }
-    for (auto family : { BicopFamily::gaussian, BicopFamily::clayton }) {
+    for (auto family :
+         { BicopFamily::gaussian, BicopFamily::clayton, BicopFamily::bb8 }) {
       register_discrete_benchmarks(family);
     }
+    register_select_benchmarks();
   }
 };
 const Registrar registrar;

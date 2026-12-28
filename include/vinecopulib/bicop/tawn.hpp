@@ -38,6 +38,7 @@ private:
 
   // density and h-functions, for their values and derivatives
   friend class AutodiffBicop<TawnBicop, ExtremeValueBicop>;
+  static constexpr int num_parameters = 3;
 
   Eigen::VectorXd hfunc2_raw(const Eigen::MatrixXd& u,
                              const Eigen::MatrixXd& parameters) override;
@@ -146,7 +147,7 @@ private:
 
   Eigen::MatrixXd tau_to_parameters(const double& tau) override;
 
-  Eigen::VectorXd get_start_parameters(const double) override;
+  Eigen::MatrixXd get_start_parameters(const double) override;
 
   void flip() override;
 };

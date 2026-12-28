@@ -27,6 +27,7 @@ public:
 private:
   // density and h-function, for their values and derivatives
   friend class AutodiffBicop<Bb7Bicop, ArchimedeanBicop>;
+  static constexpr int num_parameters = 2;
 
   // With l_i = log(1 - u_i), p_i = (1 - u_i)^theta and b_i = -log(1 - p_i)
   // (the Joe generator), the generator is exp(delta b) - 1 and
@@ -171,6 +172,8 @@ private:
   Eigen::MatrixXd parameters_to_taildep(const Eigen::MatrixXd& par) override;
 
   Eigen::MatrixXd tau_to_parameters(const double& tau) override;
+
+  Eigen::MatrixXd get_start_parameters(const double tau) override;
 };
 }
 

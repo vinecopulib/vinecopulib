@@ -4,6 +4,8 @@
 // the MIT license. For a copy, see the LICENSE file in the root directory of
 // vinecopulib or https://vinecopulib.github.io/vinecopulib/.
 
+#include <vinecopulib/bicop/frank.hpp>
+#include <vinecopulib/bicop/joe.hpp>
 #include <vinecopulib/misc/tools_integration.hpp>
 #include <vinecopulib/misc/tools_stl.hpp>
 
@@ -54,5 +56,23 @@ inline Eigen::MatrixXd
 Bb8Bicop::tau_to_parameters(const double& tau)
 {
   return no_tau_to_parameters(tau);
+}
+
+//! Two starting values: next to the Joe end (`delta = 1`, `theta` matching
+//! Kendall's tau), and halfway from there to the Frank end: `theta` at its
+//! upper bound and `(1 - delta)^theta = exp(-eta)`, where `eta` is the Frank
+//! parameter matching Kendall's tau. As `theta` grows, BB8 with this `delta`
+//! tends to that Frank copula.
+inline Eigen::MatrixXd
+Bb8Bicop::get_start_parameters(const double tau)
+{
+  const double t = std::fabs(tau);
+  const double theta_max = parameters_upper_bounds_(0);
+  const double theta = JoeBicop().tau_to_parameters(t)(0);
+  const double eta = FrankBicop().tau_to_parameters(t)(0);
+  Eigen::MatrixXd par(2, 2);
+  par << theta, (theta + theta_max) / 2, 0.998,
+    1 - std::exp(-eta / theta_max) / 2;
+  return par;
 }
 }

@@ -69,6 +69,15 @@ ParBicop::fit(const Eigen::MatrixXd& data,
               size_t,
               const Eigen::VectorXd& weights)
 {
+  fit_above(data, method, weights, get_parameters_lower_bounds());
+}
+
+inline void
+ParBicop::fit_above(const Eigen::MatrixXd& data,
+                    const std::string& method,
+                    const Eigen::VectorXd& weights,
+                    const Eigen::MatrixXd& lower_bounds)
+{
   // for independence copula we don't have to do anything
   if (family_ == BicopFamily::indep) {
     set_loglik(0.0);
@@ -76,124 +85,123 @@ ParBicop::fit(const Eigen::MatrixXd& data,
   }
 
   check_fit_method(method);
-  double tau = wdm::wdm(data, "tau", weights)(0, 1);
+  double tau = wdm::wdm(data.leftCols(2), "tau", weights)(0, 1);
 
   // for method itau and one-parameter families we don't need to optimize
-  int npars = static_cast<int>(get_npars()) - (method == "itau");
-  if (npars == 0) {
+  if ((method == "itau") && (get_npars() == 1)) {
     set_parameters(tau_to_parameters(tau));
     set_loglik(loglik(data, weights));
     return;
   }
 
-  // Set bounds and starting values
-  auto lb = get_parameters_lower_bounds();
-  auto ub = get_parameters_upper_bounds();
-  adjust_parameters_bounds(lb, ub, tau, method);
-  auto initial_parameters = get_start_parameters(winsorize_tau(tau));
-
-  // find (pseudo-) mle. the optimizer works in an unconstrained space and only
-  // ever sees natural parameters; it needs both the value and the gradient.
-  // continuous data uses the analytic (or finite-difference) score leaves via
-  // `logpdf_deriv_raw`; discrete data (whose likelihood uses h-function
-  // differences) falls back to a finite difference of the total log-likelihood.
-  const bool continuous = (var_types_ == std::vector<std::string>{ "c", "c" });
-  tools_optimization::Objective objective;
-  if (method == "mle") {
-    objective = [&data, &weights, this, continuous, lb, ub](
-                  const Eigen::VectorXd& pars, Eigen::VectorXd& grad) {
-      this->set_parameters(pars);
-      double val = this->loglik(data, weights);
-      if (grad.size() > 0) {
-        if (continuous) {
-          Eigen::ArrayXd w = Eigen::ArrayXd::Ones(data.rows());
-          if (weights.size() > 0)
-            w = weights.array();
-          for (Eigen::Index k = 0; k < pars.size(); ++k) {
-            Eigen::ArrayXd dw =
-              this
-                ->logpdf_deriv_raw(
-                  data, pars.transpose(), "par" + std::to_string(k + 1))
-                .array() *
-              w;
-            grad(k) = dw.isFinite().select(dw, 0.0).sum();
-          }
-        } else {
-          grad = this->fd_grad(
-            [&data, &weights, this](const Eigen::VectorXd& p) {
-              this->set_parameters(p);
-              return this->loglik(data, weights);
-            },
-            pars,
-            lb,
-            ub);
-        }
-      }
-      return val;
-    };
-  } else {
-    // profile likelihood: the first parameter is held fixed, only the second
-    // is optimized.
-    set_parameters(initial_parameters);
-    initial_parameters(0) = initial_parameters(1);
-    initial_parameters.conservativeResize(1);
-    objective = [&data, &weights, this, continuous, lb, ub](
-                  const Eigen::VectorXd& pars, Eigen::VectorXd& grad) {
-      Eigen::VectorXd newpars(2);
-      newpars(0) = this->get_parameters()(0);
-      newpars(1) = pars(0);
-      this->set_parameters(newpars);
-      double val = this->loglik(data, weights);
-      if (grad.size() > 0) {
-        if (continuous) {
-          Eigen::ArrayXd w = Eigen::ArrayXd::Ones(data.rows());
-          if (weights.size() > 0)
-            w = weights.array();
-          Eigen::ArrayXd dw =
-            this->logpdf_deriv_raw(data, newpars.transpose(), "par2").array() *
-            w;
-          grad(0) = dw.isFinite().select(dw, 0.0).sum();
-        } else {
-          grad = this->fd_grad(
-            [&data, &weights, this](const Eigen::VectorXd& p) {
-              Eigen::VectorXd np(2);
-              np(0) = this->get_parameters()(0);
-              np(1) = p(0);
-              this->set_parameters(np);
-              return this->loglik(data, weights);
-            },
-            pars,
-            lb,
-            ub);
-        }
-      }
-      return val;
-    };
-  }
-
-  tools_optimization::Optimizer optimizer;
-  auto newpars = optimizer.optimize(initial_parameters, lb, ub, objective);
-
-  // check if fit is reasonable, otherwise increase search interval
-  // and refit
-  if (tools_stl::is_member(family_, bicop_families::one_par) &&
-      (optimizer.get_objective_max() < -0.1)) {
-    newpars = optimizer.optimize(initial_parameters,
-                                 get_parameters_lower_bounds(),
-                                 get_parameters_upper_bounds(),
-                                 objective);
-  }
-
-  // finalize fitted model
+  Eigen::VectorXd lb = lower_bounds;
+  Eigen::VectorXd ub = get_parameters_upper_bounds();
+  Eigen::MatrixXd starts = get_start_parameters(winsorize_tau(tau));
   if (method == "itau") {
-    // only the second parameter has been optimized
-    newpars.conservativeResize(2);
-    std::swap(newpars(0), newpars(1));
-    newpars(0) = get_parameters()(0);
+    // the first parameter is set from Kendall's tau, the second maximizes the
+    // profile likelihood; Student's degrees of freedom are searched up to 15
+    lb(0) = ub(0) = starts(0, 0);
+    if (family_ == BicopFamily::student) {
+      ub(1) = 15;
+    }
   }
 
-  set_parameters(newpars);
-  set_loglik(optimizer.get_objective_max());
+  // the objective is the average log-likelihood, so that the optimizer's
+  // tolerance does not depend on the sample size. As in `pdf()`, densities are
+  // floored at DBL_MIN; a NaN or overflowing density makes a parameter
+  // infeasible.
+  const bool continuous = (var_types_ == std::vector<std::string>{ "c", "c" });
+  const Eigen::VectorXd w =
+    weights.size() > 0 ? weights : Eigen::VectorXd::Ones(data.rows());
+  const double w_sum = std::max(w.sum(), DBL_MIN);
+  const double log_min = std::log(DBL_MIN);
+  const double log_max = 709; // just below log(DBL_MAX)
+  auto average = [&](const Eigen::ArrayXd& log_pdf) {
+    if (!(log_pdf < log_max).all()) {
+      return std::numeric_limits<double>::quiet_NaN();
+    }
+    return w.dot(log_pdf.max(log_min).matrix()) / w_sum;
+  };
+  auto log_pdf = [&](const Eigen::MatrixXd& u, const Eigen::MatrixXd& pars) {
+    return Eigen::VectorXd(pdf(u, pars).array().log());
+  };
+  // log density and scores at the last parameters they were requested for: the
+  // starting Hessian and the optimizer's first evaluation share them
+  Eigen::VectorXd last;
+  Eigen::MatrixXd terms;
+  auto update_terms = [&](const Eigen::VectorXd& pars) {
+    if (last.size() > 0 && last.isApprox(pars, 1e-14)) {
+      return;
+    }
+    last = pars;
+    if (continuous) {
+      terms = logpdf_and_scores(data, pars.transpose());
+    } else {
+      terms.setConstant(data.rows(), pars.size() + 1, NAN);
+      terms.col(0) = log_pdf(data, pars.transpose());
+    }
+    for (Eigen::Index k = 1; k < terms.cols(); ++k) {
+      // floored densities do not depend on the parameters
+      terms.col(k) =
+        (terms.col(0).array() < log_min).select(0.0, terms.col(k)).eval();
+      if (!terms.col(k).allFinite()) {
+        terms.col(k) =
+          fd_deriv(log_pdf, data, pars.transpose(), static_cast<int>(k) - 1);
+      }
+    }
+  };
+  tools_optimization::Objective objective = [&](const Eigen::VectorXd& pars,
+                                                Eigen::VectorXd& grad) {
+    if (grad.size() == 0) {
+      return average(log_pdf(data, pars.transpose()));
+    }
+    update_terms(pars);
+    grad = terms.rightCols(pars.size()).transpose() * w / w_sum;
+    return average(terms.col(0));
+  };
+
+  // the likelihood can have several local maxima: every starting value is
+  // optimized, and the highest maximum kept
+  tools_optimization::Optimizer optimizer;
+  double best = -std::numeric_limits<double>::infinity();
+  for (Eigen::Index j = 0; j < starts.cols(); ++j) {
+    Eigen::VectorXd start = starts.col(j).cwiseMax(lb).cwiseMin(ub);
+    Eigen::MatrixXd hessian;
+    if ((lb.array() < ub.array()).count() > 1) {
+      // along the bound a start lies on, the likelihood is that of a nested
+      // family: starting from its maximum, the fit is never worse
+      const Eigen::Array<bool, Eigen::Dynamic, 1> fixed =
+        starts.col(j).array() == lb.array() ||
+        starts.col(j).array() == ub.array();
+      if (fixed.any()) {
+        start = optimizer.optimize(
+          start, fixed.select(start, lb), fixed.select(start, ub), objective);
+      }
+      // the outer product of the scores at the start approximates the Hessian
+      update_terms(start);
+      const auto s = terms.rightCols(start.size());
+      hessian = s.transpose() * w.asDiagonal() * s / w_sum;
+    }
+    Eigen::VectorXd pars =
+      optimizer.optimize(start, lb, ub, objective, hessian);
+    if (j == 0 || optimizer.get_objective_max() > best) {
+      best = optimizer.get_objective_max();
+      set_parameters(pars);
+    }
+  }
+  set_loglik(best * w_sum);
+}
+
+inline Eigen::MatrixXd
+ParBicop::logpdf_and_scores(const Eigen::MatrixXd& u,
+                            const Eigen::MatrixXd& parameters)
+{
+  Eigen::MatrixXd out(u.rows(), parameters.cols() + 1);
+  out.col(0) = pdf_raw(u, parameters).array().log();
+  for (Eigen::Index k = 1; k < out.cols(); ++k) {
+    out.col(k) = logpdf_deriv_raw(u, parameters, "par" + std::to_string(k));
+  }
+  return out;
 }
 
 //! ensures that starting values are sufficiently separated from bounds
@@ -205,57 +213,13 @@ ParBicop::winsorize_tau(double tau) const
   if (tau < 0) {
     sign = -1.0;
   }
-  if (std::abs(tau) < 0.01) {
+  // also for an undefined (NaN) tau, as with a constant margin
+  if (!(std::abs(tau) >= 0.01)) {
     tau = 0.01 * sign;
   } else if (std::abs(tau) > 0.9) {
     tau = 0.9 * sign;
   }
   return tau;
-}
-
-//! adjusts parameter bounds for better search intervals.
-inline void
-ParBicop::adjust_parameters_bounds(Eigen::MatrixXd& lb,
-                                   Eigen::MatrixXd& ub,
-                                   const double& tau,
-                                   const std::string& method)
-{
-  if (method == "itau") {
-    // for pseudo mle, we can ignore the first parameter
-    lb(0) = lb(1);
-    ub(0) = ub(1);
-    lb.conservativeResize(1, 1);
-    ub.conservativeResize(1, 1);
-    if (family_ == BicopFamily::student) {
-      // the df parameter doesn't need to be estimated as accurately
-      ub(0) = 15;
-    }
-  }
-
-  // refine search interval for Brent algorithm
-  double eps = (var_types_ == std::vector<std::string>{ "c", "c" }) ? 0.1 : 0.6;
-  if (tools_stl::is_member(family_, bicop_families::one_par)) {
-    auto lb2 = lb;
-    auto ub2 = ub;
-    if (tools_stl::is_member(family_, bicop_families::rotationless)) {
-      lb = tau_to_parameters(std::max(tau - eps, -0.99));
-      ub = tau_to_parameters(std::min(tau + eps, 0.99));
-    } else {
-      lb = tau_to_parameters(std::max(std::fabs(tau) - eps, 1e-10));
-      ub = tau_to_parameters(std::min(std::fabs(tau) + eps, 0.95));
-    }
-    // make sure that parameter bounds are respected
-    lb = lb2.cwiseMax(lb);
-    ub = ub2.cwiseMin(ub);
-  }
-
-  if (family_ == BicopFamily::tawn) {
-    Eigen::VectorXd lb2(3), ub2(3);
-    lb2 << 0.3, 0.3, 1.5;
-    ub2 << 1, 1, 7;
-    lb = lb2;
-    ub = ub2;
-  }
 }
 
 //! Sanity checks
@@ -389,29 +353,6 @@ ParBicop::fd_deriv(
   Eigen::ArrayXd eps = u_plus.col(col).array() - u_minus.col(col).array();
   return ((f(u_plus, parameters) - f(u_minus, parameters)).array() / eps)
     .matrix();
-}
-
-//! central finite differences of a scalar objective `f` w.r.t. each
-//! optimization variable, with steps clipped to `[lb, ub]`.
-inline Eigen::VectorXd
-ParBicop::fd_grad(const std::function<double(const Eigen::VectorXd&)>& f,
-                  const Eigen::VectorXd& x,
-                  const Eigen::VectorXd& lb,
-                  const Eigen::VectorXd& ub)
-{
-  Eigen::VectorXd grad(x.size());
-  for (Eigen::Index k = 0; k < x.size(); ++k) {
-    double eps = 1e-4 * std::max(1.0, std::fabs(x(k)));
-    double xp = std::min(x(k) + eps, ub(k));
-    double xm = std::max(x(k) - eps, lb(k));
-    Eigen::VectorXd xpv = x;
-    Eigen::VectorXd xmv = x;
-    xpv(k) = xp;
-    xmv(k) = xm;
-    double denom = xp - xm;
-    grad(k) = denom > 0.0 ? (f(xpv) - f(xmv)) / denom : 0.0;
-  }
-  return grad;
 }
 
 inline Eigen::VectorXd
