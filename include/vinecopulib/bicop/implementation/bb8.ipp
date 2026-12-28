@@ -59,9 +59,10 @@ Bb8Bicop::tau_to_parameters(const double& tau)
 }
 
 //! Two starting values: next to the Joe end (`delta = 1`, `theta` matching
-//! Kendall's tau), and halfway from there to the Frank end (`theta` at its
-//! upper bound, `delta` such that `theta * delta` is close to the Frank
-//! parameter matching Kendall's tau).
+//! Kendall's tau), and halfway from there to the Frank end: `theta` at its
+//! upper bound and `(1 - delta)^theta = exp(-eta)`, where `eta` is the Frank
+//! parameter matching Kendall's tau. As `theta` grows, BB8 with this `delta`
+//! tends to that Frank copula.
 inline Eigen::MatrixXd
 Bb8Bicop::get_start_parameters(const double tau)
 {

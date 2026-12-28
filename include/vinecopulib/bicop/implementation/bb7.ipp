@@ -54,11 +54,11 @@ Bb7Bicop::tau_to_parameters(const double& tau)
   return no_tau_to_parameters(tau);
 }
 
-//! Two starting values: just inside the Clayton end (`theta = 1`, lower tail
-//! dependence only, `delta` matching Kendall's tau), and halfway between that
-//! end and the Joe end (`delta` at its lower bound, upper tail dependence only,
-//! `theta` matching Kendall's tau). The Clayton end itself is a boundary where
-//! the likelihood often has a local maximum of its own.
+//! Two starting values: the Clayton end (`theta = 1`, lower tail dependence
+//! only, `delta` matching Kendall's tau), and halfway between that end and the
+//! Joe end (`delta` at its lower bound, upper tail dependence only, `theta`
+//! matching Kendall's tau). The likelihood often has a maximum on or next to
+//! the Clayton end; a fit from there is no worse than the Clayton fit.
 inline Eigen::MatrixXd
 Bb7Bicop::get_start_parameters(const double tau)
 {
@@ -66,7 +66,7 @@ Bb7Bicop::get_start_parameters(const double tau)
   const double theta = JoeBicop().tau_to_parameters(t)(0);
   const double delta = 2 * t / (1 - t);
   Eigen::MatrixXd par(2, 2);
-  par << (1.0 + theta) / 2, 1.05, (parameters_lower_bounds_(1) + delta) / 2,
+  par << (1.0 + theta) / 2, 1.0, (parameters_lower_bounds_(1) + delta) / 2,
     delta;
   return par;
 }

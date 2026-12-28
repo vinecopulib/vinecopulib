@@ -100,8 +100,8 @@ TawnBicop::hfunc2_deriv2_raw(const Eigen::MatrixXd& u,
 
 //! Two starting values, with the dependence on either side: weights
 //! (0.9, 2 |tau|) and (2 |tau|, 0.9) with `theta = 2`, which roughly match
-//! Kendall's tau. Capping the weights at 0.9 keeps the starts off the upper
-//! bound, which the optimizer leaves slowly; the two coincide at the cap.
+//! Kendall's tau up to 0.45. Beyond, both weights are 0.9 and the two starts
+//! coincide: at the upper bound 1, the scores are unbounded.
 inline Eigen::MatrixXd
 TawnBicop::get_start_parameters(const double tau)
 {

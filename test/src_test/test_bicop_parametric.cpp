@@ -1287,12 +1287,16 @@ TEST(BicopMle, fits_at_least_as_well_as_nested_families)
     { BicopFamily::bb7, BicopFamily::clayton, 1 },
     { BicopFamily::bb8, BicopFamily::joe, 0 }
   };
-  auto check = [&](const Eigen::MatrixXd& u, const Eigen::VectorXd& w) {
+  auto check = [&](const Eigen::MatrixXd& u,
+                   const Eigen::VectorXd& w,
+                   const std::vector<std::string>& var_types = { "c", "c" }) {
     for (int rotation : { 0, 180 }) {
       for (const auto& n : nested) {
         FitControlsBicop controls;
         controls.set_weights(w);
         Bicop family(n.family, rotation), sub(n.sub, rotation);
+        family.set_var_types(var_types);
+        sub.set_var_types(var_types);
         family.fit(u, controls);
         sub.fit(u, controls);
         const double par = sub.get_parameters()(0);
@@ -1319,6 +1323,15 @@ TEST(BicopMle, fits_at_least_as_well_as_nested_families)
     w(i) = std::pow(0.5, static_cast<double>(w.size() - 1 - i) / 126);
   }
   check(gumbel(5, 500, 3), w);
+  // the best BB7 fit at rotation 0 is on the Clayton edge, with a binary first
+  // variable; the likelihood has another maximum at theta = 6
+  Eigen::MatrixXd v =
+    Bicop(BicopFamily::clayton, 0, Eigen::VectorXd::Constant(1, 18))
+      .simulate(300, false, { 1 });
+  Eigen::MatrixXd x(v.rows(), 4);
+  x << (v.col(0).array() * 2).ceil() / 2, v.col(1),
+    (v.col(0).array() * 2).floor() / 2, v.col(1);
+  check(x, Eigen::VectorXd(), { "d", "c" });
 
   // #810: the maximum of BB7 at rotation 180 is next to the Clayton edge, at
   // theta = 1.006 (3352.33), and above the Clayton fit (3351.86)
@@ -1346,6 +1359,26 @@ TEST(BicopMle, identical_columns)
     EXPECT_TRUE(std::isfinite(bc.get_loglik())) << bc.str();
     Bicop inside(family, 0, (lb + 9 * ub) / 10);
     EXPECT_GE(bc.get_loglik(), inside.loglik(u)) << bc.str();
+  }
+}
+
+// Kendall's tau is undefined for a constant column or zero weights: fits are
+// finite nevertheless.
+TEST(BicopMle, undefined_kendalls_tau)
+{
+  Eigen::MatrixXd u = tools_stats::simulate_uniform(50, 2, false, { 1 });
+  Eigen::MatrixXd constant = u;
+  constant.col(0).setConstant(0.3);
+  FitControlsBicop zero_weights;
+  zero_weights.set_weights(Eigen::VectorXd::Zero(u.rows()));
+  for (auto family : bicop_families::parametric) {
+    Bicop bc(family);
+    bc.fit(constant);
+    EXPECT_TRUE(bc.get_parameters().allFinite()) << bc.str();
+    EXPECT_GE(bc.get_loglik(), -1e-6) << bc.str();
+    bc.fit(u, zero_weights);
+    EXPECT_TRUE(bc.get_parameters().allFinite()) << bc.str();
+    EXPECT_EQ(bc.get_loglik(), 0.0) << bc.str();
   }
 }
 

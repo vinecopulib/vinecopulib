@@ -113,7 +113,7 @@ ParBicop::fit_above(const Eigen::MatrixXd& data,
   const bool continuous = (var_types_ == std::vector<std::string>{ "c", "c" });
   const Eigen::VectorXd w =
     weights.size() > 0 ? weights : Eigen::VectorXd::Ones(data.rows());
-  const double w_sum = w.sum();
+  const double w_sum = std::max(w.sum(), DBL_MIN);
   const double log_min = std::log(DBL_MIN);
   const double log_max = 709; // just below log(DBL_MAX)
   auto average = [&](const Eigen::ArrayXd& log_pdf) {
@@ -166,9 +166,18 @@ ParBicop::fit_above(const Eigen::MatrixXd& data,
   double best = -std::numeric_limits<double>::infinity();
   for (Eigen::Index j = 0; j < starts.cols(); ++j) {
     Eigen::VectorXd start = starts.col(j).cwiseMax(lb).cwiseMin(ub);
-    // the outer product of the scores at the start approximates the Hessian
     Eigen::MatrixXd hessian;
     if ((lb.array() < ub.array()).count() > 1) {
+      // along the bound a start lies on, the likelihood is that of a nested
+      // family: starting from its maximum, the fit is never worse
+      const Eigen::Array<bool, Eigen::Dynamic, 1> fixed =
+        starts.col(j).array() == lb.array() ||
+        starts.col(j).array() == ub.array();
+      if (fixed.any()) {
+        start = optimizer.optimize(
+          start, fixed.select(start, lb), fixed.select(start, ub), objective);
+      }
+      // the outer product of the scores at the start approximates the Hessian
       update_terms(start);
       const auto s = terms.rightCols(start.size());
       hessian = s.transpose() * w.asDiagonal() * s / w_sum;
@@ -204,7 +213,8 @@ ParBicop::winsorize_tau(double tau) const
   if (tau < 0) {
     sign = -1.0;
   }
-  if (std::abs(tau) < 0.01) {
+  // also for an undefined (NaN) tau, as with a constant margin
+  if (!(std::abs(tau) >= 0.01)) {
     tau = 0.01 * sign;
   } else if (std::abs(tau) > 0.9) {
     tau = 0.9 * sign;
