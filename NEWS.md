@@ -17,9 +17,10 @@
   are not sorted again (#816)
 
 * Speed up `tll` fits: the sums over the observations at the grid points are
-  products of small matrices. They leave out observations far from a grid
-  point, all of them more than ten bandwidths away. Fitted grids change in the
-  last digits, and more only where a line of the grid has no observation that
+  products of small matrices, and data that are pseudo-observations already
+  are not ranked again. The sums leave out observations far from a grid point,
+  all of them more than ten bandwidths away. Fitted grids change in the last
+  digits, and more only where a line of the grid has no observation that
   close: `nonparametric_mult` of 0.1 or less (#816)
 
 * Speed up `tll` fits to discrete data: finding the observations compatible

@@ -272,6 +272,32 @@ TEST(test_tools_stats, ace_stops_at_the_rounding_error_of_its_criterion)
   }
 }
 
+// Ranking pseudo-observations again gives them back, with their order read off
+// their values or found by sorting.
+TEST(test_tools_stats, pseudo_obs_of_a_pair_keep_their_ranks)
+{
+  for (int n : { 1, 2, 11, 500 }) {
+    const Eigen::MatrixXd u = tools_stats::simulate_uniform(n, 2, false, { 7 });
+    const Eigen::MatrixXd ranked = tools_stats::to_pseudo_obs(u);
+    // ranks up to a small error, and in one column only
+    const Eigen::MatrixXd close =
+      ranked.array() + (u.array() - 0.5) * 0.9 / (n + 1.0);
+    Eigen::MatrixXd mixed = ranked;
+    mixed.col(1) = u.col(1);
+    for (const auto& x : { ranked, u, close, mixed }) {
+      EXPECT_EQ(tools_stats::pair_soft_pseudo_obs(x, Eigen::VectorXd(), 0.0),
+                ranked)
+        << "n = " << n;
+    }
+    EXPECT_LE((tools_stats::pair_soft_pseudo_obs(
+                 1.0 - ranked.array(), Eigen::VectorXd(), 0.0) -
+               (1.0 - ranked.array()).matrix())
+                .cwiseAbs()
+                .maxCoeff(),
+              1e-15);
+  }
+}
+
 // The transforms only depend on the order of the observations, whether it is
 // read off pseudo-observations or found by sorting.
 TEST(test_tools_stats, ace_depends_on_the_ranks_only)
