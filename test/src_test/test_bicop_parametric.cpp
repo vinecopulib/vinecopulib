@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <vinecopulib/misc/tools_constants.hpp>
 
 namespace test_bicop_parametric {
 using namespace vinecopulib;
