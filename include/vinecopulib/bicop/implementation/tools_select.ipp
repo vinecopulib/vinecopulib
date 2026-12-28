@@ -37,6 +37,10 @@ create_candidate_bicops(const Eigen::MatrixXd& data,
   double tau = 0.0;
   if (rotated || preselected) {
     tau = wdm::wdm(data.leftCols(2), "tau", controls.get_weights())(0, 1);
+  } else {
+    // wdm() checks the weights, the independence copula does not
+    wdm::utils::validate_weights(
+      wdm::utils::convert_vec(controls.get_weights()));
   }
   std::vector<int> which_rotations;
   if (controls.get_allow_rotations()) {

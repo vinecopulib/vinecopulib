@@ -172,6 +172,28 @@ candidates(const Eigen::MatrixXd& u, const FitControlsBicop& controls)
   return out;
 }
 
+TEST(bicop_select, negative_weights_are_rejected_for_every_family_set)
+{
+  const Eigen::MatrixXd u = tools_stats::simulate_uniform(50, 2, false, { 1 });
+  const Eigen::VectorXd ones = Eigen::VectorXd::Ones(50);
+  Eigen::VectorXd negative = ones;
+  negative(7) = -0.5;
+  using families = std::vector<BicopFamily>;
+  for (const auto& set : { families{ BicopFamily::indep },
+                           families{ BicopFamily::gaussian },
+                           families{ BicopFamily::clayton },
+                           families{ BicopFamily::tll },
+                           bicop_families::all }) {
+    FitControlsBicop controls(set);
+    Bicop bicop;
+    controls.set_weights(ones);
+    EXPECT_NO_THROW(bicop.select(u, controls)) << get_family_name(set[0]);
+    controls.set_weights(negative);
+    EXPECT_THROW(bicop.select(u, controls), std::runtime_error)
+      << get_family_name(set[0]);
+  }
+}
+
 TEST(bicop_select, candidates_follow_the_family_set_and_the_sign_of_dependence)
 {
   using candidate_list = std::vector<std::pair<BicopFamily, int>>;
