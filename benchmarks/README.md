@@ -125,33 +125,22 @@ build-bench/bin/normalization_study
 
 ## The maximum-likelihood study
 
-`src/mle_study.cpp` checks parametric maximum-likelihood fits. It has four
-modes:
+`src/mle_study.cpp` checks parametric maximum-likelihood fits, continuous,
+discrete and weighted, in two ways:
 
-- `regression <out.json>` fits every parametric family, at the rotations
-  selection tries, to a deterministic collection of correctly specified and
-  misspecified samples (continuous, discrete and weighted), runs family
-  selection on each, and records log-likelihoods, parameters, timings and the
-  projected gradient at each fit.
-- `compare <base.json> <new.json>` compares two such runs, typically from two
-  builds. Each decrease in log-likelihood is re-evaluated at both parameter
-  sets with the current build, which tells a fit that fell short from a
-  likelihood that was computed wrongly before.
-- `reference [<dump-dir>]` compares fits on a targeted set of hard cases with a
-  derivative-free reference: a grid over the whole parameter box, clustered
-  near the bounds, then Nelder-Mead from the best grid points. It also reports
-  the distinct local maxima the grid finds. The reference is a numerical check,
-  not a certified global maximum.
-- `audit` evaluates densities and scores on and next to the parameter bounds
-  and flags non-finite or trimmed densities and scores that disagree with
-  finite differences, separately for arguments in `[1e-6, 1 - 1e-6]`.
+- fits of the families with several parameters are compared with those of the
+  one-parameter families nested in them (BB1 with Clayton and Gumbel, BB8 with
+  Joe, ...), over a range of dependence strengths;
+- fits on a targeted set of hard cases are compared with a derivative-free
+  reference: a grid over the whole parameter box, clustered near the bounds,
+  then Nelder-Mead from the best grid points. The distinct local maxima on the
+  grid are printed too. The reference is a numerical check, not a certified
+  global maximum.
 
-It is a study, not a regression test: run it when changing the optimizer, the
-starting values or a density.
+Fits short by more than 0.01 are marked `!!`. It is a study, not a regression
+test: run it when changing the optimizer, the starting values or a density.
 
 ```bash
 cmake --build build-bench -j --target mle_study
-build-bench/bin/mle_study regression base.json   # on the base build
-build-bench/bin/mle_study regression new.json    # on the changed build
-build-bench/bin/mle_study compare base.json new.json
+build-bench/bin/mle_study
 ```
