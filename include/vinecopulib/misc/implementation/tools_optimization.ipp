@@ -241,11 +241,14 @@ Optimizer::brent(double x0,
 //!   stops as stalled when that fails too;
 //! - updates `B` by BFGS when the curvature condition holds.
 //!
+//! It also stops as stalled when a step improves neither `m` nor the projected
+//! gradient, which happens where `m` is flat up to rounding.
+//!
 //! `B` starts from `hessian` when one is given, and is positive definite;
 //! otherwise from a multiple of the identity that makes the first step 10% of
 //! the box, rescaled after the first step.
 //!
-//! Accepted steps always decrease `m`, so the last iterate is the best one.
+//! Accepted steps never increase `m`, so the last iterate is the best one.
 inline Eigen::VectorXd
 Optimizer::bfgs(const Eigen::VectorXd& initial_parameters,
                 const Eigen::VectorXd& lower_bounds,
@@ -389,13 +392,19 @@ Optimizer::bfgs(const Eigen::VectorXd& initial_parameters,
     return false;
   };
 
-  status_ = Status::stalled;
+  double m_last = inf, pg_last = inf;
   while (true) {
     const double pg = (project(z - g) - z).cwiseAbs().maxCoeff();
     if (pg <= controls_.gtol) {
       status_ = Status::converged;
       break;
     }
+    if (m >= m_last && pg >= pg_last) {
+      status_ = Status::stalled;
+      break;
+    }
+    m_last = m;
+    pg_last = pg;
     if (run_calls_ >= controls_.maxeval) {
       status_ = Status::max_evaluations;
       break;

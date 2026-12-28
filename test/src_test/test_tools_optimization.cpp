@@ -388,6 +388,23 @@ TEST(test_tools_optimization, leaves_a_cusp_on_a_bound)
   EXPECT_LT(opt.get_objective_calls(), 60u);
 }
 
+// A gradient that is not small where the objective is flat up to rounding
+TEST(test_tools_optimization, stops_when_steps_change_nothing)
+{
+  Objective f = [](const Eigen::VectorXd& x, Eigen::VectorXd& grad) {
+    if (grad.size() > 0) {
+      for (Eigen::Index k = 0; k < x.size(); ++k) {
+        grad(k) = (x(k) < 0.5) ? 1e-5 : -1e-5;
+      }
+    }
+    return 1e10;
+  };
+  Optimizer opt;
+  opt.optimize(vec({ 0.2, 0.3 }), vec({ 0, 0 }), vec({ 1, 1 }), f);
+  EXPECT_EQ(opt.get_status(), Status::stalled);
+  EXPECT_LT(opt.get_objective_calls(), 10u);
+}
+
 TEST(test_tools_optimization, size_checks_throw)
 {
   // `noexcept` keeps -Wnoexcept quiet: the throw under test comes from
