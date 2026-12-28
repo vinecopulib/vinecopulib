@@ -770,6 +770,36 @@ TEST(test_bicop_kernel, local_likelihood_has_the_sums_of_the_closed_form)
   }
 }
 
+// The sums run over the observations in batches. With a kernel that spans the
+// grid, every observation matters at every node, whichever batch it is in.
+TEST(test_bicop_kernel, local_likelihood_sums_all_batches)
+{
+  auto bc =
+    Bicop(BicopFamily::gaussian, 0, Eigen::MatrixXd::Constant(1, 1, 0.9));
+  const Eigen::MatrixXd data =
+    tools_stats::qnorm(bc.simulate(2500, false, { 3 }));
+  const Eigen::VectorXd weights =
+    0.5 + tools_stats::simulate_uniform(2500, 1, false, { 4 }).array();
+  const Eigen::Matrix2d B = 4.0 * Eigen::Matrix2d::Identity();
+  const Eigen::VectorXd nodes = Eigen::VectorXd::LinSpaced(8, -3.25, 3.25);
+  const Eigen::Index m = nodes.size();
+
+  TllLocalLikelihood tll;
+  for (const std::string method : { "constant", "linear", "quadratic" }) {
+    for (const auto& w : { Eigen::VectorXd(), weights }) {
+      const Eigen::MatrixXd fit =
+        tll.fit_local_likelihood(nodes, data, B, method, w);
+      for (Eigen::Index k = 0; k < m * m; ++k) {
+        const Eigen::Vector2d x(nodes(k / m), nodes(k % m));
+        const auto [estimate, influence] =
+          closed_form_local_likelihood(x, data, B, method, w);
+        EXPECT_NEAR(fit(k, 0) / estimate, 1.0, 1e-10) << method << " " << k;
+        EXPECT_NEAR(fit(k, 1) / influence, 1.0, 1e-10) << method << " " << k;
+      }
+    }
+  }
+}
+
 TEST(test_bicop_kernel, local_likelihood_needs_equally_spaced_nodes)
 {
   const Eigen::MatrixXd data =

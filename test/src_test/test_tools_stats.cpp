@@ -276,6 +276,14 @@ TEST(test_tools_stats, ace_stops_at_the_rounding_error_of_its_criterion)
 // their values or found by sorting.
 TEST(test_tools_stats, pseudo_obs_of_a_pair_keep_their_ranks)
 {
+  // weighted ranks are not the ranks, so they are never read off the values
+  const Eigen::VectorXd weights =
+    0.5 + tools_stats::simulate_uniform(500, 1, false, { 4 }).array();
+  const Eigen::MatrixXd unweighted = tools_stats::to_pseudo_obs(
+    tools_stats::simulate_uniform(500, 2, false, { 7 }));
+  EXPECT_EQ(tools_stats::pair_soft_pseudo_obs(unweighted, weights, 0.0, { 5 }),
+            tools_stats::to_pseudo_obs(unweighted, "random", weights, { 5 }));
+
   for (int n : { 1, 2, 11, 500 }) {
     const Eigen::MatrixXd u = tools_stats::simulate_uniform(n, 2, false, { 7 });
     const Eigen::MatrixXd ranked = tools_stats::to_pseudo_obs(u);
@@ -351,6 +359,12 @@ TEST(test_tools_stats, ace_ends_at_a_constant_conditional_expectation)
   // with three observations the window covers them all
   EXPECT_EQ(tools_stats::pairwise_mcor(x.topRows(3)), 0.0);
   EXPECT_EQ(tools_stats::pairwise_mcor(x.topRows(2)), 0.0);
+
+  // and a single one has no variance
+  for (const auto& w : { Eigen::VectorXd(), Eigen::VectorXd::Ones(1).eval() }) {
+    EXPECT_EQ(tools_stats::ace(x.topRows(1), w), Eigen::MatrixXd::Zero(1, 2));
+    EXPECT_EQ(tools_stats::pairwise_mcor(x.topRows(1), w), 0.0);
+  }
 }
 
 TEST(test_tools_stats, pairwise_mcor_is_finite_in_small_samples)
@@ -359,12 +373,6 @@ TEST(test_tools_stats, pairwise_mcor_is_finite_in_small_samples)
     const Eigen::VectorXd weights =
       Eigen::VectorXd::LinSpaced(static_cast<Eigen::Index>(n), 0.5, 1.5);
     for (int seed = 1; seed <= 40; ++seed) {
-
-  // and a single one has no variance
-  for (const auto& w : { Eigen::VectorXd(), Eigen::VectorXd::Ones(1).eval() }) {
-    EXPECT_EQ(tools_stats::ace(x.topRows(1), w), Eigen::MatrixXd::Zero(1, 2));
-    EXPECT_EQ(tools_stats::pairwise_mcor(x.topRows(1), w), 0.0);
-  }
       const Eigen::MatrixXd u =
         tools_stats::simulate_uniform(n, 2, false, { seed });
       for (double mcor : { tools_stats::pairwise_mcor(u),

@@ -118,6 +118,18 @@ TEST(tools_interpolation, normalization_converges_on_a_disconnected_surface)
   }
 }
 
+// With almost no mass in a corner that covers more than half of each margin,
+// the Newton steps move the grid and then give up, and the passes take over.
+TEST(tools_interpolation, normalization_converges_after_failed_newton_steps)
+{
+  const auto [g, w] = grid_and_weights(30);
+  for (double concentration : { 1.0, 5.0, 40.0 }) {
+    Eigen::MatrixXd v = concentrated_surface(g, concentration);
+    v.bottomRightCorner(16, 16) *= 1e-30;
+    expect_normalized_and_equivariant(g, w, v, std::to_string(concentration));
+  }
+}
+
 // the masses over a partition of the first argument add up to the strip's
 TEST(tools_interpolation, rect_mass_telescopes_in_the_first_argument)
 {
