@@ -22,6 +22,10 @@
   last digits, and more only where a line of the grid has no observation that
   close: `nonparametric_mult` of 0.1 or less (#816)
 
+* The h-functions of `tll` and their inverses look up the integrals along the
+  grid lines instead of summing them at each evaluation. Values change in the
+  last digits (#816)
+
 * Skip Kendall's tau and the tail statistics in `Bicop::select()` when no
   candidate family uses them, as for `tll` and `indep` (#816)
 

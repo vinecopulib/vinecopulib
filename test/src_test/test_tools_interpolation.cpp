@@ -296,6 +296,50 @@ TEST(tools_interpolation, conditional_cdf_and_quantile_agree)
   }
 }
 
+// On and between the nodes of an unequally spaced grid, with a density that
+// vanishes on whole cells: the cdf is the mass over `[0, u]`, and the quantile
+// is the smallest point at which the cdf reaches the level.
+TEST(tools_interpolation, conditional_cdf_and_quantile_handle_empty_cells)
+{
+  const int m = 30;
+  const Eigen::VectorXd z = Eigen::VectorXd::LinSpaced(m, -3.25, 3.25);
+  const Eigen::VectorXd g = tools_stats::pnorm(z);
+  Eigen::MatrixXd v = concentrated_surface(g, 20.0);
+  v.topRightCorner(m / 2, m / 2).setZero();
+  v.bottomLeftCorner(m / 2, m / 2).setZero();
+  InterpolationGrid grid(g, v);
+
+  Eigen::VectorXd points(2 * m + 1);
+  points << g, 0.5 * (g.head(m - 1) + g.tail(m - 1)), 0.0, 1.0;
+  for (size_t cond_var : { 1u, 2u }) {
+    const Eigen::Index free = (cond_var == 1) ? 1 : 0;
+    for (Eigen::Index c = 0; c < points.size(); ++c) {
+      const double u_cond = points(c);
+      Eigen::MatrixXd q = Eigen::MatrixXd::Constant(points.size(), 2, u_cond);
+      q.col(free) = points;
+      const Eigen::VectorXd p = grid.integrate_1d(q, cond_var);
+      for (Eigen::Index k = 0; k < p.size(); ++k) {
+        const double mass =
+          grid.cond_interval_mass(u_cond, 0.0, points(k), cond_var);
+        EXPECT_NEAR(p(k), std::min(std::max(mass, 1e-10), 1 - 1e-10), 1e-14)
+          << "cond_var " << cond_var << ", " << u_cond << ", " << points(k);
+      }
+
+      q.col(free) = Eigen::VectorXd::LinSpaced(points.size(), 0.001, 0.999);
+      const Eigen::VectorXd level = q.col(free);
+      const Eigen::VectorXd quantile = grid.inverse_integrate_1d(q, cond_var);
+      q.col(free) = quantile;
+      const Eigen::VectorXd at = grid.integrate_1d(q, cond_var);
+      q.col(free) = quantile.array() - 1e-6;
+      const Eigen::VectorXd before = grid.integrate_1d(q, cond_var);
+      for (Eigen::Index k = 0; k < level.size(); ++k) {
+        EXPECT_NEAR(at(k), level(k), 1e-12) << u_cond << ", " << level(k);
+        EXPECT_LT(before(k), level(k)) << u_cond << ", " << level(k);
+      }
+    }
+  }
+}
+
 // The exact route is the value the four-corner difference defines, so on a
 // rectangle wide enough for that difference to be accurate the two agree.
 TEST(tools_interpolation, rect_mass_agrees_with_a_cdf_difference)
