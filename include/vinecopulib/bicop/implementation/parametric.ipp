@@ -76,7 +76,12 @@ ParBicop::fit(const Eigen::MatrixXd& data,
   }
 
   check_fit_method(method);
-  double tau = wdm::wdm(data, "tau", weights)(0, 1);
+  double tau = wdm::wdm(data.leftCols(2),
+                        "tau",
+                        weights,
+                        true,
+                        {},
+                        tools_stats::tie_scale(var_types_))(0, 1);
 
   // for method itau and one-parameter families we don't need to optimize
   int npars = static_cast<int>(get_npars()) - (method == "itau");

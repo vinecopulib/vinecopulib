@@ -17,14 +17,17 @@ namespace tools_select {
 //!     should NOT be modified though.
 //! @param controls The controls for the pair-copula fit, whose family set and
 //!     selection criterion the candidates are drawn from.
+//! @param scale Values of a variable at most this far apart are tied.
 inline std::vector<Bicop>
 create_candidate_bicops(const Eigen::MatrixXd& data,
-                        const FitControlsBicop& controls)
+                        const FitControlsBicop& controls,
+                        double scale)
 {
   std::vector<BicopFamily> families = get_candidate_families(controls);
 
   // check whether dependence is negative or positive
-  double tau = wdm::wdm(data.leftCols(2), "tau", controls.get_weights())(0, 1);
+  double tau = wdm::wdm(
+    data.leftCols(2), "tau", controls.get_weights(), true, {}, scale)(0, 1);
   std::vector<int> which_rotations;
   if (controls.get_allow_rotations()) {
     if (tau > 0) {

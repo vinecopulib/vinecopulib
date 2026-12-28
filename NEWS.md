@@ -10,6 +10,14 @@
 
 ### BUG FIXES
 
+* Kendall's tau and the tree criteria `"tau"`, `"rho"`, `"hoeffd"` and `"cxi"`
+  tie values that are equal up to rounding if one of the variables is discrete.
+  In the second and higher trees of vines with discrete variables, rounding
+  decided the order of tied h-functions, so the sample order or a different
+  compiler could change the structure, the families and the parameters fitted
+  by `"itau"`. Fits of such models change; fits of continuous data do not
+  (#NNN)
+
 * Selecting the truncation level or the threshold (`select_trunc_lvl`,
   `select_threshold`) weighs each tree by the mBICv prior with its counts of
   independence and non-independence pair copulas the right way round. They were

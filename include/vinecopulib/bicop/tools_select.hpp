@@ -15,7 +15,8 @@ namespace tools_select {
 
 std::vector<Bicop>
 create_candidate_bicops(const Eigen::MatrixXd& data,
-                        const FitControlsBicop& controls);
+                        const FitControlsBicop& controls,
+                        double scale = 0.0);
 
 std::vector<BicopFamily>
 get_candidate_families(const FitControlsBicop& controls);

@@ -2196,7 +2196,8 @@ Bicop::select(const Eigen::MatrixXd& u, FitControlsBicop controls)
   bicop_->set_loglik(0.0);
   if (u_no_nan.rows() >= 10) {
     tools_eigen::trim(u_no_nan);
-    std::vector<Bicop> bicops = create_candidate_bicops(u_no_nan, controls);
+    std::vector<Bicop> bicops = create_candidate_bicops(
+      u_no_nan, controls, tools_stats::tie_scale(var_types_));
     for (auto& bc : bicops) {
       bc.set_var_types(var_types_);
     }

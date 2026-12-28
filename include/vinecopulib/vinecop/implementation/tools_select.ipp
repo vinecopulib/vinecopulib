@@ -30,12 +30,15 @@ using namespace tools_stl;
 //! @param weights Vector of weights for each observation (can be empty).
 //! @param tree_criterion_function Custom criterion function, used when
 //!   `tree_criterion == "custom"`.
+//! @param scale Values of a variable at most this far apart are tied by the
+//!   rank-based criteria.
 //! (internal) criterion dispatch on clean (NaN-free) data.
 inline double
 calculate_criterion_clean(const Eigen::MatrixXd& data,
                           const std::string& tree_criterion,
                           const Eigen::VectorXd& weights,
-                          const TreeCriterionFunction& tree_criterion_function)
+                          const TreeCriterionFunction& tree_criterion_function,
+                          double scale)
 {
   double w = 0.0;
   if (data.rows() > 10) {
@@ -49,13 +52,13 @@ calculate_criterion_clean(const Eigen::MatrixXd& data,
     } else if (tree_criterion == "mcor") {
       w = tools_stats::pairwise_mcor(data, weights);
     } else if (tree_criterion == "cxi") {
-      w = tools_stats::pairwise_cxi(data, weights);
+      w = tools_stats::pairwise_cxi(data, weights, scale);
     } else if (tree_criterion == "joe") {
       // mutual information for Gaussian copula
       w = wdm::wdm(tools_stats::qnorm(data), "pearson", weights)(0, 1);
       w = -0.5 * std::log(1 - w * w);
     } else {
-      w = wdm::wdm(data, tree_criterion, weights)(0, 1);
+      w = wdm::wdm(data, tree_criterion, weights, true, {}, scale)(0, 1);
     }
 
     if (std::isnan(w)) {
@@ -69,7 +72,8 @@ inline double
 calculate_criterion(const Eigen::MatrixXd& data,
                     const std::string& tree_criterion,
                     const Eigen::VectorXd& weights,
-                    const TreeCriterionFunction& tree_criterion_function)
+                    const TreeCriterionFunction& tree_criterion_function,
+                    double scale)
 {
   // fast path (the common case): no NaNs and no zero weights, so the
   // copy + compaction can be skipped altogether
@@ -79,7 +83,7 @@ calculate_criterion(const Eigen::MatrixXd& data,
   }
   if (clean) {
     return calculate_criterion_clean(
-      data, tree_criterion, weights, tree_criterion_function);
+      data, tree_criterion, weights, tree_criterion_function, scale);
   }
 
   Eigen::MatrixXd data_no_nan = data;
@@ -87,8 +91,11 @@ calculate_criterion(const Eigen::MatrixXd& data,
   tools_eigen::remove_nans(data_no_nan, weights_no_nan);
   double freq =
     static_cast<double>(data_no_nan.rows()) / static_cast<double>(data.rows());
-  double w = calculate_criterion_clean(
-    data_no_nan, tree_criterion, weights_no_nan, tree_criterion_function);
+  double w = calculate_criterion_clean(data_no_nan,
+                                       tree_criterion,
+                                       weights_no_nan,
+                                       tree_criterion_function,
+                                       scale);
   return w * std::sqrt(freq);
 }
 
@@ -432,8 +439,9 @@ VinecopSelector::add_allowed_edges_proximity(
     size_t v1 = entry.second;
 
     auto pc_data = get_pc_data(v0, v1, vine_tree);
-    double crit =
-      calculate_criterion(pc_data, tree_criterion, weights, criterion_fun);
+    double scale = tools_stats::tie_scale(get_pc_var_types(v0, v1, vine_tree));
+    double crit = calculate_criterion(
+      pc_data, tree_criterion, weights, criterion_fun, scale);
     double w = 1.0 - static_cast<double>(crit >= threshold) * crit;
 
     // Conditioning-aware selection: penalize edges that involve any
@@ -500,8 +508,10 @@ VinecopSelector::add_allowed_edges_structured(
       size_t v1 = vine_struct_.min_array(tree, v0) - 1;
       Eigen::MatrixXd pc_data = get_pc_data(v0, v1, vine_tree);
       EdgeIterator e = boost::add_edge(v0, v1, 1.0, vine_tree).first;
+      double scale =
+        tools_stats::tie_scale(get_pc_var_types(v0, v1, vine_tree));
       double crit = calculate_criterion(
-        pc_data.leftCols(2), tree_criterion, weights, criterion_fun);
+        pc_data, tree_criterion, weights, criterion_fun, scale);
       vine_tree[e].weight = 1.0;
       vine_tree[e].crit = crit;
     }
@@ -739,8 +749,7 @@ VinecopSelector::add_pc_info(const EdgeIterator& e, VineTree& tree)
   ptrdiff_t pos0 = find_position(ei_common, tree[v0].prev_edge_indices);
   ptrdiff_t pos1 = find_position(ei_common, tree[v1].prev_edge_indices);
 
-  tree[e].var_types[0] = tree[v0].var_types[std::abs(1 - pos0)];
-  tree[e].var_types[1] = tree[v1].var_types[std::abs(1 - pos1)];
+  tree[e].var_types = get_pc_var_types(v0, v1, tree);
 
   // collect pseudo observations for next tree
   tree[e].pc_data.col(0) = get_hfunc(tree[v0], pos0 == 0);
@@ -797,6 +806,19 @@ VinecopSelector::get_pc_data(size_t v0, size_t v1, const VineTree& tree)
   pc_data.col(0) = get_hfunc(tree[v0], pos0 == 0);
   pc_data.col(1) = get_hfunc(tree[v1], pos1 == 0);
   return pc_data;
+}
+
+//! @brief The types of the two variables that an edge joins.
+//! @param v0,v1 The vertices of the edge.
+//! @param tree A vine tree.
+inline std::vector<std::string>
+VinecopSelector::get_pc_var_types(size_t v0, size_t v1, const VineTree& tree)
+{
+  size_t ei_common = find_common_neighbor(v0, v1, tree);
+  ptrdiff_t pos0 = find_position(ei_common, tree[v0].prev_edge_indices);
+  ptrdiff_t pos1 = find_position(ei_common, tree[v1].prev_edge_indices);
+  return { tree[v0].var_types[std::abs(1 - pos0)],
+           tree[v1].var_types[std::abs(1 - pos1)] };
 }
 
 //! @brief Whether tree `t` is the last tree to be selected, so that no tree

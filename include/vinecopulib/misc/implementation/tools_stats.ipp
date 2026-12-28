@@ -176,6 +176,18 @@ default_soft_scale()
   return std::sqrt(std::numeric_limits<double>::epsilon());
 }
 
+//! @brief The `scale` up to which rank-based dependence measures tie the values
+//! of a pair: `default_soft_scale()` if one of its variables is discrete, whose
+//! ties hold up to rounding only, and 0 for continuous pairs.
+//! @param var_types The types of the two variables, `"c"` or `"d"`.
+inline double
+tie_scale(const std::vector<std::string>& var_types)
+{
+  return tools_stl::is_member(std::string("d"), var_types)
+           ? default_soft_scale()
+           : 0.0;
+}
+
 //! @brief Whether a pair is in the order of its own values.
 //!
 //! At the first row whose two values (or, with four columns, left limits)
@@ -636,11 +648,17 @@ pairwise_mcor(const Eigen::MatrixXd& x, const Eigen::VectorXd& weights)
 //! @literature
 //! Chatterjee, Sourav. *A New Coefficient of Correlation*. Journal of the
 //! American Statistical Association 116(536), 2009-2022, 2021
+//!
+//! @param x An \f$ n \times 2 \f$ matrix of observations.
+//! @param weights Vector of weights for each observation (can be empty).
+//! @param scale Values of a variable at most this far apart are tied.
 inline double
-pairwise_cxi(const Eigen::MatrixXd& x, const Eigen::VectorXd& weights)
+pairwise_cxi(const Eigen::MatrixXd& x,
+             const Eigen::VectorXd& weights,
+             double scale)
 {
-  double xi12 = wdm::wdm(x.col(0), x.col(1), "cxi", weights);
-  double xi21 = wdm::wdm(x.col(1), x.col(0), "cxi", weights);
+  double xi12 = wdm::wdm(x.col(0), x.col(1), "cxi", weights, true, {}, scale);
+  double xi21 = wdm::wdm(x.col(1), x.col(0), "cxi", weights, true, {}, scale);
   if (std::isnan(xi12) || std::isnan(xi21)) {
     return std::numeric_limits<double>::quiet_NaN();
   }

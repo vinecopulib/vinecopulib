@@ -10,6 +10,7 @@
 #include <cstring>
 #include <limits>
 #include <vinecopulib.hpp>
+#include <vinecopulib/vinecop/tools_select.hpp>
 #include <wdm/eigen.hpp>
 
 namespace test_discrete {
@@ -765,6 +766,117 @@ TEST(tools_stats, seeded_random_ties_differ_between_columns)
   const Eigen::MatrixXd u =
     tools_stats::to_pseudo_obs(x, "random", Eigen::VectorXd(), { 1 });
   EXPECT_FALSE(u.col(0).isApprox(u.col(1)));
+}
+
+//! Moves every value by up to two units in the last place.
+static Eigen::MatrixXd
+add_rounding_noise(Eigen::MatrixXd u)
+{
+  const double eps = std::numeric_limits<double>::epsilon();
+  for (Eigen::Index j = 0; j < u.cols(); ++j)
+    for (Eigen::Index i = 0; i < u.rows(); ++i) {
+      const auto step = static_cast<double>((3 * i + 7 * j) % 5 - 2);
+      u(i, j) = std::min(u(i, j) * (1.0 + step * eps), 1.0);
+    }
+  return u;
+}
+
+TEST(discrete, tree_criteria_ignore_rounding_noise)
+{
+  auto u = Bicop(BicopFamily::clayton, 0, Eigen::VectorXd::Constant(1, 2.0))
+             .simulate(500, true, { 3 });
+  u = (u.array() * 7).ceil() / 7;
+  const Eigen::MatrixXd noisy = add_rounding_noise(u);
+  const Eigen::VectorXd weights = Eigen::VectorXd::LinSpaced(500, 0.5, 2.0);
+  const double scale = tools_stats::tie_scale({ "c", "d" });
+
+  for (const std::string criterion : { "tau", "rho", "hoeffd", "cxi" }) {
+    for (const auto& w : { Eigen::VectorXd(), weights }) {
+      auto crit = [&](const Eigen::MatrixXd& data, double by) {
+        return tools_select::calculate_criterion(data, criterion, w, {}, by);
+      };
+      EXPECT_EQ(crit(u, scale), crit(u, 0.0)) << criterion;
+      EXPECT_EQ(crit(noisy, scale), crit(u, 0.0)) << criterion;
+      EXPECT_GT(std::fabs(crit(noisy, 0.0) - crit(u, 0.0)), 1e-3) << criterion;
+    }
+  }
+}
+
+TEST(discrete, itau_fit_ignores_rounding_noise)
+{
+  auto u = Bicop(BicopFamily::clayton, 0, Eigen::VectorXd::Constant(1, 2.0))
+             .simulate(500, true, { 3 });
+  Eigen::MatrixXd exact(u.rows(), 4);
+  exact.leftCols(2) = (u.array() * 7).ceil() / 7;
+  exact.rightCols(2) = (u.array() * 7).floor() / 7;
+  const Eigen::MatrixXd noisy = add_rounding_noise(exact);
+
+  FitControlsBicop controls(bicop_families::itau, "itau");
+  for (const auto& types : std::vector<std::vector<std::string>>{
+         { "d", "d" }, { "c", "d" }, { "d", "c" } }) {
+    Bicop fit_exact, fit_noisy;
+    fit_exact.set_var_types(types);
+    fit_noisy.set_var_types(types);
+    fit_exact.select(exact, controls);
+    fit_noisy.select(noisy, controls);
+    EXPECT_EQ(fit_noisy.get_family(), fit_exact.get_family());
+    EXPECT_EQ(fit_noisy.get_rotation(), fit_exact.get_rotation());
+    EXPECT_EQ(fit_noisy.get_parameters(), fit_exact.get_parameters());
+    EXPECT_NEAR(fit_noisy.get_loglik(), fit_exact.get_loglik(), 1e-9);
+  }
+}
+
+TEST(discrete, itau_fit_keeps_near_values_of_continuous_data)
+{
+  // values 1e-9 apart are different values if the variable is continuous
+  auto u = Bicop(BicopFamily::gaussian, 0, Eigen::VectorXd::Constant(1, 0.6))
+             .simulate(500, true, { 3 });
+  u.col(0) = (u.col(0).array() * 7).ceil() / 8 + 1e-9 * u.col(0).array();
+  Bicop fit(BicopFamily::gaussian);
+  fit.fit(u, FitControlsBicop({ BicopFamily::gaussian }, "itau"));
+  const double tau = wdm::wdm(u, "tau")(0, 1);
+  EXPECT_EQ(fit.get_parameters(), fit.tau_to_parameters(tau));
+  const double tied = wdm::wdm(u, "tau", {}, true, {}, 1e-8)(0, 1);
+  EXPECT_GT(std::fabs(tau - tied), 1e-3);
+}
+
+// h-functions of discrete variables tie only up to rounding, so the dependence
+// in the higher trees must not depend on how rounding orders them
+TEST(discrete, vine_selection_ignores_rounding_noise)
+{
+  const Eigen::Index n = 400, d = 4;
+  Eigen::MatrixXd corr = Eigen::MatrixXd::Constant(d, d, 0.5);
+  corr.diagonal().setOnes();
+  Eigen::MatrixXd z = tools_stats::qnorm(tools_stats::simulate_uniform(
+    static_cast<size_t>(n), static_cast<size_t>(d), false, { 5 }));
+  z = z * corr.llt().matrixU();
+  const Eigen::MatrixXd v = tools_stats::pnorm(z);
+  Eigen::MatrixXd u(n, 2 * d);
+  for (Eigen::Index j = 0; j < d; ++j) {
+    const auto levels = static_cast<double>(4 + j);
+    u.col(j) = (v.col(j).array() * levels).ceil() / levels;
+    u.col(d + j) = (v.col(j).array() * levels).floor() / levels;
+  }
+  const Eigen::VectorXd weights = Eigen::VectorXd::LinSpaced(n, 0.5, 2.0);
+
+  for (const std::string criterion : { "tau", "rho", "hoeffd" }) {
+    FitControlsVinecop controls(bicop_families::itau, "itau");
+    controls.set_tree_criterion(criterion);
+    controls.set_preselect_families(false);
+    auto select = [&](const Eigen::MatrixXd& data, const Eigen::VectorXd& w) {
+      controls.set_weights(w);
+      return Vinecop(data, RVineStructure(), { "d", "d", "d", "d" }, controls);
+    };
+    const Vinecop fit = select(u, weights);
+    const Vinecop fit_noisy = select(add_rounding_noise(u), weights);
+    const Vinecop fit_reversed =
+      select(u.colwise().reverse(), weights.reverse());
+    for (const auto& other : { fit_noisy, fit_reversed }) {
+      EXPECT_EQ(other.get_matrix(), fit.get_matrix()) << criterion;
+      EXPECT_EQ(other.get_all_families(), fit.get_all_families()) << criterion;
+      EXPECT_NEAR(other.get_loglik(), fit.get_loglik(), 1e-6) << criterion;
+    }
+  }
 }
 
 TEST(discrete, with_var_types_round_trips_the_variable_types)

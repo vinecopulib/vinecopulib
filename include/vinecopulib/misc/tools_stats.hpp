@@ -183,6 +183,9 @@ find_latent_sample(const Eigen::MatrixXd& u, double b, size_t niter = 3);
 double
 default_soft_scale();
 
+double
+tie_scale(const std::vector<std::string>& var_types);
+
 bool
 swaps_pair(const Eigen::MatrixXd& u);
 
@@ -198,7 +201,8 @@ pairwise_mcor(const Eigen::MatrixXd& x,
 
 double
 pairwise_cxi(const Eigen::MatrixXd& x,
-             const Eigen::VectorXd& weights = Eigen::VectorXd());
+             const Eigen::VectorXd& weights = Eigen::VectorXd(),
+             double scale = 0.0);
 
 Eigen::MatrixXd
 ghalton(const size_t& n,
