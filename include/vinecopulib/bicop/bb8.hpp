@@ -27,6 +27,7 @@ public:
 private:
   // density and h-function, for their values and derivatives
   friend class AutodiffBicop<Bb8Bicop, ArchimedeanBicop>;
+  static constexpr int num_parameters = 2;
 
   // With x_i = 1 - delta u_i, a_i = x_i^theta, B_i = 1 - a_i,
   // K = (1 - delta)^theta, eta = 1 - K and P = B_1 B_2 / eta,

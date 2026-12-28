@@ -98,6 +98,30 @@ protected:
     return leaf<LogPdf>(u, parameters, deriv);
   }
 
+  //! the log density and its parameter derivatives in a single pass
+  Eigen::MatrixXd logpdf_and_scores(const Eigen::MatrixXd& u,
+                                    const Eigen::MatrixXd& parameters) override
+  {
+    constexpr int p = Family::num_parameters;
+    const Eigen::VectorXd par = parameters.row(0);
+    std::array<int, p> at{};
+    for (int k = 0; k < p; ++k) {
+      at[static_cast<size_t>(k)] = k + 2;
+    }
+    Eigen::MatrixXd out(u.rows(), p + 1);
+    for (Eigen::Index i = 0; i < u.rows(); ++i) {
+      const auto l = evaluate<LogPdf, p, 1>(u(i, 0), u(i, 1), par, at);
+      out(i, 0) = l.v;
+      for (int k = 0; k < p; ++k) {
+        out(i, k + 1) = l.g[static_cast<size_t>(k)];
+      }
+    }
+    return out;
+  }
+
+  // the number of parameters, redefined by families with more than one
+  static constexpr int num_parameters = 1;
+
   //! the density `exp(l) q`
   struct Pdf
   {
@@ -204,12 +228,12 @@ protected:
   }
 
   //! `F::eval` on jets seeded at the inputs `at` (one per jet variable)
-  template<class F, int N, int Order>
+  template<class F, int N, int Order, size_t M>
   static tools_autodiff::Jet<N, Order> evaluate(
     double u1,
     double u2,
     const Eigen::Ref<const Eigen::VectorXd>& par,
-    const std::array<int, 2>& at)
+    const std::array<int, M>& at)
   {
     using Jet = tools_autodiff::Jet<N, Order>;
     constexpr int max_inputs = 5;

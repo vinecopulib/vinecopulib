@@ -57,6 +57,11 @@ protected:
   // starting values, one per column; a fit optimizes each and keeps the best
   virtual Eigen::MatrixXd get_start_parameters(const double tau) = 0;
 
+  // the log density and, in one further column per parameter, its derivatives
+  // with respect to the parameters, for one (1 x p) set of parameters
+  virtual Eigen::MatrixXd logpdf_and_scores(const Eigen::MatrixXd& u,
+                                            const Eigen::MatrixXd& parameters);
+
   // fallback derivative leaves: central finite differences of the value
   // leaves, so that every parametric family supports the derivative
   // interface; families with closed forms override these.

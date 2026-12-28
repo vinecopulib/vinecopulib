@@ -27,6 +27,7 @@ public:
 private:
   // density and h-function, for their values and derivatives
   friend class AutodiffBicop<Bb6Bicop, ArchimedeanBicop>;
+  static constexpr int num_parameters = 2;
 
   // BB6 is the Gumbel copula with parameter delta in the coordinates
   // 1 - (1 - u_i)^theta. With l_i = log(1 - u_i), x = -log(1 - e^(theta l_1)),

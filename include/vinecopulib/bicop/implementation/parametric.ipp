@@ -107,50 +107,50 @@ ParBicop::fit_above(const Eigen::MatrixXd& data,
   }
 
   // the objective is the average log-likelihood, so that the optimizer's
-  // tolerance does not depend on the sample size. As in `loglik()`, densities
-  // are floored at DBL_MIN; a NaN or overflowing density makes a parameter
+  // tolerance does not depend on the sample size. As in `pdf()`, densities are
+  // floored at DBL_MIN; a NaN or overflowing density makes a parameter
   // infeasible.
   const bool continuous = (var_types_ == std::vector<std::string>{ "c", "c" });
-  const double w_sum =
-    weights.size() > 0 ? weights.sum() : static_cast<double>(data.rows());
-  auto density = [&](const Eigen::VectorXd& pars) {
-    return Eigen::ArrayXd(pdf_untrimmed(data, pars.transpose()));
-  };
-  auto average = [&](const Eigen::ArrayXd& c) {
-    if (!(c <= DBL_MAX).all()) {
+  const Eigen::VectorXd w =
+    weights.size() > 0 ? weights : Eigen::VectorXd::Ones(data.rows());
+  const double w_sum = w.sum();
+  const double log_min = std::log(DBL_MIN);
+  const double log_max = 709; // just below log(DBL_MAX)
+  auto average = [&](const Eigen::ArrayXd& log_pdf) {
+    if (!(log_pdf < log_max).all()) {
       return std::numeric_limits<double>::quiet_NaN();
     }
-    return loglik_from_pdf(c.max(DBL_MIN).matrix(), weights) / w_sum;
+    return w.dot(log_pdf.max(log_min).matrix()) / w_sum;
   };
   auto value = [&](const Eigen::VectorXd& pars) {
-    return average(density(pars));
+    return average(pdf(data, pars.transpose()).array().log());
+  };
+  // log density and scores at the last parameters they were requested for: the
+  // starting Hessian and the optimizer's first evaluation share them
+  Eigen::VectorXd last;
+  Eigen::MatrixXd terms;
+  auto update_terms = [&](const Eigen::VectorXd& pars) {
+    if (last.size() == 0 || !last.isApprox(pars, 1e-14)) {
+      terms = logpdf_and_scores(data, pars.transpose());
+      last = pars;
+    }
   };
   tools_optimization::Objective objective = [&](const Eigen::VectorXd& pars,
                                                 Eigen::VectorXd& grad) {
-    Eigen::ArrayXd c = density(pars);
-    double val = average(c);
-    if (!std::isfinite(val)) {
-      return val;
+    const bool scores = continuous && (grad.size() > 0);
+    if (scores) {
+      update_terms(pars);
     }
-    for (Eigen::Index k = 0; k < grad.size(); ++k) {
-      grad(k) = 0.0;
-      if (lb(k) == ub(k)) {
-        continue;
-      }
-      if (continuous) {
+    const double val = scores ? average(terms.col(0)) : value(pars);
+    for (Eigen::Index k = 0; k < grad.size() && std::isfinite(val); ++k) {
+      if (scores) {
         // floored densities do not depend on the parameters
-        Eigen::ArrayXd score =
-          (c < DBL_MIN)
-            .select(0.0,
-                    logpdf_deriv_raw(
-                      data, pars.transpose(), "par" + std::to_string(k + 1))
-                      .array());
-        if (weights.size() > 0) {
-          score *= weights.array();
-        }
-        grad(k) = score.sum() / w_sum;
+        grad(k) = (terms.col(0).array() < log_min)
+                    .select(0.0, w.array() * terms.col(k + 1).array())
+                    .sum() /
+                  w_sum;
       }
-      if (!std::isfinite(grad(k)) || !continuous) {
+      if (!scores || !std::isfinite(grad(k))) {
         grad(k) = fd_partial(value, pars, val, k, lb, ub);
       }
     }
@@ -166,15 +166,9 @@ ParBicop::fit_above(const Eigen::MatrixXd& data,
     // the outer product of the scores at the start approximates the Hessian
     Eigen::MatrixXd hessian;
     if (continuous && (lb.array() < ub.array()).count() > 1) {
-      Eigen::MatrixXd scores(data.rows(), start.size());
-      for (Eigen::Index k = 0; k < start.size(); ++k) {
-        scores.col(k) = logpdf_deriv_raw(
-          data, start.transpose(), "par" + std::to_string(k + 1));
-      }
-      Eigen::MatrixXd ws = weights.size() > 0
-                             ? Eigen::MatrixXd(weights.asDiagonal() * scores)
-                             : scores;
-      hessian = scores.transpose() * ws / w_sum;
+      update_terms(start);
+      const auto s = terms.rightCols(start.size());
+      hessian = s.transpose() * w.asDiagonal() * s / w_sum;
     }
     Eigen::VectorXd pars =
       optimizer.optimize(start, lb, ub, objective, hessian);
@@ -184,6 +178,18 @@ ParBicop::fit_above(const Eigen::MatrixXd& data,
     }
   }
   set_loglik(best * w_sum);
+}
+
+inline Eigen::MatrixXd
+ParBicop::logpdf_and_scores(const Eigen::MatrixXd& u,
+                            const Eigen::MatrixXd& parameters)
+{
+  Eigen::MatrixXd out(u.rows(), parameters.cols() + 1);
+  out.col(0) = pdf_raw(u, parameters).array().log();
+  for (Eigen::Index k = 1; k < out.cols(); ++k) {
+    out.col(k) = logpdf_deriv_raw(u, parameters, "par" + std::to_string(k));
+  }
+  return out;
 }
 
 //! ensures that starting values are sufficiently separated from bounds
