@@ -95,8 +95,7 @@ register_mcor()
     auto x = std::make_shared<const Eigen::MatrixXd>(
       bench::sim_data(BicopFamily::gaussian, 0, n));
     benchmark::RegisterBenchmark(
-      ("stats/pairwise_mcor/n=" + std::to_string(n)).c_str(),
-      [x](benchmark::State& st) {
+      "stats/pairwise_mcor/n=" + std::to_string(n), [x](benchmark::State& st) {
         for (auto _ : st)
           benchmark::DoNotOptimize(tools_stats::pairwise_mcor(*x));
       });

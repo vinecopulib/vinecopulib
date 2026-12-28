@@ -67,15 +67,15 @@ register_tll_select(const std::vector<BicopFamily>& family_set,
   auto data = std::make_shared<const Eigen::MatrixXd>(
     bench::sim_data(BicopFamily::gaussian, 0, n));
   FitControlsBicop controls(family_set);
-  benchmark::RegisterBenchmark(
-    ("tll/select/" + label + "/n=" + std::to_string(n)).c_str(),
-    [data, controls](benchmark::State& st) {
-      for (auto _ : st) {
-        Bicop bc;
-        bc.select(*data, controls);
-        benchmark::DoNotOptimize(bc);
-      }
-    });
+  benchmark::RegisterBenchmark("tll/select/" + label +
+                                 "/n=" + std::to_string(n),
+                               [data, controls](benchmark::State& st) {
+                                 for (auto _ : st) {
+                                   Bicop bc;
+                                   bc.select(*data, controls);
+                                   benchmark::DoNotOptimize(bc);
+                                 }
+                               });
 }
 
 void
