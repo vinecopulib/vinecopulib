@@ -8,6 +8,15 @@
   every fitted tree is checked, so selected levels change, and are 0 when no
   tree improves on independence (#809)
 
+### NEW FEATURES
+
+* Add the nonparametric family `atoms8`, the pair copula of Kiirikki's atomvine:
+  a penalized exponential family of 44 polynomials in the normal scores and 8
+  tail shapes, for continuous and discrete variables. It is not in
+  `bicop_families::all` or `bicop_families::nonparametric`, so defaults do not
+  change and a family set has to name it. `docs/atoms8/atoms8.tex` describes the
+  estimator (#NNN)
+
 ### PERFORMANCE
 
 * Speed up `tools_stats::pairwise_mcor()`, which sets the bandwidth of `tll`:

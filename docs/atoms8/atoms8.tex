@@ -1,0 +1,186 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath, amssymb}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Cov}{\operatorname{Cov}}
+\newcommand{\tr}{\operatorname{tr}}
+\newcommand{\diag}{\operatorname{diag}}
+\newcommand{\KL}{\operatorname{KL}}
+\newcommand{\codeus}{\textunderscore\allowbreak}
+\newcommand{\code}[1]{\begingroup\let\_\codeus\texttt{#1}\endgroup}
+\emergencystretch=3em
+
+\title{The \code{atoms8} pair copula: model, estimation and evaluation}
+\author{vinecopulib}
+\date{}
+
+\begin{document}
+\maketitle
+
+\noindent
+This note describes what \code{Atoms8Bicop} computes and why. The model and the
+penalized estimator for continuous data are those of ATOMS8 in Kiirikki (2026),
+\emph{atomvine: Fast Vine Copulas from Exponential-Family Pair Copulas with Tail
+Atoms}. Section~\ref{sec:differences} lists what is done differently here.
+
+\section{The model}
+\label{sec:model}
+
+Let $z_j = \Phi^{-1}(u_j)$, clipped to $[-3.5, 3.5]$, let $H_k$ be the
+orthonormal Hermite polynomial of degree $k$, and let $g_1, \dots, g_8$ be the
+\emph{atoms}: the log-densities of the Clayton and of the Gumbel copula with
+parameter~2, each at $(u_1, u_2)$, $(1 - u_1, 1 - u_2)$, $(u_1, 1 - u_2)$ and
+$(1 - u_1, u_2)$, with $u$ clipped like $z$, standardized to mean zero and
+variance one under independence. Collect the 44 products
+$H_j(z_1) H_k(z_2)$, $1 \le j + k \le 8$, and the atoms in a vector $s(u)$ of 52
+\emph{shapes}. The parameters $\theta \in \mathbb{R}^{52}$ define the density
+\begin{equation}
+  p_\theta(u) = \exp\{\theta^\top s(u) - A(\theta)\}, \qquad
+  A(\theta) = \log \int_{[0,1]^2} e^{\theta^\top s(u)}\, du.
+  \label{eq:family}
+\end{equation}
+Its margins are not uniform in general. The copula of the family is
+\begin{equation}
+  c_\theta(u) = a(u_1)\, b(u_2)\, p_\theta(u),
+  \label{eq:copula}
+\end{equation}
+with the positive functions $a$ and $b$, unique up to a constant factor, that
+make both margins uniform.
+
+The rescaling is there because $p_\theta$ is not a copula density: h-functions
+and simulation need uniform margins. It cannot cost accuracy. As
+$\log(c_\theta / p_\theta)$ is a sum of functions of one argument, its mean is the
+same under all copulas, so $\KL(c \,\|\, p_\theta) - \KL(c \,\|\, c_\theta) =
+\KL(c_\theta \,\|\, p_\theta) \ge 0$ for every copula density $c$.
+
+Two consequences of \eqref{eq:copula} are used below. The parameters
+$\theta_{j0}$ and $\theta_{0k}$ of the shapes of one argument alone multiply
+$p_\theta$ by functions of one argument, which $a$ and $b$ absorb, so $c_\theta$
+does not depend on them. And the odds ratios of $c_\theta$ are those of
+$p_\theta$, so the remaining parameters keep their meaning.
+
+\section{Quadrature}
+\label{sec:quadrature}
+
+All integrals over the unit square use one product rule. Beyond $\pm 3.5$ on the
+normal scale the shapes are constant, so the rule has a node carrying the mass of
+each constant part and Gauss--Legendre nodes for $\phi(z)\,dz$ on $[-3.5, 3.5]$,
+where the integrand is analytic. It converges geometrically; a rule on an
+interval that has the clipping points in its interior would not. A fit starts
+with 32 nodes and repeats its last steps with 64 and then 128 as long as the
+objective changes by more than $10^{-7}$.
+
+\section{Continuous data}
+\label{sec:continuous}
+
+With observation weights $\omega_i$ (one by default), $n = \sum_i \omega_i$ and
+$\bar s = n^{-1} \sum_i \omega_i s(U_i)$, the estimate minimizes
+\begin{equation}
+  A(\theta) - \theta^\top \bar s + \tfrac12 \theta^\top R\, \theta, \qquad
+  R = \frac{6m}{n} \diag(r), \quad
+  r_{jk} = (j + k)^3, \quad r_a = 1 \text{ for the atoms},
+  \label{eq:objective}
+\end{equation}
+where $m$ is \code{nonparametric\_mult}. The data enter through $\bar s$ alone, so
+one pass over them suffices. The objective is strictly convex with gradient
+$\E_\theta s - \bar s + R\theta$ and Hessian $\Cov_\theta(s) + R$. Newton's method
+starts from independence or from the Gaussian copula with the correlation
+$\overline{H_1 H_1}$, whichever has the smaller objective. For the polynomial
+shapes, second moments are those of $(H_j H_l)(z_1)\,(H_k H_r)(z_2)$ and are
+summed over one coordinate at a time.
+
+\section{Discrete data}
+\label{sec:discrete}
+
+An observation of a discrete variable is an interval on the copula scale, from
+the left limit of its distribution function to its value. An observation of the
+pair is a rectangle $B_i$, with sides of length zero for continuous variables,
+and its likelihood is the probability of the rectangle,
+\[
+  \ell(\theta) = \frac1n \sum_i \omega_i \log \int_{B_i} p_\theta(u)\, du
+\]
+(the integral runs over the discrete arguments only). By Fisher's identity,
+\begin{equation}
+  \nabla \ell(\theta) = \frac1n \sum_i \omega_i\, \E_\theta(s \mid B_i)
+    - \E_\theta s.
+  \label{eq:score}
+\end{equation}
+
+\paragraph{Margins.} Intervals carry no information about the distribution
+within them, so nothing in the data keeps the margin of $p_\theta$ in a discrete
+argument near uniform there. It is imposed instead: for a discrete first
+argument, the means $\E_\theta H_j(z_1)$, $j = 1, \dots, 8$, are held at their
+values under independence, and likewise for the second. The parameters
+$\theta_{j0}$ serve these constraints. They are not penalized, as $c_\theta$ does
+not depend on them. Given the other parameters they minimize a strictly convex
+function and are found by Newton's method (\code{center\_shapes}).
+
+\paragraph{Steps.} Let $C = \Cov_\theta(s)$ and let $F$ and $G$ pick the
+constrained and the other shapes. To first order, a change $\delta$ of the
+latter moves all parameters by $T\delta$ with
+\begin{equation}
+  T = G^\top - F^\top (F C F^\top)^{-1} F C G^\top.
+  \label{eq:tangent}
+\end{equation}
+By the law of total covariance, $C - \E_\theta \Cov_\theta(s \mid B) =
+\Cov_\theta(\E_\theta(s \mid B))$. Its sample version, the covariance over the
+observations of $\E_\theta(s \mid B_i)$, is positive semidefinite and serves as
+the information. The steps solve with $T^\top(\cdot)\,T$ of this matrix plus $R$,
+and add a multiple of $T^\top C\, T$ when the objective gains less than half of
+what the quadratic model predicts.
+
+\paragraph{Integrals.} Each interval has the nodes of
+Section~\ref{sec:quadrature}, more for wider intervals. Rectangles that occur
+more than once are evaluated once, so for two discrete variables the cost of a
+step is bounded by the number of distinct pairs of values.
+
+\section{Effective number of parameters}
+\label{sec:edf}
+
+With $I$ the information ($\Cov_\theta(s)$ for continuous data) and $T$ as in
+\eqref{eq:tangent}, but with $F$ picking \emph{all} shapes of one argument alone,
+\code{get\_npars()} is
+\begin{equation}
+  \tr\bigl\{ (T^\top I\, T + T^\top R\, T)^{-1}\, T^\top I\, T \bigr\}.
+  \label{eq:edf}
+\end{equation}
+The shapes of one argument are projected out because $c_\theta$ does not depend
+on their parameters. Without this, the count includes the fit of the margins,
+which are known to be uniform and add nothing to the likelihood of the copula.
+
+\section{Evaluation}
+\label{sec:evaluation}
+
+The copula is stored as an \code{InterpolationGrid}, the bilinear interpolant
+with uniform margins that \code{tll} uses, and all evaluations read it. The knots
+are $0$, $\Phi(x)$ for 62 equally spaced $x \in [-3.5, 3.5]$, and $1$. The
+parameters of the family remain $\theta$; the grid is computed from them.
+
+Interpolating $p_\theta$ itself would add a bias. In one dimension with spacing
+$h$, the interpolant of $f$ exceeds $f$ by $h^2 f'' / 12$ on average over a cell.
+The average of $f$ over the hat function of a knot also exceeds the value at the
+knot by $h^2 f'' / 12$. With $\bar f$ the average, the knots therefore hold
+$f \cdot (f / \bar f) \approx f - (\bar f - f)$, which cancels the leading term
+and stays positive. The averages use Simpson's rule, on the density at the knots
+and the midpoints between them. Rescaling the margins of the grid
+(\code{normalize\_margins}) then takes $p_\theta$ to $c_\theta$.
+
+\section{Differences from atomvine}
+\label{sec:differences}
+
+\begin{itemize}
+  \item The copula is $c_\theta$, with uniform margins, rather than $p_\theta$
+    (Section~\ref{sec:model}).
+  \item The quadrature splits off the constant parts of the shapes
+    (Section~\ref{sec:quadrature}).
+  \item The number of parameters leaves out the shapes of one argument
+    (Section~\ref{sec:edf}).
+  \item The penalty is \eqref{eq:objective} at every $n$, without a lower bound.
+  \item Discrete variables have a likelihood of their own
+    (Section~\ref{sec:discrete}).
+\end{itemize}
+
+\end{document}

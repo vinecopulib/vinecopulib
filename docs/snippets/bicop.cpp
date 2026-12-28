@@ -27,6 +27,18 @@ snippet_families()
 }
 
 void
+snippet_atoms8()
+{
+  //! [atoms8]
+  Bicop clayton(BicopFamily::clayton, 0, Eigen::VectorXd::Constant(1, 2.0));
+  auto u = clayton.simulate(1000);
+
+  Bicop fitted(u, FitControlsBicop({ BicopFamily::atoms8 }));
+  std::cout << fitted.str() << std::endl;
+  //! [atoms8]
+}
+
+void
 snippet_custom()
 {
   //! [custom]
@@ -196,6 +208,7 @@ main()
   // Catching here keeps `main` non-throwing, which clang-tidy requires.
   try {
     snippet_families();
+    snippet_atoms8();
     snippet_custom();
     snippet_fit();
     Bicop model(BicopFamily::gaussian, 0, Eigen::VectorXd::Constant(1, 0.5));

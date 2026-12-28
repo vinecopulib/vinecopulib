@@ -51,11 +51,12 @@ public:
   //! (one of `"constant"`, `"linear"`, `"quadratic"`).
   std::string get_nonparametric_method() const;
 
-  //! @return the bandwidth multiplier applied during nonparametric fits.
+  //! @return the multiplier of the amount of smoothing in nonparametric fits:
+  //! of the bandwidth for `tll` and of the penalty for `atoms8`.
   double get_nonparametric_mult() const;
 
-  //! @return the grid size used during nonparametric fits (number of grid
-  //! points per axis).
+  //! @return the grid size used for the `tll` family (number of grid points
+  //! per axis).
   size_t get_nonparametric_grid_size() const;
 
   //! @return the model-selection criterion (one of `"loglik"`, `"aic"`,

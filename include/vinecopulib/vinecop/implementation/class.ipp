@@ -3867,6 +3867,9 @@ Vinecop::str(const std::vector<size_t>& trees) const
         if (bicop.get_family() == BicopFamily::tll) {
           params_ss << "[30x30 grid]";
           dfs_ss << bicop.get_npars();
+        } else if (bicop.get_family() == BicopFamily::atoms8) {
+          params_ss << "[52 coefficients]";
+          dfs_ss << bicop.get_npars();
         } else if (bicop.get_family() != BicopFamily::indep) {
           // They are concatenated on a single row with ", " as a separator
           auto bicop_params = bicop.get_parameters();

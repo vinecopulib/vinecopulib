@@ -61,9 +61,10 @@ Three design principles inform the rest of this file:
   ([bicop/family.hpp](include/vinecopulib/bicop/family.hpp)): `indep`,
   `gaussian`, `student`, `clayton`, `gumbel`, `frank`, `joe`,
   `bb1/6/7/8`, `tawn`, and the nonparametric `tll` (transformation local
-  likelihood); with rotations (`0/90/180/270`), mixed-discrete handling
-  (`var_types` of `"c"`/`"d"`), and family-set constraints via
-  `FitControlsBicop`.
+  likelihood) and `atoms8` (penalized exponential family); with rotations
+  (`0/90/180/270`), mixed-discrete handling (`var_types` of `"c"`/`"d"`), and
+  family-set constraints via `FitControlsBicop`. `atoms8` is in neither
+  `bicop_families::all` nor `bicop_families::nonparametric`.
 - **Vine copula modeling** — `Vinecop` with Dissmann selection over
   maximum spanning trees (`mst_prim` / `mst_kruskal`) and random
   spanning trees (`random_weighted` / `random_unweighted`), and
@@ -157,7 +158,7 @@ vinecopulib/
         autodiff.hpp             # AutodiffBicop: values and derivatives from one closed form
         parametric.hpp, elliptical.hpp, archimedean.hpp,
         extreme_value.hpp, kernel.hpp           # family base classes
-        gaussian.hpp ... tll.hpp                # the 13 families
+        gaussian.hpp ... atoms8.hpp             # the 14 families
         tools_select.hpp         # bicop candidate generation / pre-selection
         implementation/*.ipp     # inline definitions (one per .hpp)
       vinecop/
@@ -172,7 +173,7 @@ vinecopulib/
         tools_eigen.hpp, tools_stl.hpp
         tools_autodiff.hpp       # Jet (forward-mode AD) and cancellation-free primitives
         tools_optimization.hpp, tools_transforms.hpp  # Brent/BFGS MLE
-        tools_interpolation.hpp  # InterpolationGrid (TLL)
+        tools_interpolation.hpp  # InterpolationGrid (TLL, ATOMS8)
         tools_serialization.hpp, nlohmann_json.hpp # JSON
         tools_thread.hpp, tools_interface.hpp, tools_batch.hpp  # parallelism
         tools_integration.hpp, tools_constants.hpp
@@ -503,7 +504,7 @@ For any behavior change:
   `selection_criterion` (`"loglik"`/`"aic"`/`"bic"`/`"mbic"`), `weights`,
   `psi0`, `preselect_families`, `allow_rotations`, `num_threads`.
 - **`BicopFamily` + `bicop_families::`**
-  ([family.hpp](include/vinecopulib/bicop/family.hpp)) — the 13 family
+  ([family.hpp](include/vinecopulib/bicop/family.hpp)) — the 14 family
   values and 14 group lists (`all`, `parametric`, `nonparametric`,
   `one_par`, `two_par`, `three_par`, `elliptical`, `archimedean`,
   `extreme_value`, `bb`, `rotationless`, `lt`, `ut`, `itau`). The group
@@ -560,8 +561,8 @@ Infrastructure shared across both modules:
   for parametric MLE. Bound constraints are handled by transforming the
   parameters (`tools_transforms`) rather than by the optimizer.
 - **`tools_interpolation`** — `InterpolationGrid`, the bilinear unit-square
-  grid backing the `tll` family, with Sinkhorn margin normalization and
-  `integrate_1d` / `integrate_2d`.
+  grid backing the `tll` and `atoms8` families, with Sinkhorn margin
+  normalization and `integrate_1d` / `integrate_2d`.
 - **`tools_serialization` + `nlohmann_json.hpp`** — JSON (de)serialization
   of matrices, vectors, and triangular arrays; `nlohmann_json.hpp` is
   vendored verbatim (excluded from formatting and coverage).

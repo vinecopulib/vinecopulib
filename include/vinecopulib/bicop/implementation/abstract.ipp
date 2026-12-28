@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <stdexcept>
 
+#include <vinecopulib/bicop/atoms8.hpp>
 #include <vinecopulib/bicop/bb1.hpp>
 #include <vinecopulib/bicop/bb6.hpp>
 #include <vinecopulib/bicop/bb7.hpp>
@@ -77,6 +78,9 @@ AbstractBicop::create(BicopFamily family, const Eigen::MatrixXd& parameters)
       break;
     case BicopFamily::tll:
       new_bicop = BicopPtr(new TllBicop());
+      break;
+    case BicopFamily::atoms8:
+      new_bicop = BicopPtr(new Atoms8Bicop());
       break;
 
     default:
