@@ -71,7 +71,7 @@ private:
   };
   CondLine cond_line(double u_cond, size_t cond_var) const;
   double cond_knot(const CondLine& line, ptrdiff_t j) const;
-  double cond_integral(const CondLine& line, ptrdiff_t j, double upr) const;
+  double cond_mass(const CondLine& line, ptrdiff_t j) const;
 
   // the weights of the two nodes of a cell `[g0, g1]`, integrating the linear
   // basis over the cell's overlap with `[a, b]`; the quadrature every integral
@@ -103,7 +103,6 @@ private:
   void normalize_margins(int max_iter);
   bool newton_margins(int max_steps);
   void update_weights();
-  ptrdiff_t binary_search(double x);
   ptrdiff_t find_cell(double x) const;
   void update_cell_lookup();
   void update_cached_integrals();
