@@ -1168,7 +1168,7 @@ TEST(BicopDerivatives, boundary_params_finite)
 
 // Densities and scores against 50-digit references (generic Archimedean
 // formula in mpmath) where cancellation, overflow or a removable singularity
-// used to make them inaccurate or NaN.
+// make a direct evaluation inaccurate or NaN.
 TEST(BicopNumerics, densities_and_scores_near_bounds)
 {
   Eigen::MatrixXd u(1, 2);
@@ -1211,8 +1211,8 @@ TEST(BicopNumerics, densities_and_scores_near_bounds)
 }
 
 // Maximum-likelihood fits reach the maxima of a derivative-free reference
-// search over the whole parameter box (`mle_study reference`), including the
-// cases of issue #810 where narrowed search intervals stopped short of them.
+// search over the whole parameter box (`mle_study`), including the cases of
+// issue #810, whose maxima are far from the values matching Kendall's tau.
 TEST(BicopMle, reaches_reference_maxima)
 {
   auto fit = [](const Eigen::MatrixXd& u, BicopFamily family, int rotation) {
@@ -1252,7 +1252,7 @@ TEST(BicopMle, reaches_reference_maxima)
   EXPECT_NEAR(bb7.get_parameters()(1), 9.1719, 1e-3);
   EXPECT_GT(bb7.get_loglik(), 1636.837);
 
-  // outside the box earlier versions restricted Tawn fits to
+  // a large theta
   Eigen::VectorXd tawn(3);
   tawn << 0.9, 0.6, 12.0;
   u = sample(BicopFamily::tawn, tawn, 1000);
@@ -1320,12 +1320,33 @@ TEST(BicopMle, fits_at_least_as_well_as_nested_families)
   }
   check(gumbel(5, 500, 3), w);
 
-  // #810: BB7 at rotation 180 reaches the Clayton fit (3351.86); the maximum
-  // is next to the Clayton edge, at theta = 1.006 (3352.33)
+  // #810: the maximum of BB7 at rotation 180 is next to the Clayton edge, at
+  // theta = 1.006 (3352.33), and above the Clayton fit (3351.86)
   Eigen::MatrixXd u = gumbel(9, 2000, 2);
   Bicop bb7(BicopFamily::bb7, 180);
   bb7.fit(u, FitControlsBicop());
-  EXPECT_GT(bb7.get_loglik(), 3351.86);
+  EXPECT_NEAR(bb7.get_parameters()(0), 1.0056, 1e-3);
+  EXPECT_GT(bb7.get_loglik(), 3352.32);
+}
+
+// Identical columns: densities are extreme and most maxima lie at the upper
+// bounds; fits are finite and at least as good as at an interior point.
+TEST(BicopMle, identical_columns)
+{
+  Eigen::MatrixXd u = tools_stats::simulate_uniform(200, 2, false, { 1 });
+  u.col(1) = u.col(0);
+  for (auto family : bicop_families::parametric) {
+    if (family == BicopFamily::indep) {
+      continue;
+    }
+    Bicop bc(family);
+    const Eigen::VectorXd lb = bc.get_parameters_lower_bounds();
+    const Eigen::VectorXd ub = bc.get_parameters_upper_bounds();
+    bc.fit(u);
+    EXPECT_TRUE(std::isfinite(bc.get_loglik())) << bc.str();
+    Bicop inside(family, 0, (lb + 9 * ub) / 10);
+    EXPECT_GE(bc.get_loglik(), inside.loglik(u)) << bc.str();
+  }
 }
 
 // Discrete and weighted fits are no worse than the true parameters.

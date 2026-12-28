@@ -10,12 +10,14 @@
 
 * Parametric maximum-likelihood fits search the whole parameter range of the
   family, with Brent's method for one parameter and a box-constrained
-  quasi-Newton method for more, and BB and Tawn fits start from values derived
-  from Kendall's tau. Fitted parameters and log-likelihoods change, and so can
-  the family and rotation `Bicop::select()` picks. Tawn fits are no longer
-  confined to [0.3, 1]² × [1.5, 7]; only when selection compares Tawn with
-  other families do its two asymmetry weights stay in [0.3, 1], since near zero
-  it approaches independence and overfits (#810, #811)
+  quasi-Newton method for more. BB and Tawn fits start from values derived
+  from Kendall's tau; BB7, BB8 and Tawn, whose likelihood can have several
+  maxima, from two of them, and the better maximum is kept. Fitted parameters
+  and log-likelihoods change, and so can the family and rotation
+  `Bicop::select()` picks. Tawn fits are no longer confined to
+  [0.3, 1]² × [1.5, 7]; only when selection compares Tawn with other families
+  do its two asymmetry weights stay in [0.3, 1], since near zero it approaches
+  independence and overfits (#810, #811)
 
 ### BUG FIXES
 
@@ -62,15 +64,12 @@
   and paired the others with the first weights of the sample. Weighted
   selections can change (#812, #814)
 
-* Maximum-likelihood fits could stop far short of the maximum (by 55 log-
-  likelihood points in #810): one-parameter families were searched only where
-  Kendall's tau was within 0.1 (0.6 for discrete data) of the sample's, Tawn
-  within a fixed box, multi-parameter fits stalled next to a bound, and BB fits
-  started near independence whatever the data (#810, #811)
-
-* BB7 and BB8 fits are no worse than the Clayton and Joe fits they reduce to
-  on an edge of their parameter box, when those lie within their bounds; BB7
-  could stop at a second maximum, 47 log-likelihood points below Clayton
+* Maximum-likelihood fits could stop far short of the maximum, by 55
+  log-likelihood points in #810: one-parameter families were searched only
+  where Kendall's tau was within 0.1 (0.6 for discrete data) of the sample's,
+  Tawn within a fixed box, multi-parameter fits stalled next to a bound, and BB
+  fits started near independence whatever the data. BB7 fits could end below
+  the Clayton fit, and BB8 fits below the Joe fit, which they contain
   (#810, #811)
 
 ### BUILD SYSTEM AND DEPENDENCIES
@@ -97,9 +96,9 @@
   sources out while capturing, which lcov 2.4 requires (#809)
 
 * `mle_study` (in `benchmarks/`) checks maximum-likelihood fits against a
-  derivative-free reference search and audits densities and scores near the
-  parameter bounds; new benchmarks cover misspecified, discrete and weighted
-  fits and family selection (#811)
+  derivative-free reference search and against the fits of nested families; new
+  benchmarks cover misspecified, discrete and weighted fits and family
+  selection (#811)
 
 ## vinecopulib 1.0.1 (October 5, 2026)
 
