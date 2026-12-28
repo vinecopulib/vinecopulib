@@ -790,8 +790,8 @@ TEST(test_bicop_kernel, local_likelihood_needs_equally_spaced_nodes)
 }
 
 // With a bandwidth far below the node spacing, most nodes have no observation
-// within reach. The fit has to stay a density with a finite number of
-// parameters all the same.
+// within reach, and at the smallest one here most observations have no node.
+// The fit has to stay finite and nonnegative all the same.
 TEST(test_bicop_kernel, fit_survives_a_bandwidth_below_the_node_spacing)
 {
   auto bc =
@@ -801,7 +801,7 @@ TEST(test_bicop_kernel, fit_survives_a_bandwidth_below_the_node_spacing)
     0.5 + tools_stats::simulate_uniform(300, 1, false, { 4 }).array();
   for (const std::string method : { "constant", "linear", "quadratic" }) {
     for (const auto& w : { Eigen::VectorXd(), weights }) {
-      for (double mult : { 0.02, 0.002 }) {
+      for (double mult : { 0.02, 0.002, 1e-5 }) {
         FitControlsBicop controls({ BicopFamily::tll });
         controls.set_nonparametric_method(method);
         controls.set_nonparametric_mult(mult);
