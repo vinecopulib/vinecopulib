@@ -28,6 +28,9 @@ inline TllBicop::TllBicop()
 //!
 //! @param psobs Pseudo-observations.
 //! @param x The same observations on the normal scale.
+//! @param method Order of local polynomial approximation; either `"constant"`,
+//!   `"linear"`, or `"quadratic"`.
+//! @param weights Optional weights for the observations.
 inline Eigen::Matrix2d
 TllBicop::select_bandwidth(const Eigen::MatrixXd& psobs,
                            const Eigen::MatrixXd& x,
@@ -84,9 +87,13 @@ chol22(const Eigen::Matrix2d& B)
 //! are therefore products of two matrices with one row per observation and one
 //! column per node.
 //!
+//! @param nodes Nodes of the grid in each coordinate, ascending and equally
+//!   spaced.
+//! @param x_data Observations.
 //! @param root Lower triangular root of the bandwidth matrix.
 //! @param order Degree of the local polynomial; the mean is only computed from
 //!   degree one on, the scatter from degree two on.
+//! @param weights Optional weights for the observations.
 //! @return The moments, zero where no observation is near.
 inline TllBicop::LocalMoments
 TllBicop::local_moments(const Eigen::VectorXd& nodes,
