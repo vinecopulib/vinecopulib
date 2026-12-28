@@ -98,22 +98,17 @@ TawnBicop::hfunc2_deriv2_raw(const Eigen::MatrixXd& u,
   return leaf<Hfunc2>(u, parameters, deriv);
 }
 
-//! Three starting values: equal asymmetry weights (0.5, 0.5) with
-//! `theta = 1 + 6 |tau|`, as in VineCopula's `BiCopEst.R`, and the dependence
-//! on either side, with weights (0.9, 2 |tau|) or (2 |tau|, 0.9) and
-//! `theta = 2`, which roughly match Kendall's tau. A start that fits worse
-//! than independence can drift to a zero weight, where the likelihood is that
-//! of independence whatever the other parameters. Capping the weights at 0.9
-//! keeps these starts off the upper bound, which the optimizer leaves slowly.
+//! Two starting values, with the dependence on either side: weights
+//! (0.9, 2 |tau|) and (2 |tau|, 0.9) with `theta = 2`, which roughly match
+//! Kendall's tau. Capping the weights at 0.9 keeps the starts off the upper
+//! bound, which the optimizer leaves slowly; the two coincide at the cap.
 inline Eigen::MatrixXd
 TawnBicop::get_start_parameters(const double tau)
 {
-  const double t = std::fabs(tau);
-  const double psi = std::min(0.9, 2 * t);
-  Eigen::MatrixXd par(3, 3);
-  par << 0.5, 0.9, psi, 0.5, psi, 0.9, 1.0 + 6.0 * t, 2.0, 2.0;
-  return par.cwiseMax(parameters_lower_bounds_.replicate(1, 3))
-    .cwiseMin(parameters_upper_bounds_.replicate(1, 3));
+  const double psi = std::min(0.9, 2 * std::fabs(tau));
+  Eigen::MatrixXd par(3, 2);
+  par << 0.9, psi, psi, 0.9, 2.0, 2.0;
+  return par.leftCols(psi < 0.9 ? 2 : 1);
 }
 
 inline Eigen::MatrixXd

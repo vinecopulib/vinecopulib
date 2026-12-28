@@ -54,16 +54,8 @@ protected:
 
   void set_npars(const double& npars) override;
 
-  // candidate starting values (one per column); the fit starts from the one
-  // with the highest likelihood
+  // starting values, one per column; a fit optimizes each and keeps the best
   virtual Eigen::MatrixXd get_start_parameters(const double tau) = 0;
-
-  // one-parameter families the family reduces to on an edge of its parameter
-  // box, each with the parameters where the two coincide (the NaN coordinate
-  // takes the nested family's parameter); a fit is at least as good as the
-  // nested families' fits
-  virtual std::vector<std::pair<BicopFamily, Eigen::VectorXd>>
-  get_nested_families() const;
 
   // fallback derivative leaves: central finite differences of the value
   // leaves, so that every parametric family supports the derivative

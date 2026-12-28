@@ -54,11 +54,11 @@ Bb7Bicop::tau_to_parameters(const double& tau)
   return no_tau_to_parameters(tau);
 }
 
-//! Two starting values: the Joe end (`delta` at its lower bound, upper tail
-//! dependence only, matching Kendall's tau), and halfway between it and the
-//! Clayton end (`theta = 1`, lower tail dependence only, matching Kendall's
-//! tau). The Clayton end itself is a boundary where the likelihood often has
-//! a local maximum of its own.
+//! Two starting values: just inside the Clayton end (`theta = 1`, lower tail
+//! dependence only, `delta` matching Kendall's tau), and halfway between that
+//! end and the Joe end (`delta` at its lower bound, upper tail dependence only,
+//! `theta` matching Kendall's tau). The Clayton end itself is a boundary where
+//! the likelihood often has a local maximum of its own.
 inline Eigen::MatrixXd
 Bb7Bicop::get_start_parameters(const double tau)
 {
@@ -66,18 +66,9 @@ Bb7Bicop::get_start_parameters(const double tau)
   const double theta = JoeBicop().tau_to_parameters(t)(0);
   const double delta = 2 * t / (1 - t);
   Eigen::MatrixXd par(2, 2);
-  par << theta, (1.0 + theta) / 2, parameters_lower_bounds_(1),
-    (parameters_lower_bounds_(1) + delta) / 2;
+  par << (1.0 + theta) / 2, 1.05, (parameters_lower_bounds_(1) + delta) / 2,
+    delta;
   return par.cwiseMax(parameters_lower_bounds_.replicate(1, 2))
     .cwiseMin(parameters_upper_bounds_.replicate(1, 2));
-}
-
-//! Clayton at `theta = 1`.
-inline std::vector<std::pair<BicopFamily, Eigen::VectorXd>>
-Bb7Bicop::get_nested_families() const
-{
-  const double nan = std::numeric_limits<double>::quiet_NaN();
-  return { { BicopFamily::clayton,
-             (Eigen::VectorXd(2) << 1.0, nan).finished() } };
 }
 }

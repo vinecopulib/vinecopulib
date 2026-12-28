@@ -113,31 +113,22 @@ ParBicop::fit_above(const Eigen::MatrixXd& data,
   const bool continuous = (var_types_ == std::vector<std::string>{ "c", "c" });
   const double w_sum =
     weights.size() > 0 ? weights.sum() : static_cast<double>(data.rows());
-  // The log-likelihood at the best parameters evaluated is kept: the optimizer
-  // returns them, and it equals `loglik(data, weights)` there.
   auto density = [&](const Eigen::VectorXd& pars) {
     return Eigen::ArrayXd(pdf_untrimmed(data, pars.transpose()));
   };
-  double best_loglik = -std::numeric_limits<double>::infinity();
-  Eigen::VectorXd best_pars;
-  auto average = [&](const Eigen::ArrayXd& c, const Eigen::VectorXd& pars) {
+  auto average = [&](const Eigen::ArrayXd& c) {
     if (!(c <= DBL_MAX).all()) {
       return std::numeric_limits<double>::quiet_NaN();
     }
-    const double ll = loglik_from_pdf(c.max(DBL_MIN).matrix(), weights);
-    if (ll > best_loglik) {
-      best_loglik = ll;
-      best_pars = pars;
-    }
-    return ll / w_sum;
+    return loglik_from_pdf(c.max(DBL_MIN).matrix(), weights) / w_sum;
   };
   auto value = [&](const Eigen::VectorXd& pars) {
-    return average(density(pars), pars);
+    return average(density(pars));
   };
   tools_optimization::Objective objective = [&](const Eigen::VectorXd& pars,
                                                 Eigen::VectorXd& grad) {
     Eigen::ArrayXd c = density(pars);
-    double val = average(c, pars);
+    double val = average(c);
     if (!std::isfinite(val)) {
       return val;
     }
@@ -166,67 +157,33 @@ ParBicop::fit_above(const Eigen::MatrixXd& data,
     return val;
   };
 
-  // start from the candidate with the highest likelihood
-  Eigen::VectorXd start = starts.col(0).cwiseMax(lb).cwiseMin(ub);
-  if (starts.cols() > 1) {
-    double best = -std::numeric_limits<double>::infinity();
-    for (Eigen::Index j = 0; j < starts.cols(); ++j) {
-      Eigen::VectorXd candidate = starts.col(j).cwiseMax(lb).cwiseMin(ub);
-      double val = value(candidate);
-      if (val > best) {
-        best = val;
-        start = candidate;
-      }
-    }
-  }
-
-  // the outer product of the scores at the start approximates the Hessian
-  Eigen::MatrixXd hessian;
-  if (continuous && (lb.array() < ub.array()).count() > 1) {
-    Eigen::MatrixXd scores(data.rows(), start.size());
-    for (Eigen::Index k = 0; k < start.size(); ++k) {
-      scores.col(k) = logpdf_deriv_raw(
-        data, start.transpose(), "par" + std::to_string(k + 1));
-    }
-    Eigen::MatrixXd ws = weights.size() > 0
-                           ? Eigen::MatrixXd(weights.asDiagonal() * scores)
-                           : scores;
-    hessian = scores.transpose() * ws / w_sum;
-  }
-
+  // the likelihood can have several local maxima: every starting value is
+  // optimized, and the highest maximum kept
   tools_optimization::Optimizer optimizer;
-  Eigen::VectorXd pars = optimizer.optimize(start, lb, ub, objective, hessian);
-  set_parameters(pars);
-  const bool at_best = (best_pars.size() == pars.size()) && (pars == best_pars);
-  double ll = at_best ? best_loglik : loglik(data, weights);
-
-  // The likelihood can have a higher maximum on an edge where the family
-  // reduces to a nested family than the one found from the starting values.
-  for (const auto& nested : get_nested_families()) {
-    auto sub =
-      std::static_pointer_cast<ParBicop>(AbstractBicop::create(nested.first));
-    sub->set_var_types(var_types_);
-    sub->fit(data, "mle", 0.0, 0, weights);
-    Eigen::VectorXd edge = nested.second;
-    for (Eigen::Index k = 0; k < edge.size(); ++k) {
-      if (std::isnan(edge(k))) {
-        edge(k) = sub->get_parameters()(0);
+  double best = -std::numeric_limits<double>::infinity();
+  for (Eigen::Index j = 0; j < starts.cols(); ++j) {
+    Eigen::VectorXd start = starts.col(j).cwiseMax(lb).cwiseMin(ub);
+    // the outer product of the scores at the start approximates the Hessian
+    Eigen::MatrixXd hessian;
+    if (continuous && (lb.array() < ub.array()).count() > 1) {
+      Eigen::MatrixXd scores(data.rows(), start.size());
+      for (Eigen::Index k = 0; k < start.size(); ++k) {
+        scores.col(k) = logpdf_deriv_raw(
+          data, start.transpose(), "par" + std::to_string(k + 1));
       }
+      Eigen::MatrixXd ws = weights.size() > 0
+                             ? Eigen::MatrixXd(weights.asDiagonal() * scores)
+                             : scores;
+      hessian = scores.transpose() * ws / w_sum;
     }
-    edge = edge.cwiseMax(lb).cwiseMin(ub);
-    const double edge_ll = value(edge) * w_sum;
-    if (edge_ll > ll) {
-      set_parameters(edge);
-      ll = edge_ll;
+    Eigen::VectorXd pars =
+      optimizer.optimize(start, lb, ub, objective, hessian);
+    if (j == 0 || optimizer.get_objective_max() > best) {
+      best = optimizer.get_objective_max();
+      set_parameters(pars);
     }
   }
-  set_loglik(ll);
-}
-
-inline std::vector<std::pair<BicopFamily, Eigen::VectorXd>>
-ParBicop::get_nested_families() const
-{
-  return {};
+  set_loglik(best * w_sum);
 }
 
 //! ensures that starting values are sufficiently separated from bounds
