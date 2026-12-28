@@ -58,20 +58,20 @@ Bb8Bicop::tau_to_parameters(const double& tau)
   return no_tau_to_parameters(tau);
 }
 
-//! Two starting values: near the Joe end (`delta = 1`, `theta` matching
-//! Kendall's tau), and the Frank end (`theta` at its upper bound, `delta` such
-//! that `theta * delta` is close to the Frank parameter matching Kendall's
-//! tau). The Joe end itself is a boundary where the likelihood is not
-//! differentiable and often has a local maximum of its own.
+//! Two starting values: next to the Joe end (`delta = 1`, `theta` matching
+//! Kendall's tau), and halfway from there to the Frank end (`theta` at its
+//! upper bound, `delta` such that `theta * delta` is close to the Frank
+//! parameter matching Kendall's tau).
 inline Eigen::MatrixXd
 Bb8Bicop::get_start_parameters(const double tau)
 {
   const double t = std::fabs(tau);
   const double theta_max = parameters_upper_bounds_(0);
+  const double theta = JoeBicop().tau_to_parameters(t)(0);
   const double eta = FrankBicop().tau_to_parameters(t)(0);
   Eigen::MatrixXd par(2, 2);
-  par << JoeBicop().tau_to_parameters(t)(0), theta_max, 0.99,
-    -std::expm1(-eta / theta_max);
+  par << theta, (theta + theta_max) / 2, 0.998,
+    1 - std::exp(-eta / theta_max) / 2;
   return par;
 }
 }
