@@ -725,7 +725,7 @@ Atoms8Bicop::find_rectangles(const Eigen::MatrixXd& data,
     }
     const Eigen::MatrixXd z_ends = tools_stats::qnorm(ends);
     std::vector<double> nodes, node_weights;
-    Rectangles::Side& side = out.sides[v];
+    Rectangles::Side& side = out.sides[static_cast<size_t>(v)];
     Eigen::VectorXd u, w;
     for (Eigen::Index i = 0; i < ends.rows(); ++i) {
       const double width = std::min(std::max(z_ends(i, 1), -3.5), 3.5) -

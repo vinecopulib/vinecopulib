@@ -15,22 +15,23 @@ using namespace vinecopulib;
 namespace {
 
 using DataPtr = std::shared_ptr<const Eigen::MatrixXd>;
+using ModelPtr = std::shared_ptr<const Bicop>;
 
 void
 register_atoms8_fit(const std::string& label,
                     const DataPtr& data,
                     const std::vector<std::string>& var_types)
 {
-  benchmark::RegisterBenchmark(
-    ("atoms8/" + label + "/n=" + std::to_string(data->rows())).c_str(),
-    [data, var_types](benchmark::State& st) {
-      for (auto _ : st) {
-        Bicop bc(BicopFamily::atoms8);
-        bc.set_var_types(var_types);
-        bc.fit(*data);
-        benchmark::DoNotOptimize(bc);
-      }
-    });
+  benchmark::RegisterBenchmark("atoms8/" + label +
+                                 "/n=" + std::to_string(data->rows()),
+                               [data, var_types](benchmark::State& st) {
+                                 for (auto _ : st) {
+                                   Bicop bc(BicopFamily::atoms8);
+                                   bc.set_var_types(var_types);
+                                   bc.fit(*data);
+                                   benchmark::DoNotOptimize(bc);
+                                 }
+                               });
 }
 
 //! Loading a model builds the grid of the density from the parameters.
@@ -48,22 +49,22 @@ register_atoms8_from_parameters(const Bicop& fitted)
 }
 
 void
-register_atoms8_eval(const Bicop& bc, const DataPtr& data)
+register_atoms8_eval(const ModelPtr& bc, const DataPtr& data)
 {
   benchmark::RegisterBenchmark("atoms8/pdf/n=1000",
                                [bc, data](benchmark::State& st) {
                                  for (auto _ : st)
-                                   benchmark::DoNotOptimize(bc.pdf(*data));
+                                   benchmark::DoNotOptimize(bc->pdf(*data));
                                });
   benchmark::RegisterBenchmark("atoms8/hfunc1/n=1000",
                                [bc, data](benchmark::State& st) {
                                  for (auto _ : st)
-                                   benchmark::DoNotOptimize(bc.hfunc1(*data));
+                                   benchmark::DoNotOptimize(bc->hfunc1(*data));
                                });
   benchmark::RegisterBenchmark("atoms8/hinv1/n=1000",
                                [bc, data](benchmark::State& st) {
                                  for (auto _ : st)
-                                   benchmark::DoNotOptimize(bc.hinv1(*data));
+                                   benchmark::DoNotOptimize(bc->hinv1(*data));
                                });
 }
 
@@ -93,7 +94,7 @@ struct Registrar
     Bicop fitted(BicopFamily::atoms8);
     fitted.fit(*data);
     register_atoms8_from_parameters(fitted);
-    register_atoms8_eval(fitted, data);
+    register_atoms8_eval(std::make_shared<const Bicop>(fitted), data);
   }
 };
 const Registrar registrar;

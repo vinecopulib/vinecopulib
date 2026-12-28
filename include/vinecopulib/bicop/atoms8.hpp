@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <array>
 #include <vinecopulib/bicop/kernel.hpp>
 
 namespace vinecopulib {
@@ -109,7 +110,7 @@ private:
       Eigen::VectorXd weights;          // of the nodes
       std::vector<Eigen::Index> starts; // first node of each interval
     };
-    Side sides[2];
+    std::array<Side, 2> sides;
     std::vector<std::pair<Eigen::Index, Eigen::Index>> intervals;
     std::vector<double> counts;
     double total;

@@ -184,7 +184,7 @@ truths()
 Bicop
 fit_atoms8(const Eigen::MatrixXd& u,
            const std::vector<std::string>& var_types = { "c", "c" },
-           FitControlsBicop controls = FitControlsBicop())
+           const FitControlsBicop& controls = FitControlsBicop())
 {
   Bicop bicop(BicopFamily::atoms8);
   bicop.set_var_types(var_types);
@@ -474,10 +474,10 @@ TEST(bicop_atoms8, handles_missing_values_ties_and_small_samples)
 
   std::vector<Eigen::MatrixXd> samples;
   for (Eigen::Index n : { 1, 2, 40 }) {
-    samples.push_back(u.topRows(n));
-    samples.push_back(Eigen::MatrixXd::Constant(n, 2, 0.3));
-    samples.push_back(u.col(0).head(n).replicate(1, 2));
-    samples.push_back(Eigen::MatrixXd::Constant(n, 2, 1e-10));
+    samples.emplace_back(u.topRows(n));
+    samples.emplace_back(Eigen::MatrixXd::Constant(n, 2, 0.3));
+    samples.emplace_back(u.col(0).head(n).replicate(1, 2));
+    samples.emplace_back(Eigen::MatrixXd::Constant(n, 2, 1e-10));
   }
   for (const auto& sample : samples) {
     for (const auto& types : std::vector<std::vector<std::string>>{
