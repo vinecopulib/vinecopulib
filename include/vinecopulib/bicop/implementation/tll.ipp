@@ -87,9 +87,8 @@ chol22(const Eigen::Matrix2d& B)
 //! @param root Lower triangular root of the bandwidth matrix.
 //! @param order Degree of the local polynomial; the mean is only computed from
 //!   degree one on, the scatter from degree two on.
-//! @return One element per pair of nodes, in the order of
-//!   `tools_eigen::expand_grid()`.
-inline std::vector<TllBicop::LocalMoments>
+//! @return The moments, zero where no observation is near.
+inline TllBicop::LocalMoments
 TllBicop::local_moments(const Eigen::VectorXd& nodes,
                         const Eigen::MatrixXd& x_data,
                         const Eigen::Matrix2d& root,
@@ -142,16 +141,20 @@ TllBicop::local_moments(const Eigen::VectorXd& nodes,
   // the unweighted kernel in front of them when there are weights
   const Index first = (weights.size() > 0) ? 1 : 0;
   const Index n_moments = first + (order + 1) * (order + 2) / 2;
-  std::vector<LocalMoments> moments(static_cast<size_t>(m * m));
-  Eigen::ArrayXXd left;
-  Eigen::ArrayXXd right;
+  const Eigen::ArrayXXd zero = Eigen::ArrayXXd::Zero(m, m);
+  LocalMoments moments{ zero, zero, zero, zero, zero, zero, zero };
+
+  // in batches that fit the cache, each with the center of its own range; the
+  // two factors share one buffer, as allocating them anew costs more than
+  // filling them in small samples
+  const size_t batch = 512;
+  Eigen::ArrayXd buffer(static_cast<Index>(batch) * m * (1 + n_moments));
   Eigen::MatrixXd products;
   for (const auto& tile : tiles) {
-    // in batches that fit the cache, each with the center of its own range
     const std::vector<Index>& members = tile.second;
-    for (size_t from = 0; from < members.size(); from += 512) {
+    for (size_t from = 0; from < members.size(); from += batch) {
       const auto len =
-        static_cast<Index>(std::min<size_t>(512, members.size() - from));
+        static_cast<Index>(std::min(batch, members.size() - from));
       Eigen::ArrayX2d v(len, 2);
       Eigen::ArrayXd w(len);
       for (Index i = 0; i < len; ++i) {
@@ -173,8 +176,9 @@ TllBicop::local_moments(const Eigen::VectorXd& nodes,
 
       // `left * right` is `exp(v'e - |v|^2 / 2)`
       const Eigen::ArrayX2d slope = v.matrix() * irB;
-      left.resize(len, na);
-      right.resize(len, n_moments * nb);
+      Eigen::Map<Eigen::ArrayXXd> left(buffer.data(), len, na);
+      Eigen::Map<Eigen::ArrayXXd> right(
+        buffer.data() + left.size(), len, n_moments * nb);
       const auto moment = [&, nb = nb](Index k) {
         return right.middleCols(k * nb, nb);
       };
@@ -195,36 +199,49 @@ TllBicop::local_moments(const Eigen::VectorXd& nodes,
       }
       products.noalias() = right.matrix().transpose() * left.matrix();
 
-      // combine with the moments of the batches before
+      // the kernel at the nodes for an observation at the center; squared,
+      // because the vectorized exponential does not underflow
+      Eigen::ArrayXXd e1(nb, na);
+      Eigen::ArrayXXd e2(nb, na);
       for (Index a = 0; a < na; ++a) {
-        for (Index b = 0; b < nb; ++b) {
-          const Eigen::Vector2d node(nodes(a0 + a), nodes(b0 + b));
-          const Eigen::Vector2d e = irB * (node - x);
-          const double scale = std::exp(-0.5 * e.squaredNorm());
-          const auto sum = [&, a, b, nb = nb](Index k) {
-            return scale * products(k * nb + b, a);
-          };
-          LocalMoments& at =
-            moments[static_cast<size_t>((a0 + a) * m + b0 + b)];
-          const double s = sum(first);
-          const double before = at.weight;
-          at.kernel += sum(0);
-          at.weight += s;
-          if ((order == 0) || (s == 0.0)) {
-            continue;
-          }
-          const Eigen::Vector2d s1(sum(first + 1), sum(first + 2));
-          const Eigen::Vector2d shift = s1 / s - e - at.mean;
-          at.mean += s / at.weight * shift;
-          if (order == 2) {
-            Eigen::Matrix2d s2;
-            s2 << sum(first + 3), sum(first + 4), sum(first + 4),
-              sum(first + 5);
-            at.scatter += s2 - s1 * s1.transpose() / s +
-                          before * s / at.weight * shift * shift.transpose();
-          }
+        const double offset = nodes(a0 + a) - x(0);
+        e1.col(a).setConstant(irB(0, 0) * offset);
+        e2.col(a) = irB(1, 0) * offset +
+                    irB(1, 1) * (nodes.segment(b0, nb).array() - x(1));
+      }
+      const Eigen::ArrayXXd scale =
+        (-0.25 * (e1.square() + e2.square())).exp().square();
+
+      // combine with the moments of the batches before
+      const auto sum = [&, nb = nb](Index k) {
+        return scale * products.middleRows(k * nb, nb).array();
+      };
+      const auto at = [a0 = a0, na = na, b0 = b0, nb = nb](auto& all) {
+        return all.block(b0, a0, nb, na);
+      };
+      const Eigen::ArrayXXd s = sum(first);
+      if (order >= 1) {
+        const Eigen::ArrayXXd before = at(moments.weight);
+        const Eigen::ArrayXXd share = (s != 0.0).select(s / (before + s), 0.0);
+        const Eigen::ArrayXXd mean1 =
+          (s != 0.0).select(sum(first + 1) / s, 0.0);
+        const Eigen::ArrayXXd mean2 =
+          (s != 0.0).select(sum(first + 2) / s, 0.0);
+        const Eigen::ArrayXXd shift1 = mean1 - e1 - at(moments.mean1);
+        const Eigen::ArrayXXd shift2 = mean2 - e2 - at(moments.mean2);
+        at(moments.mean1) += share * shift1;
+        at(moments.mean2) += share * shift2;
+        if (order == 2) {
+          at(moments.scatter11) += sum(first + 3) - s * mean1.square() +
+                                   before * share * shift1.square();
+          at(moments.scatter12) += sum(first + 4) - s * mean1 * mean2 +
+                                   before * share * shift1 * shift2;
+          at(moments.scatter22) += sum(first + 5) - s * mean2.square() +
+                                   before * share * shift2.square();
         }
       }
+      at(moments.kernel) += sum(0);
+      at(moments.weight) += s;
     }
   }
   return moments;
@@ -271,20 +288,21 @@ TllBicop::fit_local_likelihood(const Eigen::VectorXd& nodes,
   Eigen::MatrixXd res(m * m, 2);
   Eigen::Matrix2d S = Eigen::Matrix2d::Identity();
   for (Eigen::Index k = 0; k < m * m; ++k) {
-    const LocalMoments& node = moments[static_cast<size_t>(k)];
-    if (node.kernel == 0.0) {
+    if (moments.kernel(k) == 0.0) {
       // no observation within reach: the estimate vanishes, and the influence
       // grows without bound as it does
       res(k, 0) = 0.0;
       res(k, 1) = std::numeric_limits<double>::infinity();
       continue;
     }
-    const Eigen::Vector2d& mu = node.mean;
-    const double f0 = node.weight * inv_two_pi * det_irB / n;
+    const Eigen::Vector2d mu(moments.mean1(k), moments.mean2(k));
+    const double f0 = moments.weight(k) * inv_two_pi * det_irB / n;
     res(k, 0) = f0;
     if (order >= 1) {
       if (order == 2) {
-        S = node.scatter / node.weight;
+        S << moments.scatter11(k), moments.scatter12(k), moments.scatter12(k),
+          moments.scatter22(k);
+        S /= moments.weight(k);
       }
       double factor =
         std::exp(-0.5 * double(mu.transpose() * S.inverse() * mu)) /
@@ -298,7 +316,7 @@ TllBicop::fit_local_likelihood(const Eigen::VectorXd& nodes,
     }
     // average weight in neighborhood of evaluation point (essentially a
     // kernel regression estimate)
-    const double weight = node.weight / node.kernel;
+    const double weight = moments.weight(k) / moments.kernel(k);
     res(k, 1) = calculate_infl(
       static_cast<size_t>(x_data.rows()), f0, mu, S, det_irB, method, weight);
   }
