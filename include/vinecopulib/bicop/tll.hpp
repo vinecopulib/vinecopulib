@@ -55,14 +55,6 @@ private:
                                    const std::string& method,
                                    const Eigen::VectorXd& weights);
 
-  double calculate_infl(const size_t& n,
-                        const double& f0,
-                        const Eigen::Vector2d& mu,
-                        const Eigen::Matrix2d& S,
-                        const double& det_irB,
-                        const std::string& method,
-                        const double& weight);
-
   void fit(const Eigen::MatrixXd& data,
            std::string method,
            double mult,

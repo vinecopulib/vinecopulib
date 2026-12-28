@@ -627,9 +627,9 @@ closed_form_local_likelihood(
     const double nan = std::numeric_limits<double>::quiet_NaN();
     return { nan, nan };
   }
-  return { f * std::exp(-0.5 * mu.dot(S.inverse() * mu)) /
-             std::sqrt(S.determinant()),
-           std::numeric_limits<double>::quiet_NaN() };
+  const double t = mu.dot(S.inverse() * mu);
+  return { f * std::exp(-0.5 * t) / std::sqrt(S.determinant()),
+           influence * (2.0 + 0.5 * t * t) };
 }
 
 } // namespace
@@ -755,9 +755,7 @@ TEST(test_bicop_kernel, local_likelihood_has_the_sums_of_the_closed_form)
             faint += !has_mass;
             EXPECT_NEAR(fit(k, 0) / full(k, 0), 1.0, 1e-9)
               << where << ", " << fit(k, 0) << " vs " << full(k, 0);
-            if (method != "quadratic") {
-              EXPECT_NEAR(fit(k, 1) / full(k, 1), 1.0, 1e-9) << where;
-            }
+            EXPECT_NEAR(fit(k, 1) / full(k, 1), 1.0, 1e-9) << where;
           }
           // every kind of node occurs, or the test checks nothing
           if (scale > 0.01) {
@@ -878,6 +876,35 @@ TEST(test_bicop_kernel, quadratic_influence_is_at_least_the_constant_one)
   }
   EXPECT_GT(finite, 100u);
   EXPECT_GT(sparse, 100u);
+}
+
+// Observations close to a line have a local covariance with a small
+// determinant. It still tells the influence as long as rounding does not
+// decide about it.
+TEST(test_bicop_kernel, quadratic_influence_is_accurate_close_to_a_line)
+{
+  const Eigen::MatrixXd z =
+    tools_stats::qnorm(tools_stats::simulate_uniform(300, 2, false, { 6 }));
+  Eigen::Matrix2d B;
+  B << 0.3, 0.18, 0.18, 0.3;
+  const Eigen::VectorXd nodes = Eigen::VectorXd::LinSpaced(7, -1.5, 1.5);
+  const Eigen::Index m = nodes.size();
+
+  TllLocalLikelihood tll;
+  for (double distance : { 1e-2, 1e-3 }) {
+    Eigen::MatrixXd data = z;
+    data.col(1) = 0.8 * z.col(0) + distance * z.col(1);
+    const Eigen::MatrixXd fit =
+      tll.fit_local_likelihood(nodes, data, B, "quadratic", Eigen::VectorXd());
+    for (Eigen::Index k = 0; k < m * m; ++k) {
+      const Eigen::Vector2d x(nodes(k / m), nodes(k % m));
+      const double influence =
+        closed_form_local_likelihood(x, data, B, "quadratic", Eigen::VectorXd())
+          .second;
+      EXPECT_NEAR(fit(k, 1) / influence, 1.0, 1e-6)
+        << "distance " << distance << ", node " << k;
+    }
+  }
 }
 
 TEST(test_bicop_kernel,

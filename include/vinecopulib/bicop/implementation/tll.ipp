@@ -268,6 +268,12 @@ TllBicop::local_moments(const Eigen::VectorXd& nodes,
 //! `f0 * exp(-mu' S^{-1} mu / 2) / sqrt(det S)` (quadratic); see
 //! `docs/tll/tll_and_interpolation.tex`.
 //!
+//! With `t` the quadratic form in the exponent and `K` the sum of the kernel,
+//! scaled to one at zero, the influence is `1 / K` (constant), `(1 + t) / K`
+//! (linear) or `(2 + t^2 / 2) / K` (quadratic). It is infinite where the
+//! observations that carry the kernel weight lie on a line or in a single
+//! point, which leaves the quadratic fit without a covariance.
+//!
 //! The kernel is only summed over observations nearby, which include all within
 //! ten bandwidths. A grid point without any gets an estimate of zero and an
 //! infinite influence.
@@ -297,118 +303,42 @@ TllBicop::fit_local_likelihood(const Eigen::VectorXd& nodes,
   const auto moments = local_moments(nodes, x_data, root, order, weights);
 
   static constexpr double inv_two_pi = 0.15915494309189533577;
+  const double inf = std::numeric_limits<double>::infinity();
   Eigen::MatrixXd res(m * m, 2);
-  Eigen::Matrix2d S = Eigen::Matrix2d::Identity();
   for (Eigen::Index k = 0; k < m * m; ++k) {
-    if (moments.kernel(k) == 0.0) {
-      // no observation within reach: the estimate vanishes, and the influence
-      // grows without bound as it does
-      res(k, 0) = 0.0;
-      res(k, 1) = std::numeric_limits<double>::infinity();
-      continue;
-    }
     const Eigen::Vector2d mu(moments.mean1(k), moments.mean2(k));
-    const double f0 = moments.weight(k) * inv_two_pi * det_irB / n;
-    res(k, 0) = f0;
-    if (order >= 1) {
-      if (order == 2) {
-        S << moments.scatter11(k), moments.scatter12(k), moments.scatter12(k),
-          moments.scatter22(k);
-        S /= moments.weight(k);
-      }
-      double factor =
-        std::exp(-0.5 * double(mu.transpose() * S.inverse() * mu)) /
-        std::sqrt(S.determinant());
+    double factor = 1.0;
+    double growth = 1.0;
+    if (order == 1) {
+      const double t = mu.squaredNorm();
+      factor = std::exp(-0.5 * t);
+      growth = 1.0 + t;
+    } else if (order == 2) {
+      Eigen::Matrix2d S;
+      S << moments.scatter11(k), moments.scatter12(k), moments.scatter12(k),
+        moments.scatter22(k);
+      S /= moments.weight(k);
+      const double det = S.determinant();
+      const double t = mu.dot(S.inverse() * mu);
+      factor = std::exp(-0.5 * t) / std::sqrt(det);
       if (!(std::isfinite)(factor)) {
         // the local covariance can be singular or not positive definite when
         // the true value is equal or close to zero
         factor = 0.0;
       }
-      res(k, 0) *= factor;
+      // a determinant within rounding of zero does not tell the influence
+      const bool resolved =
+        (S(0, 0) > 0.0) && (S(1, 1) > 0.0) && (det > 1e-12 * S(0, 0) * S(1, 1));
+      growth = resolved ? 2.0 + 0.5 * t * t : inf;
     }
-    // average weight in neighborhood of evaluation point (essentially a
-    // kernel regression estimate)
-    const double weight = moments.weight(k) / moments.kernel(k);
-    res(k, 1) = calculate_infl(
-      static_cast<size_t>(x_data.rows()), f0, mu, S, det_irB, method, weight);
+    // negative weights can make the estimate negative
+    const double f0 = moments.weight(k) * inv_two_pi * det_irB / n;
+    res(k, 0) = std::max(f0 * factor, 0.0);
+    // the kernel is one at zero, and the weights cancel
+    res(k, 1) = growth / moments.kernel(k);
   }
-  // negative weights can make the estimate negative
-  res.col(0) = res.col(0).cwiseMax(0.0);
 
   return res;
-}
-
-//! calculate influence for data point for density estimate based on
-//! quantities pre-computed in `fit_local_likelihood()`.
-//!
-//! @details The influence is `W(0) / n * (1 + m' C^{-1} m) / f0`, with `W(0)`
-//! the kernel at zero and `m` and `C` the mean and covariance of the
-//! non-constant terms of the local polynomial under `N(mu, S)`, in the
-//! whitened coordinates.
-//!
-//! The quadratic fit needs a positive definite `S`. Where the observations
-//! that carry the kernel weight lie on a line or in a single point, `S` is
-//! singular, `C` with it, and the influence is infinite.
-inline double
-TllBicop::calculate_infl(const size_t& n,
-                         const double& f0,
-                         const Eigen::Vector2d& mu,
-                         const Eigen::Matrix2d& S,
-                         const double& det_irB,
-                         const std::string& method,
-                         const double& weight)
-{
-  // the Gaussian kernel at zero
-  static constexpr double kernel0 = 0.15915494309189533577;
-
-  if (method == "constant") {
-    // the 1x1 "matrix inverse" is just the reciprocal
-    return kernel0 * det_irB / f0 * weight / static_cast<double>(n);
-  }
-
-  double q;
-  if (method == "linear") {
-    // the terms are v ~ N(mu, I)
-    q = mu.squaredNorm();
-  } else {
-    // a determinant within rounding of zero
-    if (!((S(0, 0) > 0.0) && (S(1, 1) > 0.0) &&
-          (S.determinant() > 1e-12 * S(0, 0) * S(1, 1)))) {
-      return std::numeric_limits<double>::infinity();
-    }
-
-    // the terms are (v1, v2, v1^2 / 2, v1 v2, v2^2 / 2) with v ~ N(mu, S);
-    // their moments follow from Isserlis' theorem
-    const Eigen::Index ij[3][2] = { { 0, 0 }, { 0, 1 }, { 1, 1 } };
-    const double coef[3] = { 0.5, 1.0, 0.5 };
-    Eigen::Matrix<double, 5, 1> mean;
-    Eigen::Matrix<double, 5, 5> cov;
-    mean.head(2) = mu;
-    cov.topLeftCorner(2, 2) = S;
-    for (Eigen::Index a = 0; a < 3; ++a) {
-      const Eigen::Index i = ij[a][0], j = ij[a][1];
-      mean(2 + a) = coef[a] * (S(i, j) + mu(i) * mu(j));
-      for (Eigen::Index r = 0; r < 2; ++r) {
-        cov(r, 2 + a) = coef[a] * (S(r, i) * mu(j) + S(r, j) * mu(i));
-        cov(2 + a, r) = cov(r, 2 + a);
-      }
-      for (Eigen::Index c = 0; c < 3; ++c) {
-        const Eigen::Index k = ij[c][0], l = ij[c][1];
-        cov(2 + a, 2 + c) = coef[a] * coef[c] *
-                            (S(i, k) * S(j, l) + S(i, l) * S(j, k) +
-                             mu(i) * mu(k) * S(j, l) + mu(i) * mu(l) * S(j, k) +
-                             mu(j) * mu(k) * S(i, l) + mu(j) * mu(l) * S(i, k));
-      }
-    }
-    q = mean.dot(cov.ldlt().solve(mean));
-  }
-  if (!(q >= 0.0)) {
-    // `q` is a sum of squares or a quadratic form of a covariance; it only
-    // comes out negative, or undefined, where it is too large to resolve
-    return std::numeric_limits<double>::infinity();
-  }
-
-  return kernel0 * det_irB / f0 * (1.0 + q) * weight / static_cast<double>(n);
 }
 
 //! The number of points close to each point, counted continuously:
