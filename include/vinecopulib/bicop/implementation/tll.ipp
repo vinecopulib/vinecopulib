@@ -39,6 +39,12 @@ TllBicop::select_bandwidth(const Eigen::MatrixXd& psobs,
 {
   size_t n = x.rows();
   double cor = wdm::wdm(x, "cor", weights)(0, 1);
+  double mcor = tools_stats::pairwise_mcor(psobs, weights);
+  if ((std::isnan)(cor)) {
+    // a single observation, or all the weight on one
+    cor = 0.0;
+    mcor = 0.0;
+  }
   cor = std::min(std::max(cor, -0.95), 0.95);
   Eigen::Matrix2d cov = Eigen::MatrixXd::Identity(2, 2);
   cov(0, 1) = cor;
@@ -56,7 +62,6 @@ TllBicop::select_bandwidth(const Eigen::MatrixXd& psobs,
     }
     mult = 1.5 * std::pow(n, -1.0 / (2.0 * degree + 1.0));
   }
-  double mcor = tools_stats::pairwise_mcor(psobs, weights);
   double scale = std::pow(std::fabs(cor / mcor), 0.5 * mcor);
 
   return mult * cov * scale;

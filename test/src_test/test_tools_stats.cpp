@@ -359,6 +359,12 @@ TEST(test_tools_stats, pairwise_mcor_is_finite_in_small_samples)
     const Eigen::VectorXd weights =
       Eigen::VectorXd::LinSpaced(static_cast<Eigen::Index>(n), 0.5, 1.5);
     for (int seed = 1; seed <= 40; ++seed) {
+
+  // and a single one has no variance
+  for (const auto& w : { Eigen::VectorXd(), Eigen::VectorXd::Ones(1).eval() }) {
+    EXPECT_EQ(tools_stats::ace(x.topRows(1), w), Eigen::MatrixXd::Zero(1, 2));
+    EXPECT_EQ(tools_stats::pairwise_mcor(x.topRows(1), w), 0.0);
+  }
       const Eigen::MatrixXd u =
         tools_stats::simulate_uniform(n, 2, false, { seed });
       for (double mcor : { tools_stats::pairwise_mcor(u),

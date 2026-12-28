@@ -818,6 +818,37 @@ TEST(test_bicop_kernel, fit_survives_a_bandwidth_below_the_node_spacing)
   }
 }
 
+// One observation, or one with all the weight, has no correlation to choose a
+// bandwidth from.
+TEST(test_bicop_kernel, fit_to_a_single_observation_is_finite)
+{
+  const Eigen::MatrixXd u = tools_stats::simulate_uniform(20, 2, false, { 3 });
+  Eigen::MatrixXd discrete(20, 4);
+  discrete << (4.0 * u).array().ceil() / 4.0, (4.0 * u).array().floor() / 4.0;
+  Eigen::VectorXd one = Eigen::VectorXd::Zero(20);
+  one(4) = 1.0;
+
+  for (const std::string method : { "constant", "linear", "quadratic" }) {
+    FitControlsBicop unweighted({ BicopFamily::tll });
+    unweighted.set_nonparametric_method(method);
+    FitControlsBicop weighted = unweighted;
+    weighted.set_weights(one);
+    for (const std::string type : { "c", "d" }) {
+      const Eigen::MatrixXd& data = (type == "c") ? u : discrete;
+      Bicop tll(BicopFamily::tll);
+      tll.set_var_types({ type, type });
+      tll.fit(data.topRows(1), unweighted);
+      EXPECT_TRUE(tll.get_parameters().allFinite()) << method << type;
+      EXPECT_TRUE((std::isfinite)(tll.get_npars())) << method << type;
+      EXPECT_TRUE((std::isfinite)(tll.get_loglik())) << method << type;
+      tll.fit(data, weighted);
+      EXPECT_TRUE(tll.get_parameters().allFinite()) << method << type;
+      EXPECT_TRUE((std::isfinite)(tll.get_npars())) << method << type;
+      EXPECT_TRUE((std::isfinite)(tll.get_loglik())) << method << type;
+    }
+  }
+}
+
 // With `K_i` the kernel at observation `i`, scaled to one at zero, the
 // influence of the constant fit is `1 / sum_i K_i`. The quadratic fit has six
 // coefficients where the constant one has one, and its influence is larger.

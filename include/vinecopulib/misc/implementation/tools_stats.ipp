@@ -568,6 +568,10 @@ ace(const Eigen::MatrixXd& data,
     throw std::runtime_error("weights should have a length equal to "
                              "the number of rows in data");
   }
+  if (n < 2) {
+    // no variance to standardize
+    return Eigen::MatrixXd::Zero(n, 2);
+  }
 
   // default window size
   const auto n_dbl = static_cast<double>(n);
