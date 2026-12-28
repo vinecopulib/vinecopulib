@@ -15,11 +15,11 @@
   the iteration stops once its criterion changes by less than its rounding
   error instead of running all its rounds in large samples (#816)
 
-* Speed up `tll` fits: the kernel along a row of the grid comes from a
-  recurrence that costs two exponentials per observation, and an observation
-  only enters the sums of the grid points within ten bandwidths of it. Fitted
-  grids change in the last digits, and more only where a line of the grid has
-  no observation that close: `nonparametric_mult` of 0.1 or less (#816)
+* Speed up `tll` fits: the sums over the observations at the grid points are
+  products of small matrices. They leave out observations far from a grid
+  point, all of them more than ten bandwidths away. Fitted grids change in the
+  last digits, and more only where a line of the grid has no observation that
+  close: `nonparametric_mult` of 0.1 or less (#816)
 
 * Skip Kendall's tau and the tail statistics in `Bicop::select()` when no
   candidate family uses them, as for `tll` and `indep` (#816)

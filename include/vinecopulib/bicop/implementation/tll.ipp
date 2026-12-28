@@ -4,10 +4,14 @@
 // the MIT license. For a copy, see the LICENSE file in the root directory of
 // vinecopulib or https://vinecopulib.github.io/vinecopulib/.
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <numeric>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 #include <vinecopulib/bicop/family.hpp>
 #include <vinecopulib/misc/tools_interpolation.hpp>
 #include <vinecopulib/misc/tools_stats.hpp>
@@ -66,6 +70,162 @@ chol22(const Eigen::Matrix2d& B)
   return rB;
 }
 
+//! the kernel-weighted moments of the observations around each grid point.
+//!
+//! @details The observations are grouped into square tiles in the coordinates
+//! whitened by the bandwidth. With `v` the offset of an observation from the
+//! center of its tile and `e` that of a grid point, the kernel is
+//! `exp(-|v|^2 / 2) * exp(-|e|^2 / 2) * exp(v'e)`, and `exp(v'e)` is a factor
+//! for the first node times a factor for the second one. The sums over a tile
+//! are therefore products of two matrices with one row per observation and one
+//! column per node.
+//!
+//! @param root Lower triangular root of the bandwidth matrix.
+//! @param order Degree of the local polynomial; the mean is only computed from
+//!   degree one on, the scatter from degree two on.
+//! @return One element per pair of nodes, in the order of
+//!   `tools_eigen::expand_grid()`.
+inline std::vector<TllBicop::LocalMoments>
+TllBicop::local_moments(const Eigen::VectorXd& nodes,
+                        const Eigen::MatrixXd& x_data,
+                        const Eigen::Matrix2d& root,
+                        int order,
+                        const Eigen::VectorXd& weights)
+{
+  using Eigen::Index;
+  const Index m = nodes.size();
+  const double step = (nodes(m - 1) - nodes(0)) / static_cast<double>(m - 1);
+  if (!(step > 0.0) ||
+      !((nodes - Eigen::VectorXd::LinSpaced(m, nodes(0), nodes(m - 1)))
+          .cwiseAbs()
+          .maxCoeff() <= 1e-8 * step)) {
+    throw std::runtime_error("nodes must be ascending and equally spaced.");
+  }
+
+  // The width of a tile in bandwidths: second moments lose digits to the offset
+  // from the center, so they get narrower tiles. The reach from the center
+  // covers all grid points within ten bandwidths of an observation.
+  const double width = (order == 2) ? 3.0 : 6.0;
+  const double reach = 10.0 + width / std::sqrt(2.0);
+
+  // the whitened observations, grouped by tile
+  const Eigen::Matrix2d irB = root.inverse();
+  const Eigen::ArrayX2d y = x_data * irB.transpose();
+  std::map<std::pair<double, double>, std::vector<Index>> tiles;
+  for (Index i = 0; i < y.rows(); ++i) {
+    tiles[{ std::floor(y(i, 0) / width), std::floor(y(i, 1) / width) }]
+      .push_back(i);
+  }
+
+  // the first node within `radius` of `center` and the number of them
+  const auto nodes_near = [&](double center, double radius) {
+    const double* end = nodes.data() + m;
+    const double* lo = std::lower_bound(nodes.data(), end, center - radius);
+    const double* hi = std::upper_bound(lo, end, center + radius);
+    return std::pair<Index, Index>(lo - nodes.data(), hi - lo);
+  };
+  // the columns `exp((offset + j * step) * slope)`, by repeated multiplication
+  const auto fill =
+    [step](auto&& columns, double offset, const Eigen::ArrayXd& slope) {
+      const Eigen::ArrayXd ratio = (step * slope).exp();
+      columns.col(0) = (offset * slope).exp();
+      for (Index j = 1; j < columns.cols(); ++j) {
+        columns.col(j) = columns.col(j - 1) * ratio;
+      }
+    };
+
+  // the moments 1, v1, v2, v1^2, v1 v2, v2^2 up to the order of the fit, and
+  // the unweighted kernel in front of them when there are weights
+  const Index first = (weights.size() > 0) ? 1 : 0;
+  const Index n_moments = first + (order + 1) * (order + 2) / 2;
+  std::vector<LocalMoments> moments(static_cast<size_t>(m * m));
+  Eigen::ArrayXXd left;
+  Eigen::ArrayXXd right;
+  Eigen::MatrixXd products;
+  for (const auto& tile : tiles) {
+    // in batches that fit the cache, each with the center of its own range
+    const std::vector<Index>& members = tile.second;
+    for (size_t from = 0; from < members.size(); from += 512) {
+      const auto len =
+        static_cast<Index>(std::min<size_t>(512, members.size() - from));
+      Eigen::ArrayX2d v(len, 2);
+      Eigen::ArrayXd w(len);
+      for (Index i = 0; i < len; ++i) {
+        const Index obs = members[from + static_cast<size_t>(i)];
+        v.row(i) = y.row(obs);
+        w(i) = (first == 1) ? weights(obs) : 1.0;
+      }
+      const Eigen::Vector2d center =
+        0.5 * (v.colwise().minCoeff() + v.colwise().maxCoeff());
+      v.rowwise() -= center.transpose().array();
+
+      // the center on the scale of the nodes, and the nodes within reach
+      const Eigen::Vector2d x = root * center;
+      const auto [a0, na] = nodes_near(x(0), reach * root.row(0).norm());
+      const auto [b0, nb] = nodes_near(x(1), reach * root.row(1).norm());
+      if ((na == 0) || (nb == 0)) {
+        continue;
+      }
+
+      // `left * right` is `exp(v'e - |v|^2 / 2)`
+      const Eigen::ArrayX2d slope = v.matrix() * irB;
+      left.resize(len, na);
+      right.resize(len, n_moments * nb);
+      const auto moment = [&, nb = nb](Index k) {
+        return right.middleCols(k * nb, nb);
+      };
+      fill(left, nodes(a0) - x(0), slope.col(0));
+      fill(moment(0), nodes(b0) - x(1), slope.col(1));
+      moment(0).colwise() *= (-0.5 * v.square().rowwise().sum()).exp().eval();
+      if (first == 1) {
+        moment(1) = moment(0).colwise() * w;
+      }
+      if (order >= 1) {
+        moment(first + 1) = moment(first).colwise() * v.col(0);
+        moment(first + 2) = moment(first).colwise() * v.col(1);
+      }
+      if (order == 2) {
+        moment(first + 3) = moment(first + 1).colwise() * v.col(0);
+        moment(first + 4) = moment(first + 1).colwise() * v.col(1);
+        moment(first + 5) = moment(first + 2).colwise() * v.col(1);
+      }
+      products.noalias() = right.matrix().transpose() * left.matrix();
+
+      // combine with the moments of the batches before
+      for (Index a = 0; a < na; ++a) {
+        for (Index b = 0; b < nb; ++b) {
+          const Eigen::Vector2d node(nodes(a0 + a), nodes(b0 + b));
+          const Eigen::Vector2d e = irB * (node - x);
+          const double scale = std::exp(-0.5 * e.squaredNorm());
+          const auto sum = [&, a, b, nb = nb](Index k) {
+            return scale * products(k * nb + b, a);
+          };
+          LocalMoments& at =
+            moments[static_cast<size_t>((a0 + a) * m + b0 + b)];
+          const double s = sum(first);
+          const double before = at.weight;
+          at.kernel += sum(0);
+          at.weight += s;
+          if ((order == 0) || (s == 0.0)) {
+            continue;
+          }
+          const Eigen::Vector2d s1(sum(first + 1), sum(first + 2));
+          const Eigen::Vector2d shift = s1 / s - e - at.mean;
+          at.mean += s / at.weight * shift;
+          if (order == 2) {
+            Eigen::Matrix2d s2;
+            s2 << sum(first + 3), sum(first + 4), sum(first + 4),
+              sum(first + 5);
+            at.scatter += s2 - s1 * s1.transpose() / s +
+                          before * s / at.weight * shift * shift.transpose();
+          }
+        }
+      }
+    }
+  }
+  return moments;
+}
+
 //! evaluates the local likelihood density estimate on a grid.
 //!
 //! @details In the coordinates whitened by the bandwidth, let `f0` be the
@@ -75,10 +235,9 @@ chol22(const Eigen::Matrix2d& B)
 //! `f0 * exp(-mu' S^{-1} mu / 2) / sqrt(det S)` (quadratic); see
 //! `docs/tll/tll_and_interpolation.tex`.
 //!
-//! An observation enters the sums of the grid points within ten bandwidths of
-//! it in both whitened coordinates. Beyond that the kernel is below `exp(-50)`
-//! of its peak. A grid point that no observation reaches gets an estimate of
-//! zero and an infinite influence.
+//! The kernel is only summed over observations nearby, which include all within
+//! ten bandwidths. A grid point without any gets an estimate of zero and an
+//! infinite influence.
 //!
 //! @param nodes Nodes of the grid in each coordinate, ascending and equally
 //!   spaced; the estimate is evaluated at every pair `(nodes(a), nodes(b))`.
@@ -98,183 +257,30 @@ TllBicop::fit_local_likelihood(const Eigen::VectorXd& nodes,
                                const Eigen::VectorXd& weights)
 {
   const Eigen::Index m = nodes.size();
-  const Eigen::Index n = x_data.rows();
+  const auto n = static_cast<double>(x_data.rows());
   const int order = (method == "constant") ? 0 : ((method == "linear") ? 1 : 2);
-  const bool weighted = weights.size() > 0;
-
-  const double first = nodes(0);
-  const double step = (nodes(m - 1) - first) / static_cast<double>(m - 1);
-  if (!(step > 0.0) ||
-      !((nodes - Eigen::VectorXd::LinSpaced(m, first, nodes(m - 1)))
-          .cwiseAbs()
-          .maxCoeff() <= 1e-8 * step)) {
-    throw std::runtime_error("nodes must be ascending and equally spaced.");
-  }
-
-  // pre-calculate inverse root of bandwidth matrix and determinant; the root
-  // is lower triangular, so with `t = x_data - node` the whitened difference
-  // is `(w11 * t1, w21 * t1 + w22 * t2)`
-  const Eigen::Matrix2d irB = chol22(B).inverse();
-  const double det_irB = irB.determinant();
-  const double w11 = irB(0, 0);
-  const double w21 = irB(1, 0);
-  const double w22 = irB(1, 1);
-
-  // An observation enters the sums of the nodes within `reach` bandwidths of
-  // it in both whitened coordinates. Beyond that the kernel is below
-  // `exp(-50)` of its peak.
-  const double reach = 10.0;
-  const double reach1 = reach / w11;
-  const double reach2 = reach / w22;
-  const double last = static_cast<double>(m - 1);
-
-  // Along the second coordinate the whitened difference falls by `drop` from
-  // one node to the next, so the kernel there is the kernel here times a
-  // ratio, which itself shrinks by the factor `decay`. Four nodes on, the
-  // kernel is the product of four such ratios times the kernel here, and that
-  // product shrinks by `decay^16`: four chains that do not wait on each other.
-  const double drop = w22 * step;
-  const double decay = std::exp(-drop * drop);
-  const double decay6 = std::exp(-6.0 * drop * drop);
-  const double decay16 = std::exp(-16.0 * drop * drop);
-  Eigen::ArrayXd row_kernel(m);
-  Eigen::ArrayXd row_ratio(m);
-  double* kernel = row_kernel.data();
-  double* ratio = row_ratio.data();
-  Eigen::ArrayXd row_off_1(m);
-  Eigen::ArrayXd row_off_2(m);
-  double* off_1 = row_off_1.data();
-  double* off_2 = row_off_2.data();
-  // how far the second whitened difference has fallen, node by node
-  const Eigen::ArrayXd row_fall =
-    drop * Eigen::ArrayXd::LinSpaced(m, 0.0, last);
-  const double* fall = row_fall.data();
-
-  // per node, for the kernel `K` (without its normalizing constant), the
-  // weight `w` and the whitened difference `d`: the sums of `K` and `w K`,
-  // the means `mu` of `d` under the weights `w K`, and the sums of
-  // `w K (d - mu)(d - mu)'`
-  Eigen::ArrayXXd sums = Eigen::ArrayXXd::Zero(m * m, 7);
-  double* s_w = sums.col(1).data();
-  double* s_k = weighted ? sums.col(0).data() : s_w;
-  double* mu_1 = sums.col(2).data();
-  double* mu_2 = sums.col(3).data();
-  double* s_11 = sums.col(4).data();
-  double* s_12 = sums.col(5).data();
-  double* s_22 = sums.col(6).data();
-
-  // the covariance is accumulated around the mean, in a second pass
-  const int passes = (order == 2) ? 2 : 1;
-  for (int pass = 0; pass < passes; ++pass) {
-    for (Eigen::Index i = 0; i < n; ++i) {
-      const double x1 = x_data(i, 0);
-      const double x2 = x_data(i, 1);
-      const double w = weighted ? weights(i) : 1.0;
-
-      const double a_lo =
-        std::max(std::ceil((x1 - reach1 - first) / step), 0.0);
-      const double a_hi =
-        std::min(std::floor((x1 + reach1 - first) / step), last);
-      if (!(a_lo <= a_hi)) {
-        continue;
-      }
-      for (auto a = static_cast<Eigen::Index>(a_lo);
-           a <= static_cast<Eigen::Index>(a_hi);
-           ++a) {
-        const double t1 = x1 - nodes(a);
-        const double d1 = w11 * t1;
-        // the second whitened difference vanishes at `center`
-        const double center = x2 + w21 * t1 / w22;
-        const double b_lo =
-          std::max(std::ceil((center - reach2 - first) / step), 0.0);
-        const double b_hi =
-          std::min(std::floor((center + reach2 - first) / step), last);
-        if (!(b_lo <= b_hi)) {
-          continue;
-        }
-        const auto b_first = static_cast<Eigen::Index>(b_lo);
-        const Eigen::Index count =
-          static_cast<Eigen::Index>(b_hi) - b_first + 1;
-
-        // the kernel at the nodes of this row within reach
-        const double d2 = w21 * t1 + w22 * (x2 - nodes(b_first));
-        kernel[0] = std::exp(-0.5 * (d1 * d1 + d2 * d2));
-        ratio[0] = std::exp(drop * (d2 - 0.5 * drop));
-        const Eigen::Index lead = std::min<Eigen::Index>(count, 4);
-        for (Eigen::Index j = 1; j < lead; ++j) {
-          kernel[j] = kernel[j - 1] * ratio[j - 1];
-          ratio[j] = ratio[j - 1] * decay;
-        }
-        if (count > 4) {
-          for (Eigen::Index j = 0; j < 4; ++j) {
-            const double squared = ratio[j] * ratio[j];
-            ratio[j] = squared * squared * decay6;
-          }
-          for (Eigen::Index j = 4; j < count; ++j) {
-            kernel[j] = kernel[j - 4] * ratio[j - 4];
-            ratio[j] = ratio[j - 4] * decay16;
-          }
-        }
-
-        const Eigen::Index k0 = a * m + b_first;
-        if (pass == 0) {
-          for (Eigen::Index j = 0; j < count; ++j) {
-            s_w[k0 + j] += w * kernel[j];
-          }
-          if (weighted) {
-            for (Eigen::Index j = 0; j < count; ++j) {
-              s_k[k0 + j] += kernel[j];
-            }
-          }
-          if (order >= 1) {
-            const double wd1 = w * d1;
-            for (Eigen::Index j = 0; j < count; ++j) {
-              mu_1[k0 + j] += wd1 * kernel[j];
-              mu_2[k0 + j] += w * kernel[j] * (d2 - fall[j]);
-            }
-          }
-        } else {
-          for (Eigen::Index j = 0; j < count; ++j) {
-            off_1[j] = d1 - mu_1[k0 + j];
-            off_2[j] = d2 - fall[j] - mu_2[k0 + j];
-          }
-          for (Eigen::Index j = 0; j < count; ++j) {
-            s_11[k0 + j] += w * kernel[j] * off_1[j] * off_1[j];
-          }
-          for (Eigen::Index j = 0; j < count; ++j) {
-            s_12[k0 + j] += w * kernel[j] * off_1[j] * off_2[j];
-          }
-          for (Eigen::Index j = 0; j < count; ++j) {
-            s_22[k0 + j] += w * kernel[j] * off_2[j] * off_2[j];
-          }
-        }
-      }
-    }
-    if (pass == 0 && order >= 1) {
-      sums.col(2) /= sums.col(1);
-      sums.col(3) /= sums.col(1);
-    }
-  }
+  const Eigen::Matrix2d root = chol22(B);
+  const double det_irB = 1.0 / root.determinant();
+  const auto moments = local_moments(nodes, x_data, root, order, weights);
 
   static constexpr double inv_two_pi = 0.15915494309189533577;
   Eigen::MatrixXd res(m * m, 2);
-  Eigen::Vector2d mu = Eigen::Vector2d::Zero();
   Eigen::Matrix2d S = Eigen::Matrix2d::Identity();
   for (Eigen::Index k = 0; k < m * m; ++k) {
-    if (s_k[k] == 0.0) {
+    const LocalMoments& node = moments[static_cast<size_t>(k)];
+    if (node.kernel == 0.0) {
       // no observation within reach: the estimate vanishes, and the influence
       // grows without bound as it does
       res(k, 0) = 0.0;
       res(k, 1) = std::numeric_limits<double>::infinity();
       continue;
     }
-    const double f0 = s_w[k] * inv_two_pi * det_irB / static_cast<double>(n);
+    const Eigen::Vector2d& mu = node.mean;
+    const double f0 = node.weight * inv_two_pi * det_irB / n;
     res(k, 0) = f0;
     if (order >= 1) {
-      mu << mu_1[k], mu_2[k];
       if (order == 2) {
-        S << s_11[k], s_12[k], s_12[k], s_22[k];
-        S /= s_w[k];
+        S = node.scatter / node.weight;
       }
       double factor =
         std::exp(-0.5 * double(mu.transpose() * S.inverse() * mu)) /
@@ -288,15 +294,12 @@ TllBicop::fit_local_likelihood(const Eigen::VectorXd& nodes,
     }
     // average weight in neighborhood of evaluation point (essentially a
     // kernel regression estimate)
-    const double weight = weighted ? (s_w[k] / s_k[k]) : 1.0;
+    const double weight = node.weight / node.kernel;
     res(k, 1) = calculate_infl(
-      static_cast<size_t>(n), f0, mu, S, det_irB, method, weight);
+      static_cast<size_t>(x_data.rows()), f0, mu, S, det_irB, method, weight);
   }
-
-  if (weighted) {
-    // estimate can be negative if negative weights are used
-    res.col(0) = res.col(0).array().max(0.0);
-  }
+  // negative weights can make the estimate negative
+  res.col(0) = res.col(0).cwiseMax(0.0);
 
   return res;
 }

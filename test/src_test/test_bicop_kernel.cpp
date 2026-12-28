@@ -578,11 +578,8 @@ brute_force_local_likelihood(const Eigen::Vector2d& x,
 }
 
 // The closed forms of the local likelihood estimate and of its influence at
-// one point, written from the formulas: kernel sums over the observations in
-// the coordinates whitened by the bandwidth. With a finite `reach`, only the
-// observations within that many bandwidths in both coordinates enter, and
-// `status` says whether any does (1), none does (0), or one sits so close to
-// the edge of the window that rounding decides (-1).
+// one point, written from the formulas: kernel sums over the observations
+// within `reach` bandwidths, in the coordinates whitened by the bandwidth.
 std::pair<double, double>
 closed_form_local_likelihood(
   const Eigen::Vector2d& x,
@@ -590,8 +587,7 @@ closed_form_local_likelihood(
   const Eigen::Matrix2d& B,
   const std::string& method,
   const Eigen::VectorXd& weights,
-  double reach = std::numeric_limits<double>::infinity(),
-  int* status = nullptr)
+  double reach = std::numeric_limits<double>::infinity())
 {
   const double two_pi = 2.0 * 3.14159265358979323846;
   const double kernel0 = 1.0 / (two_pi * std::sqrt(B.determinant()));
@@ -605,22 +601,11 @@ closed_form_local_likelihood(
   if (weights.size() > 0) {
     w = weights;
   }
-  int reached = 0;
   for (Eigen::Index i = 0; i < data.rows(); ++i) {
-    const Eigen::Vector2d t = data.row(i).transpose() - x;
-    v.row(i) = L.triangularView<Eigen::Lower>().solve(t).transpose();
-    const double farthest = v.row(i).cwiseAbs().maxCoeff();
-    if (std::fabs(farthest - reach) < 1e-6) {
-      reached = -1;
-    }
-    const bool inside = farthest <= reach;
-    kernel(i) = inside ? std::exp(-0.5 * v.row(i).squaredNorm()) : 0.0;
-    if (inside && reached == 0) {
-      reached = 1;
-    }
-  }
-  if (status != nullptr) {
-    *status = reached;
+    v(i, 0) = (data(i, 0) - x(0)) / L(0, 0);
+    v(i, 1) = (data(i, 1) - x(1) - L(1, 0) * v(i, 0)) / L(1, 1);
+    const double squared = v(i, 0) * v(i, 0) + v(i, 1) * v(i, 1);
+    kernel(i) = (squared <= reach * reach) ? std::exp(-0.5 * squared) : 0.0;
   }
   const Eigen::VectorXd wk = w.cwiseProduct(kernel);
   const double f = kernel0 * wk.sum() / n;
@@ -637,6 +622,11 @@ closed_form_local_likelihood(
   centered.rowwise() -= mu.transpose();
   const Eigen::Matrix2d S =
     centered.transpose() * wk.asDiagonal() * centered / wk.sum();
+  if (!(S(0, 0) > 0.0) || !(S.determinant() > 1e-8 * S(0, 0) * S(1, 1))) {
+    // singular up to rounding, or made indefinite by negative weights
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    return { nan, nan };
+  }
   return { f * std::exp(-0.5 * mu.dot(S.inverse() * mu)) /
              std::sqrt(S.determinant()),
            std::numeric_limits<double>::quiet_NaN() };
@@ -683,85 +673,98 @@ TEST(test_bicop_kernel, local_likelihood_maximizes_the_local_likelihood)
   }
 }
 
-// An observation enters the sums of the nodes within ten bandwidths of it in
-// both whitened coordinates, and the kernel along a row of nodes comes from a
-// recurrence. At every node, down to the faintest, the estimate has to be the
-// one that the closed forms give with the same observations; and wherever it
-// has mass, the one they give with all of them.
-TEST(test_bicop_kernel, local_likelihood_window_keeps_the_sums)
+// Observations within ten bandwidths of a node enter its sums, and those
+// further away can. At every node the kernel density estimate has to lie
+// between the two closed forms, and wherever the far observations do not
+// matter, the fit has to be the closed form with all of them.
+TEST(test_bicop_kernel, local_likelihood_has_the_sums_of_the_closed_form)
 {
   auto bc =
     Bicop(BicopFamily::gaussian, 0, Eigen::MatrixXd::Constant(1, 1, 0.8));
-  const Eigen::MatrixXd data =
-    tools_stats::qnorm(bc.simulate(400, false, { 3 }));
-  const Eigen::VectorXd weights =
-    0.5 + tools_stats::simulate_uniform(400, 1, false, { 4 }).array();
-  const Eigen::VectorXd nodes = Eigen::VectorXd::LinSpaced(30, -3.25, 3.25);
+  const Eigen::MatrixXd sample =
+    tools_stats::qnorm(bc.simulate(150, false, { 3 }));
+  const Eigen::VectorXd uniform =
+    tools_stats::simulate_uniform(150, 1, false, { 4 });
+  const Eigen::VectorXd positive = 0.5 + uniform.array();
+  const Eigen::VectorXd mixed = uniform.array() - 0.1;
+  const Eigen::VectorXd nodes = Eigen::VectorXd::LinSpaced(20, -3.25, 3.25);
   const Eigen::Index m = nodes.size();
-  const double reach = 10.0;
+  // below this the closed forms lose digits to underflow
+  const double tiny = 1e-250;
+
+  // the closed forms at all pairs of nodes
+  const auto closed_forms = [&](const Eigen::MatrixXd& data,
+                                const Eigen::Matrix2d& B,
+                                const std::string& method,
+                                const Eigen::VectorXd& w,
+                                double reach) {
+    Eigen::ArrayX2d out(m * m, 2);
+    for (Eigen::Index k = 0; k < m * m; ++k) {
+      const Eigen::Vector2d x(nodes(k / m), nodes(k % m));
+      std::tie(out(k, 0), out(k, 1)) =
+        closed_form_local_likelihood(x, data, B, method, w, reach);
+    }
+    return out;
+  };
 
   TllLocalLikelihood tll;
-  // from a kernel that spans the grid to one that falls by `exp(-400)` from a
-  // node to the next
-  for (double scale : { 0.5, 0.05, 0.004, 0.001, 0.00015 }) {
-    Eigen::Matrix2d B;
-    B << 1.0, 0.8, 0.8, 1.0;
-    B *= scale;
-    for (const std::string method : { "constant", "linear", "quadratic" }) {
-      for (const auto& w : { Eigen::VectorXd(), weights }) {
-        const Eigen::MatrixXd fit =
-          tll.fit_local_likelihood(nodes, data, B, method, w);
-        Eigen::MatrixXd windowed(m * m, 2);
-        Eigen::VectorXd full(m * m);
-        Eigen::VectorXi status(m * m);
-        for (Eigen::Index a = 0; a < m; ++a) {
-          for (Eigen::Index b = 0; b < m; ++b) {
-            const Eigen::Vector2d x(nodes(a), nodes(b));
-            const Eigen::Index k = a * m + b;
-            std::tie(windowed(k, 0), windowed(k, 1)) =
-              closed_form_local_likelihood(
-                x, data, B, method, w, reach, &status(k));
-            full(k) = closed_form_local_likelihood(x, data, B, method, w).first;
-          }
-        }
-        const double largest = full.maxCoeff();
-        Eigen::Index compared = 0;
-        Eigen::Index faint = 0;
-        Eigen::Index out_of_reach = 0;
-        for (Eigen::Index k = 0; k < m * m; ++k) {
-          const std::string where = method + ", node " + std::to_string(k) +
-                                    ", scale " + std::to_string(scale);
-          if (status(k) == 0) {
-            ++out_of_reach;
-            EXPECT_EQ(fit(k, 0), 0.0) << where;
-            EXPECT_EQ(fit(k, 1), std::numeric_limits<double>::infinity())
-              << where;
-            continue;
-          }
-          const bool has_mass = full(k) > 1e-6 * largest;
-          if (has_mass) {
-            EXPECT_NEAR(fit(k, 0) / full(k), 1.0, 1e-9) << where;
-          }
-          // the quadratic fit is only well conditioned where it has mass
-          if (status(k) == 1 && (method != "quadratic" || has_mass)) {
+  for (double rho : { 0.8, -0.95 }) {
+    Eigen::MatrixXd data = sample;
+    data.col(1) *= (rho > 0.0) ? 1.0 : -1.0;
+    // from a kernel that spans the grid to one that falls by `exp(-400)` from
+    // a node to the next
+    for (double scale : { 0.5, 0.05, 0.005, 0.0003 }) {
+      Eigen::Matrix2d B;
+      B << scale, scale * rho, scale * rho, scale;
+      for (const auto& w : { Eigen::VectorXd(), positive, mixed }) {
+        const bool negative = (w.size() > 0) && (w.minCoeff() < 0.0);
+        const double infinite = std::numeric_limits<double>::infinity();
+        const Eigen::ArrayXd density =
+          closed_forms(data, B, "constant", w, infinite).col(0);
+        const Eigen::ArrayXd close =
+          closed_forms(data, B, "constant", w, 10.0).col(0);
+        const double peak = density.maxCoeff();
+        for (const std::string method : { "constant", "linear", "quadratic" }) {
+          const Eigen::MatrixXd fit =
+            tll.fit_local_likelihood(nodes, data, B, method, w);
+          const Eigen::ArrayX2d full =
+            closed_forms(data, B, method, w, infinite);
+          Eigen::Index compared = 0;
+          Eigen::Index faint = 0;
+          for (Eigen::Index k = 0; k < m * m; ++k) {
+            const std::string where = method + ", node " + std::to_string(k) +
+                                      ", scale " + std::to_string(scale) +
+                                      ", correlation " + std::to_string(rho);
+            EXPECT_TRUE((std::isfinite)(fit(k, 0))) << where;
+            EXPECT_GE(fit(k, 0), 0.0) << where;
+            if (method == "constant" && !negative) {
+              EXPECT_GE(fit(k, 0), close(k) * (1.0 - 1e-9) - tiny) << where;
+              EXPECT_LE(fit(k, 0), density(k) * (1.0 + 1e-9) + tiny) << where;
+            }
+            // the quadratic fit is only well conditioned where it has mass,
+            // and sums of mixed signs only where they do not cancel
+            const bool has_mass =
+              (density(k) > 1e-6 * peak) &&
+              ((method == "constant") || (full(k, 0) > 1e-6 * peak));
+            const bool complete = (full(k, 0) > tiny) && !negative &&
+                                  (close(k) >= density(k) * (1.0 - 1e-12));
+            if (!has_mass && !(complete && (method != "quadratic"))) {
+              continue;
+            }
             ++compared;
-            faint += (windowed(k, 0) < 1e-20 * largest);
-            EXPECT_NEAR(fit(k, 0) / windowed(k, 0), 1.0, 1e-9) << where;
+            faint += !has_mass;
+            EXPECT_NEAR(fit(k, 0) / full(k, 0), 1.0, 1e-9)
+              << where << ", " << fit(k, 0) << " vs " << full(k, 0);
             if (method != "quadratic") {
-              EXPECT_NEAR(fit(k, 1) / windowed(k, 1), 1.0, 1e-9) << where;
+              EXPECT_NEAR(fit(k, 1) / full(k, 1), 1.0, 1e-9) << where;
             }
           }
-        }
-        // every kind of node occurs, or the test checks nothing
-        if (method != "quadratic") {
-          EXPECT_GT(compared, 100) << method << ", scale " << scale;
-        } else if (scale > 0.01) {
-          EXPECT_GT(compared, 20) << method << ", scale " << scale;
-        }
-        if (scale < 0.01) {
-          EXPECT_GT(out_of_reach, 100) << method << ", scale " << scale;
-          if (method == "constant") {
-            EXPECT_GT(faint, 20) << method << ", scale " << scale;
+          // every kind of node occurs, or the test checks nothing
+          if (scale > 0.01) {
+            EXPECT_GT(compared, 20) << method << ", scale " << scale;
+          }
+          if (scale == 0.05 && !negative && method != "quadratic") {
+            EXPECT_GT(faint, 5) << method << ", correlation " << rho;
           }
         }
       }

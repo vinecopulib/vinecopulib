@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <vector>
 #include <vinecopulib/bicop/kernel.hpp>
 
 namespace vinecopulib {
@@ -32,6 +33,23 @@ protected:
 
 private:
   static Eigen::VectorXd multiplicity(const Eigen::MatrixXd& x, double scale);
+
+  //! The kernel-weighted moments of the observations around a grid point, in
+  //! whitened differences from it.
+  struct LocalMoments
+  {
+    double kernel = 0.0; //!< sum of the kernel
+    double weight = 0.0; //!< sum of the kernel times the weights
+    Eigen::Vector2d mean = Eigen::Vector2d::Zero();
+    Eigen::Matrix2d scatter = Eigen::Matrix2d::Zero(); //!< about the mean
+  };
+
+  static std::vector<LocalMoments> local_moments(
+    const Eigen::VectorXd& nodes,
+    const Eigen::MatrixXd& x_data,
+    const Eigen::Matrix2d& root,
+    int order,
+    const Eigen::VectorXd& weights);
 
   Eigen::Matrix2d select_bandwidth(const Eigen::MatrixXd& x,
                                    const std::string& method,
