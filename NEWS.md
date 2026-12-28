@@ -53,6 +53,12 @@
   and paired the others with the first weights of the sample. Weighted
   selections can change (#812, #814)
 
+* `tools_stats::dnorm()` underflows to zero in the far tails. With Eigen 3 it
+  returned 2.2e-309 beyond |x| = 37.7, except for the last elements of an
+  array. `tll` fits with a `nonparametric_mult` of about 0.05 or less can
+  change: the margins of their grid scaled that value up to a density of order
+  one (#819, #NNN)
+
 ### BUILD SYSTEM AND DEPENDENCIES
 
 * The Clayton, Gumbel, Frank, Joe, Tawn, BB1, BB6, BB7 and BB8 families

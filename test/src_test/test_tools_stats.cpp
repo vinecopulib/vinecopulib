@@ -233,6 +233,25 @@ TEST(test_tools_stats, dpqnorm_are_nan_safe)
   EXPECT_NO_THROW(tools_stats::qnorm(tools_stats::pnorm(X)));
 }
 
+// Each position of an array gets the same tail, through the subnormal numbers
+// to zero: vectorized and scalar evaluations agree.
+TEST(test_tools_stats, dnorm_underflows_in_the_tails)
+{
+  const double inf = std::numeric_limits<double>::infinity();
+  const double smallest = std::numeric_limits<double>::denorm_min();
+  for (double x :
+       { 0.0, 1.0, 8.0, 37.0, 38.0, 38.5, 39.0, 100.0, 1e200, inf }) {
+    const double expected = 0.3989422804014327 * std::exp(-0.5 * x * x);
+    for (Eigen::Index n = 1; n <= 17; ++n) {
+      const Eigen::MatrixXd d =
+        tools_stats::dnorm(Eigen::MatrixXd::Constant(n, 1, -x));
+      EXPECT_LE((d.array() - expected).abs().maxCoeff(),
+                1e-14 * expected + smallest)
+        << "x = " << x << ", n = " << n;
+    }
+  }
+}
+
 // The normal CDF saturates at 0 and 1 far in the tails, including at
 // infinite arguments, and passes NaN through.
 TEST(test_tools_stats, pnorm_saturates_in_the_tails)

@@ -25,7 +25,9 @@ inline Eigen::MatrixXd
 dnorm(const Eigen::MatrixXd& x)
 {
   static constexpr double inv_sqrt_2pi = 0.39894228040143270286;
-  return inv_sqrt_2pi * (-0.5 * x.array().square()).exp();
+  // The square of exp(-x^2 / 4) underflows to zero with every Eigen release;
+  // the vectorized exp(-x^2 / 2) of Eigen 3 stays above 5.5e-309.
+  return inv_sqrt_2pi * (-0.25 * x.array().square()).exp().square();
 }
 
 //! @brief Distribution function of the Standard normal distribution.
