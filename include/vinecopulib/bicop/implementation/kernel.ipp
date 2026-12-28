@@ -82,23 +82,33 @@ KernelBicop::hinv2_raw(const Eigen::MatrixXd& u, const Eigen::MatrixXd&)
   return interp_grid_->inverse_integrate_1d(u, 2);
 }
 
+//! the copula at other parameters; the object itself is left alone
+inline std::shared_ptr<KernelBicop>
+KernelBicop::at_parameters(const Eigen::MatrixXd& parameters) const
+{
+  auto copy = std::static_pointer_cast<KernelBicop>(this->clone());
+  copy->var_types_ = { "c", "c" };
+  copy->set_parameters(parameters);
+  return copy;
+}
+
 inline double
 KernelBicop::parameters_to_tau(const Eigen::MatrixXd& parameters)
 {
-  auto oldpars = this->get_parameters();
-  auto old_types = var_types_;
-  this->set_parameters(parameters);
-  var_types_ = { "c", "c" };
-
   std::vector<int> seeds = {
     204967043, 733593603, 184618802, 399707801, 290266245
   };
   auto u = tools_stats::ghalton(1000, 2, seeds);
-  u.col(1) = hinv1_raw(u, Eigen::MatrixXd());
-
-  this->set_parameters(oldpars);
-  var_types_ = old_types;
+  u.col(1) = at_parameters(parameters)->hinv1_raw(u, Eigen::MatrixXd());
   return wdm::wdm(u, "tau")(0, 1);
+}
+
+inline double
+KernelBicop::parameters_to_beta(const Eigen::MatrixXd& parameters)
+{
+  const Eigen::MatrixXd center = Eigen::MatrixXd::Constant(1, 2, 0.5);
+  return 4.0 * at_parameters(parameters)->cdf(center, Eigen::MatrixXd())(0) -
+         1.0;
 }
 
 inline double
@@ -158,7 +168,10 @@ KernelBicop::set_parameters(const Eigen::MatrixXd& parameters)
   }
   if (rows == interp_grid_->get_values().rows()) {
     // don't normalize again!
-    interp_grid_->set_values(parameters, 0);
+    auto grid =
+      std::make_shared<tools_interpolation::InterpolationGrid>(*interp_grid_);
+    grid->set_values(parameters, 0);
+    interp_grid_ = grid;
   } else {
     // create new interpolation grid with new size
     auto grid_points = this->make_normal_grid(rows);
@@ -170,7 +183,10 @@ KernelBicop::set_parameters(const Eigen::MatrixXd& parameters)
 inline void
 KernelBicop::flip()
 {
-  interp_grid_->flip();
+  auto grid =
+    std::make_shared<tools_interpolation::InterpolationGrid>(*interp_grid_);
+  grid->flip();
+  interp_grid_ = grid;
 }
 
 inline Eigen::MatrixXd

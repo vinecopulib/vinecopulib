@@ -23,6 +23,12 @@ inline TllBicop::TllBicop()
   family_ = BicopFamily::tll;
 }
 
+inline BicopPtr
+TllBicop::clone() const
+{
+  return std::make_shared<TllBicop>(*this);
+}
+
 //! selects the bandwidth matrix for local likelihood estimator (covariance
 //! times appropriate factor).
 //!
@@ -430,7 +436,7 @@ TllBicop::fit(const Eigen::MatrixXd& data,
     std::swap(var_types_[0], var_types_[1]);
     fit(swapped, method, mult, grid_size, weights);
     std::swap(var_types_[0], var_types_[1]);
-    interp_grid_->flip();
+    KernelBicop::flip();
     return;
   }
 

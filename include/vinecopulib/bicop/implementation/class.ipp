@@ -62,14 +62,11 @@ inline Bicop::Bicop(const Eigen::MatrixXd& u,
 //!
 //! @param other Bicop object to copy.
 inline Bicop::Bicop(const Bicop& other)
-  : Bicop(other.get_family(),
-          other.get_rotation(),
-          other.get_parameters(),
-          other.get_var_types())
+  : bicop_(other.bicop_->clone())
+  , rotation_(other.rotation_)
+  , nobs_(other.nobs_)
+  , var_types_(other.var_types_)
 {
-  nobs_ = other.nobs_;
-  bicop_->set_loglik(other.bicop_->get_loglik());
-  bicop_->set_npars(other.bicop_->get_npars());
 }
 
 //! @brief Copy assignment operator (deep copy)

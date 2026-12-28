@@ -80,15 +80,21 @@ protected:
 
   double parameters_to_tau(const Eigen::MatrixXd& parameters) override;
 
+  double parameters_to_beta(const Eigen::MatrixXd& parameters) override;
+
   void flip() override;
 
   Eigen::MatrixXd tau_to_parameters(const double& tau) override;
+
+  std::shared_ptr<KernelBicop> at_parameters(
+    const Eigen::MatrixXd& parameters) const;
 
   static Eigen::VectorXd make_normal_nodes(size_t m = 30);
 
   Eigen::VectorXd make_normal_grid(size_t m = 30);
 
-  std::shared_ptr<tools_interpolation::InterpolationGrid> interp_grid_;
+  // never modified in place, so copies of a pair copula share it
+  std::shared_ptr<const tools_interpolation::InterpolationGrid> interp_grid_;
   double npars_;
 };
 }

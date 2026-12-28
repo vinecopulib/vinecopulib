@@ -37,6 +37,9 @@
   arguments, `win()` and `BoxCovering` take other types, and `cef()`,
   `next_power_of_two()` and `SmoothingWorkspace` are gone (#816)
 
+* Copy a `tll` pair copula without rebuilding its interpolation grid, which the
+  copies share (#NNN)
+
 ### BUG FIXES
 
 * Selecting the truncation level or the threshold (`select_trunc_lvl`,
@@ -90,6 +93,9 @@
 
 * A `tll` fit to a single observation, or with all the weight on one, returns
   a finite model. It read out of bounds or had no parameters (#816)
+
+* `Bicop::parameters_to_beta()` of a `tll` copula uses the parameters it is
+  given; it returned the coefficient at the parameters of the object (#NNN)
 
 * `tools_stats::pairwise_mcor()` is zero where a transform of the algorithm
   behind it comes out constant, which happens in samples of about a dozen

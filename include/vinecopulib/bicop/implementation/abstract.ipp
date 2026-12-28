@@ -92,6 +92,16 @@ AbstractBicop::create(BicopFamily family, const Eigen::MatrixXd& parameters)
 
 //!@}
 
+inline BicopPtr
+AbstractBicop::clone() const
+{
+  auto copy = create(family_, get_parameters());
+  copy->set_npars(get_npars());
+  copy->loglik_ = loglik_;
+  copy->var_types_ = var_types_;
+  return copy;
+}
+
 //! Fallback for families that cannot be parametrized by Kendall's tau alone:
 //! everything outside `bicop_families::itau`, plus `student`, whose tau pins
 //! rho but leaves the degrees of freedom free.

@@ -402,7 +402,7 @@ InterpolationGrid::newton_margins(int max_steps)
 //! @param x Mx2 matrix of evaluation points.
 //! @return a vector of resulting interpolated values
 inline Eigen::VectorXd
-InterpolationGrid::interpolate(const tools_eigen::ConstMatRef& x)
+InterpolationGrid::interpolate(const tools_eigen::ConstMatRef& x) const
 {
   auto f = [this](double u1, double u2) {
     const ptrdiff_t i = find_cell(u1);
@@ -509,7 +509,7 @@ InterpolationGrid::cond_quantile(double u_cond, double p, size_t cond_var) const
 //! @return a vector of resulting integral values
 inline Eigen::VectorXd
 InterpolationGrid::integrate_1d(const tools_eigen::ConstMatRef& u,
-                                size_t cond_var)
+                                size_t cond_var) const
 {
   const ptrdiff_t last = grid_points_.size() - 1;
   auto f = [this, cond_var, last](double u1, double u2) {
@@ -537,7 +537,7 @@ InterpolationGrid::integrate_1d(const tools_eigen::ConstMatRef& u,
 //! @param cond_var Either 1 or 2; the axis considered fixed.
 inline Eigen::VectorXd
 InterpolationGrid::inverse_integrate_1d(const tools_eigen::ConstMatRef& u,
-                                        size_t cond_var)
+                                        size_t cond_var) const
 {
   auto f = [this, cond_var](double u1, double u2) {
     return (cond_var == 1) ? cond_quantile(u1, u2, 1)
@@ -552,7 +552,7 @@ InterpolationGrid::inverse_integrate_1d(const tools_eigen::ConstMatRef& u,
 //! @param u Mx2 matrix of evaluation points
 //! @return a vector of resulting integral values
 inline Eigen::VectorXd
-InterpolationGrid::integrate_2d(const tools_eigen::ConstMatRef& u)
+InterpolationGrid::integrate_2d(const tools_eigen::ConstMatRef& u) const
 {
   auto f = [this](double u1, double u2) {
     const double a = std::min(std::max(u1, 0.0), 1.0);
