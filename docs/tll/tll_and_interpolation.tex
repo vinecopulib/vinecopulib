@@ -41,6 +41,8 @@ A \code{tll} fit (\code{TllBicop::fit}) runs these steps.
   \item Estimate the density on the normal scale by local likelihood, at the
     nodes of a grid (Section~\ref{sec:locallik}), and transform it to the
     copula scale.
+  \item Mix the grid with the independence copula
+    (Section~\ref{sec:regularization}).
   \item Normalize the grid to uniform margins (Section~\ref{sec:normalization}).
   \item Compute the effective degrees of freedom and the log-likelihood
     (Section~\ref{sec:edf}).
@@ -120,10 +122,26 @@ In each case the fitted local model is a scaled Gaussian,
   \label{eq:gaussian}
 \end{equation}
 whose moments up to order $p$ match the kernel-weighted moments of the data
-(Appendix~\ref{app:locallik}). The quadratic fit needs $\Sigma \succ 0$; where
-a closed form is not finite, the estimate is set to $0$. The code evaluates
-these forms after whitening the data by the Cholesky factor of $B$, in which
-the bandwidth is the identity.
+(Appendix~\ref{app:locallik}). The code evaluates these forms after whitening
+the data by the Cholesky factor of $B$, in which the bandwidth is the identity.
+Where no observation carries any kernel weight, the estimate is $0$.
+
+\paragraph{Regularized covariance.} The quadratic fit needs $\Sigma \succ 0$,
+and $\Sigma$ is singular where the observations that carry the kernel weight
+lie on a line or in a single point. The code uses
+\begin{equation}
+  \Sigma + \eta B, \qquad \eta = \sqrt{\epsilon_{\text{mach}}} \approx 1.5
+  \times 10^{-8},
+  \label{eq:blur}
+\end{equation}
+in place of $\Sigma$, in~\eqref{eq:quadratic} and in the influence of
+Section~\ref{sec:edf}: the covariance if every observation were a normal
+distribution with covariance $\eta B$, about $10^{-4}$ bandwidths wide. In the
+whitened coordinates, it adds $\eta$ to both variances. It changes an estimate
+by a relative $O(\eta / \lambda)$, with $\lambda$ the smallest eigenvalue of
+the whitened $\Sigma$. Rounding errors in $\Sigma$, of order
+$\epsilon_{\text{mach}}$, change it by $O(\epsilon_{\text{mach}} / \eta) =
+O(\eta)$ at most, instead of without bound.
 
 \subsection{Bandwidth}
 \label{sec:bandwidth}
@@ -206,23 +224,20 @@ the influence of a point
   M(x) = \int W_B(v)\, A(v) A(v)^\top e^{P_{\hat a}(v)}\, dv .
 \]
 By~\eqref{eq:gaussian}, $M = \tilde f\, \E[A(Y) A(Y)^\top]$ with
-$Y \sim \N(m_p, S_p)$, and a Schur complement gives
+$Y \sim \N(m_p, S_p)$, which gives (Appendix~\ref{app:edf})
 \begin{equation}
-  \mathrm{infl}(x) = \frac{W_B(0)}{n\, \tilde f(x)}
-    \bigl(1 + \bar m^\top \bar C^{-1} \bar m\bigr),
+  \mathrm{infl}(x) = \frac{W_B(0)}{n\, \tilde f(x)} \times
+  \begin{cases}
+    1 & p = 0, \\
+    1 + t, \quad t = \mu^\top B^{-1} \mu & p = 1, \\
+    2 + t^2 / 2, \quad t = \mu^\top \Sigma^{-1} \mu & p = 2.
+  \end{cases}
   \label{eq:infl}
 \end{equation}
-where $\bar m$ and $\bar C$ are the mean and covariance of the non-constant
-entries of $A(Y)$ (Appendix~\ref{app:edf}). In particular,
-\[
-  \mathrm{infl} = \frac{W_B(0)}{n \tilde f} \quad (p = 0), \qquad
-  \mathrm{infl} = \frac{W_B(0)}{n \tilde f}
-    \bigl(1 + \mu^\top B^{-1} \mu\bigr) \quad (p = 1),
-\]
-and for $p = 2$ the moments of $(Y_1, Y_2, Y_1^2/2, Y_1 Y_2, Y_2^2/2)$ are
-listed in Appendix~\ref{app:edf}. With weights, the influence is multiplied by
-the local mean weight $\sum_i \omega_i W_B(Z_i - x) / \sum_i W_B(Z_i - x)$
-(\code{TllBicop::calculate\_infl}).
+With weights, the influence is multiplied by the local mean weight
+$\sum_i \omega_i W_B(Z_i - x) / \sum_i W_B(Z_i - x)$
+(\code{TllBicop::calculate\_infl}). It is infinite where no observation carries
+any kernel weight.
 
 The influence is computed at the grid nodes, clamped to $[-0.2, 1.3]$, and
 interpolated bilinearly at the data on the copula scale, without
@@ -263,6 +278,30 @@ when $V \geq 0$, $V w = \one$ and $V^\top w = \one$.
 \section{Normalization to uniform margins}
 \label{sec:normalization}
 
+\subsection{Regularization}
+\label{sec:regularization}
+
+Lines of the grid that are many bandwidths away from all observations have next
+to no mass, or none at all. Scaled up until they integrate to one, their
+entries would be whatever rounding made of them, and a grid with zeros may not
+have a scaling with uniform margins in the first place. The fit therefore adds
+$\eta = \sqrt{\epsilon_{\text{mach}}}$ to every entry of $V$ before it is
+normalized (\code{TllBicop::fit}): it mixes the estimate, whose total mass is
+about one, with the independence copula at weight $\eta$.
+\begin{itemize}
+  \item A line with mass well above $\eta$ changes by $O(\eta)$.
+  \item A line with mass well below $\eta$ becomes uniform before the
+    normalization, whatever its entries. A grid with no observation near any
+    node becomes the independence copula.
+  \item $V$ is positive, so a scaling with uniform margins exists and is
+    unique, and it does not amplify errors: a relative error of at most
+    $\delta$ in the entries of $V$ moves at most a mass of $\delta / 2$ in the
+    normalized grid (Appendix~\ref{app:stability}).
+\end{itemize}
+Setting a grid as parameters does not add anything to it.
+
+\subsection{Scaling the margins}
+
 The local likelihood estimate does not have uniform margins, and the
 normalization (\code{InterpolationGrid::normalize\_margins}) rescales the rows
 and columns of $V$ until it does, to rounding. Its residual is
@@ -299,7 +338,8 @@ singular: scaling the rows of a block of the grid's support up and its columns
 down leaves the grid unchanged. The pins $\Pi_r$ and $\Pi_c$ remove that
 direction, once per block: $(\Pi_r)_{kk'} = 1 / |\mathcal B|$ for rows $k, k'$
 of the same block $\mathcal B$, and likewise for columns; on a connected
-support, which every fit has, both are the rank-one $\one\one^\top / m$. A step
+support, which every fit has because its grid is positive, both are the
+rank-one $\one\one^\top / m$. A step
 is halved until it lowers the residual, at most 30 times
 (Appendix~\ref{app:newton}).
 
@@ -451,34 +491,26 @@ These are \eqref{eq:constant}--\eqref{eq:gaussian}, with $(m_p, S_p) =
 \label{app:edf}
 
 By the representation above, $M = \tilde f\, \E[A(Y) A(Y)^\top]$ with
-$Y \sim \N(m_p, S_p)$. Write $A = (1, \tilde A^\top)^\top$, $\bar m =
-\E[\tilde A]$ and $\bar C = \operatorname{Cov}(\tilde A)$. Then
+$Y \sim \N(m_p, S_p)$, and $e_1 = A(0)$, since the constant is the only entry
+of $A$ that does not vanish at zero. Hence
 \[
-  M = \tilde f \begin{pmatrix} 1 & \bar m^\top \\
-                               \bar m & \bar C + \bar m \bar m^\top
-               \end{pmatrix},
-  \qquad
-  (M^{-1})_{11} = \frac{1}{\tilde f\,\bigl(1 - \bar m^\top (\bar C + \bar m
-                  \bar m^\top)^{-1} \bar m\bigr)}
-                = \frac{1 + \bar m^\top \bar C^{-1} \bar m}{\tilde f},
+  e_1^\top M^{-1} e_1 = \frac{1}{\tilde f}\,
+    A(0)^\top\, \E[A(Y) A(Y)^\top]^{-1} A(0) .
 \]
-the last step by the Sherman--Morrison formula, which gives~\eqref{eq:infl}.
-For $p = 1$, $\tilde A = Y \sim \N(\mu, B)$. For $p = 2$, $\tilde A = (Y_1,
-Y_2, \frac12 Y_1^2, Y_1 Y_2, \frac12 Y_2^2)$ with $Y \sim \N(\mu, \Sigma)$,
-whose moments follow from Isserlis' theorem:
-\begin{align*}
-  \E[Y_i Y_j] &= \Sigma_{ij} + \mu_i \mu_j, \\
-  \operatorname{Cov}(Y_i, Y_k Y_l) &= \Sigma_{ik} \mu_l + \Sigma_{il} \mu_k, \\
-  \operatorname{Cov}(Y_i Y_j, Y_k Y_l) &= \Sigma_{ik}\Sigma_{jl}
-    + \Sigma_{il}\Sigma_{jk} + \mu_i \mu_k \Sigma_{jl} + \mu_i \mu_l \Sigma_{jk}
-    + \mu_j \mu_k \Sigma_{il} + \mu_j \mu_l \Sigma_{ik},
-\end{align*}
-each entry of $\tilde A$ carrying its factor $\frac12$ or $1$.
-
-The influence is unchanged by a change of variables $v \mapsto L v$: it maps
-the polynomials of degree at most $p$ onto themselves and fixes the constant,
-so $e_1^\top M^{-1} e_1$ is the same in either basis, and it is computed in the
-whitened coordinates.
+The right-hand side is the same for every basis $A$ of the polynomials of
+degree at most $p$. In a basis that is orthonormal under $\N(m_p, S_p)$ the
+expectation is the identity, and the form is the sum of the squares of the
+basis at zero. Such a basis consists of the products of normalized Hermite
+polynomials in the coordinates of $z = S_p^{-1/2} (v - m_p)$. At $v = 0$,
+$\|z\|^2 = m_p^\top S_p^{-1} m_p = t$, so the sum is $1 + z_1^2 + z_2^2 = 1 + t$
+for $p = 1$, and
+\[
+  1 + z_1^2 + z_2^2 + \tfrac12 (z_1^2 - 1)^2 + \tfrac12 (z_2^2 - 1)^2
+    + z_1^2 z_2^2
+  = 2 + \tfrac12 \bigl(z_1^2 + z_2^2\bigr)^2 = 2 + \tfrac12 t^2
+\]
+for $p = 2$, which gives~\eqref{eq:infl}. The quadratic forms $t$ do not depend
+on the coordinates either and are computed in the whitened ones.
 
 \section{Integrals of the interpolant}
 \label{app:interpolant}
@@ -509,6 +541,38 @@ form that does not cancel,
            (\tau - L) / \Delta_k}},
 \]
 and the quantile is $g_k + \delta$, clamped to the cell.
+
+\section{Stability of the normalization}
+\label{app:stability}
+
+Let $D = \diag(w)$ and let $\Pi$ be the matrices $P \geq 0$ with $P \one = w$
+and $P^\top \one = w$: the masses $P = D \bar V D$ of the grids $\bar V$ with
+uniform margins. For positive $V$, the scaling of $DVD$ in $\Pi$ is its
+Kullback--Leibler projection,
+\[
+  P(V) = \arg\min_{P \in \Pi} \mathrm{KL}(P \mid DVD), \qquad
+  \mathrm{KL}(P \mid Q) = \sum_{kl} P_{kl} \log \frac{P_{kl}}{Q_{kl}} - P_{kl}
+                          + Q_{kl},
+\]
+which exists because $\Pi$ is compact and contains $w w^\top$, and is unique by
+strict convexity. Let $V'$ have the entries $v_{kl} e^{E_{kl}}$ with $|E_{kl}|
+\leq \delta$, and write $P = P(V)$ and $P' = P(V')$. Minimizing over $\Pi$ the
+divergence from $DV'D$ is minimizing $\mathrm{KL}(P \mid DVD) - \langle E, P
+\rangle$. The Pythagorean inequality for the two projections gives
+\begin{align*}
+  \mathrm{KL}(P' \mid DVD) &\geq \mathrm{KL}(P \mid DVD)
+    + \mathrm{KL}(P' \mid P), \\
+  \mathrm{KL}(P \mid DVD) - \langle E, P \rangle
+    &\geq \mathrm{KL}(P' \mid DVD) - \langle E, P' \rangle
+    + \mathrm{KL}(P \mid P'),
+\end{align*}
+and their sum $\mathrm{KL}(P' \mid P) + \mathrm{KL}(P \mid P') \leq \langle E,
+P' - P \rangle \leq \delta\, \lVert P' - P \rVert_1$. By Pinsker's inequality
+the left side is at least $\lVert P' - P \rVert_1^2$, so
+\[
+  \lVert P' - P \rVert_1 \leq \delta .
+\]
+Both have total mass one, so at most a mass of $\delta / 2$ changes place.
 
 \section{Newton's method for the margins}
 \label{app:newton}

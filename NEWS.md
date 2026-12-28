@@ -67,21 +67,32 @@
   and paired the others with the first weights of the sample. Weighted
   selections can change (#812, #814)
 
-* `tools_stats::dnorm()` underflows to zero in the far tails. With Eigen 3 it
-  returned 2.2e-309 beyond |x| = 37.7, except for the last elements of an
-  array. `tll` fits with a `nonparametric_mult` of about 0.05 or less can
-  change: the margins of their grid scaled that value up to a density of order
-  one (#819, #NNN)
+* `tll` fits no longer depend on rounding errors where the data leave parts of
+  the unit square empty: with small bandwidths, about 100 observations or
+  fewer, or nearly perfect dependence, mostly with the `"quadratic"` method.
+  Such fits differed between builds, could miss uniform margins, and gave
+  perfectly dependent data a log-likelihood below that of independence.
+  Regions without observations nearby now fall back to independence, and the
+  density is positive everywhere. Other fits change by about 1e-8, except for
+  the log-likelihood of observations that had a density of nearly zero
+  (#818, #NNN)
+
+* `Bicop::get_npars()` of quadratic `tll` fits is accurate where observations
+  lie close to a line, which changes AIC and BIC there (#818, #NNN)
+
+* The bandwidth of a `tll` fit no longer vanishes with the correlation of the
+  normal scores in a sample without a trend, such as a U-shaped or ring-shaped
+  one. A correlation of zero gave NaN. One below a quarter of its standard error
+  now counts as that quarter, which also changes the bandwidth for about a fifth
+  of the samples from independent variables (#NNN)
 
 * The maximal correlation of a small or gridded sample is not rounding noise
   anymore: `tools_stats::pairwise_mcor()` could scale noise up to a correlation,
   0.57 for the independent points of a 3 x 3 grid (#817, #NNN)
 
-* A `tll` fit of a sample without a trend, such as a U-shaped or ring-shaped
-  one, no longer gets a bandwidth that vanishes with the correlation of the
-  normal scores. A correlation of zero gave NaN. One below a quarter of its
-  standard error now counts as that quarter, which also changes the bandwidth
-  for about a fifth of the samples from independent variables (#NNN)
+* `tools_stats::dnorm()` underflows to zero in the far tails. With Eigen 3 it
+  returned 2.2e-309 beyond |x| = 37.7, except for the last elements of an
+  array (#819, #NNN)
 
 ### BUILD SYSTEM AND DEPENDENCIES
 

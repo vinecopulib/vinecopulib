@@ -4,6 +4,8 @@
 // the MIT license. For a copy, see the LICENSE file in the root directory of
 // vinecopulib or https://vinecopulib.github.io/vinecopulib/.
 
+#include <cmath>
+#include <limits>
 #include <numeric>
 #include <vinecopulib/bicop/family.hpp>
 #include <vinecopulib/misc/tools_interpolation.hpp>
@@ -20,6 +22,17 @@ inline Eigen::VectorXd
 TllBicop::gaussian_kernel_2d(const Eigen::MatrixXd& x)
 {
   return tools_stats::dnorm(x).rowwise().prod();
+}
+
+//! What a fit adds where the data do not resolve it: to the variances of the
+//! local covariance, in squared bandwidths, and to the copula density.
+//!
+//! @details The square root of the machine epsilon. It changes a resolved fit
+//! by about as much as it leaves of the rounding errors in an unresolved one.
+inline double
+TllBicop::regularization()
+{
+  return std::sqrt(std::numeric_limits<double>::epsilon());
 }
 
 //! selects the bandwidth matrix for local líkelihood estimator (covariance
@@ -91,6 +104,10 @@ chol22(const Eigen::Matrix2d& B)
 //! `f0 * exp(-mu' S^{-1} mu / 2) / sqrt(det S)` (quadratic); see
 //! `docs/tll/tll_and_interpolation.tex`.
 //!
+//! `S` includes the `regularization()`, as if every observation were a normal
+//! distribution of that variance. It is therefore never singular, not even
+//! where the observations lie on a line or in a single point.
+//!
 //! @param x Evaluation points.
 //! @param x_data Observations.
 //! @param B Bandwidth matrix.
@@ -135,13 +152,14 @@ TllBicop::fit_local_likelihood(const Eigen::MatrixXd& x,
         zz.rowwise() -= mu.transpose();
         S = zz.transpose() * (zz.array().colwise() * kernels.array()).matrix() /
             kernels.sum();
+        S.diagonal().array() += regularization();
       }
       double factor =
         std::exp(-0.5 * double(mu.transpose() * S.inverse() * mu)) /
         std::sqrt(S.determinant());
       if (!(std::isfinite)(factor)) {
-        // the local covariance can be singular or not positive definite when
-        // the true value is equal or close to zero
+        // no observation carries any weight, or negative weights leave no
+        // positive definite covariance
         factor = 0.0;
       }
       res(k, 0) *= factor;
@@ -168,10 +186,10 @@ TllBicop::fit_local_likelihood(const Eigen::MatrixXd& x,
 //! calculate influence for data point for density estimate based on
 //! quantities pre-computed in `fit_local_likelihood()`.
 //!
-//! @details The influence is `W(0) / n * (1 + m' C^{-1} m) / f0`, with `W(0)`
-//! the kernel at zero and `m` and `C` the mean and covariance of the
-//! non-constant terms of the local polynomial under `N(mu, S)`, in the
-//! whitened coordinates.
+//! @details The influence is `W(0) / n * g / f0`, with `W(0)` the kernel at
+//! zero and `g` equal to `1` (constant), `1 + mu' mu` (linear) or `2 + t^2 / 2`
+//! with `t = mu' S^{-1} mu` (quadratic), in the whitened coordinates. It is
+//! infinite where no observation carries any weight.
 inline double
 TllBicop::calculate_infl(const size_t& n,
                          const double& f0,
@@ -185,43 +203,23 @@ TllBicop::calculate_infl(const size_t& n,
   static const double kernel0 =
     gaussian_kernel_2d(Eigen::MatrixXd::Zero(1, 2))(0);
 
+  if (f0 == 0.0) {
+    return std::numeric_limits<double>::infinity();
+  }
   if (method == "constant") {
     // the 1x1 "matrix inverse" is just the reciprocal
     return kernel0 * det_irB / f0 * weight / static_cast<double>(n);
   }
 
-  double q;
+  double growth;
   if (method == "linear") {
-    // the terms are v ~ N(mu, I)
-    q = mu.squaredNorm();
+    growth = 1.0 + mu.squaredNorm();
   } else {
-    // the terms are (v1, v2, v1^2 / 2, v1 v2, v2^2 / 2) with v ~ N(mu, S);
-    // their moments follow from Isserlis' theorem
-    const Eigen::Index ij[3][2] = { { 0, 0 }, { 0, 1 }, { 1, 1 } };
-    const double coef[3] = { 0.5, 1.0, 0.5 };
-    Eigen::Matrix<double, 5, 1> mean;
-    Eigen::Matrix<double, 5, 5> cov;
-    mean.head(2) = mu;
-    cov.topLeftCorner(2, 2) = S;
-    for (Eigen::Index a = 0; a < 3; ++a) {
-      const Eigen::Index i = ij[a][0], j = ij[a][1];
-      mean(2 + a) = coef[a] * (S(i, j) + mu(i) * mu(j));
-      for (Eigen::Index r = 0; r < 2; ++r) {
-        cov(r, 2 + a) = coef[a] * (S(r, i) * mu(j) + S(r, j) * mu(i));
-        cov(2 + a, r) = cov(r, 2 + a);
-      }
-      for (Eigen::Index c = 0; c < 3; ++c) {
-        const Eigen::Index k = ij[c][0], l = ij[c][1];
-        cov(2 + a, 2 + c) = coef[a] * coef[c] *
-                            (S(i, k) * S(j, l) + S(i, l) * S(j, k) +
-                             mu(i) * mu(k) * S(j, l) + mu(i) * mu(l) * S(j, k) +
-                             mu(j) * mu(k) * S(i, l) + mu(j) * mu(l) * S(i, k));
-      }
-    }
-    q = mean.dot(cov.ldlt().solve(mean));
+    const double t = mu.dot(S.inverse() * mu);
+    growth = 2.0 + 0.5 * t * t;
   }
 
-  return kernel0 * det_irB / f0 * (1.0 + q) * weight / static_cast<double>(n);
+  return kernel0 * det_irB / f0 * growth * weight / static_cast<double>(n);
 }
 
 //! The number of points close to each point, counted continuously:
@@ -354,6 +352,9 @@ TllBicop::fit(const Eigen::MatrixXd& data,
   Eigen::MatrixXd values(grid_size, grid_size);
   values =
     Eigen::Map<Eigen::MatrixXd>(c.data(), grid_size, grid_size).transpose();
+  // mixed with independence: a line of the grid without data nearby becomes
+  // uniform, and only a positive grid can always be scaled to uniform margins
+  values.array() += regularization();
 
   // create interpolation grid
   interp_grid_ = std::make_shared<InterpolationGrid>(grid_points, values);
