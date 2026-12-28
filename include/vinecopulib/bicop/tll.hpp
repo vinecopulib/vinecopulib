@@ -31,6 +31,8 @@ protected:
                                        const Eigen::VectorXd& weights);
 
 private:
+  static double regularization();
+
   static Eigen::VectorXd gaussian_kernel_2d(const Eigen::MatrixXd& x);
 
   static Eigen::VectorXd multiplicity(const Eigen::MatrixXd& x, double scale);

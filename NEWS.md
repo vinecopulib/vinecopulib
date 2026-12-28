@@ -53,6 +53,18 @@
   and paired the others with the first weights of the sample. Weighted
   selections can change (#812, #814)
 
+* `tll` fits no longer depend on rounding errors where the data leave parts of
+  the unit square empty: with small bandwidths, about 100 observations or
+  fewer, or nearly perfect dependence, mostly with the `"quadratic"` method.
+  Such fits differed between builds, could miss uniform margins, and gave
+  perfectly dependent data a log-likelihood below that of independence.
+  Regions without observations nearby now fall back to independence, and the
+  density is positive everywhere. Other fits change by about 1e-8, except for
+  the log-likelihood of observations that had a density of nearly zero (#NNN)
+
+* `Bicop::get_npars()` of quadratic `tll` fits is accurate where observations
+  lie close to a line, which changes AIC and BIC there (#NNN)
+
 ### BUILD SYSTEM AND DEPENDENCIES
 
 * The Clayton, Gumbel, Frank, Joe, Tawn, BB1, BB6, BB7 and BB8 families

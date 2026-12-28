@@ -275,6 +275,166 @@ TEST(test_bicop_kernel_margins, hfunc1_is_the_conditional_cdf_of_the_pdf)
 
 namespace {
 
+Bicop
+fit_tll(const Eigen::MatrixXd& u,
+        const std::string& method,
+        double mult,
+        const Eigen::VectorXd& weights = Eigen::VectorXd(),
+        const std::vector<std::string>& var_types = { "c", "c" })
+{
+  FitControlsBicop controls({ BicopFamily::tll });
+  controls.set_nonparametric_method(method);
+  controls.set_nonparametric_mult(mult);
+  if (weights.size() > 0) {
+    controls.set_weights(weights);
+  }
+  Bicop tll(BicopFamily::tll);
+  tll.set_var_types(var_types);
+  tll.fit(u, controls);
+  return tll;
+}
+
+//! The largest distance of either margin of a fit from uniform.
+double
+margin_error(const Bicop& tll)
+{
+  const Eigen::MatrixXd v = tll.get_parameters();
+  const Eigen::VectorXd w =
+    tll_grid_weights(tll_grid_points(static_cast<int>(v.rows())));
+  return std::max(((v * w).array() - 1.0).abs().maxCoeff(),
+                  ((v.transpose() * w).array() - 1.0).abs().maxCoeff());
+}
+
+} // namespace
+
+// Lines of the grid far from all observations have next to no mass, and the
+// local covariances there are close to singular. Neither may let the last
+// digits of the bandwidth decide the fit.
+TEST(test_bicop_kernel_margins, rounding_does_not_decide_a_fit)
+{
+  const auto u = tools_stats::to_pseudo_obs(
+    Bicop(BicopFamily::clayton, 90, Eigen::MatrixXd::Constant(1, 1, 8.0))
+      .simulate(100, false, { 7 }));
+  for (const std::string method : { "constant", "linear", "quadratic" }) {
+    for (double mult : { 1.0, 0.25, 0.05, 0.01 }) {
+      const std::string where = method + ", " + std::to_string(mult);
+      const Bicop tll = fit_tll(u, method, mult);
+      EXPECT_LT(margin_error(tll), 1e-12) << where;
+      for (double change : { -1e-13, -3e-14, 3e-14, 1e-13 }) {
+        const Bicop other = fit_tll(u, method, mult * (1.0 + change));
+        const Eigen::MatrixXd moved =
+          other.get_parameters() - tll.get_parameters();
+        EXPECT_LT(moved.cwiseAbs().maxCoeff(), 1e-7) << where;
+        EXPECT_NEAR(other.get_npars(), tll.get_npars(), 1e-7) << where;
+        EXPECT_NEAR(other.get_loglik(), tll.get_loglik(), 1e-7) << where;
+      }
+    }
+  }
+}
+
+// Where no grid point is near an observation, the data say nothing about any
+// line of the grid, and the fit is the independence copula.
+TEST(test_bicop_kernel_margins, a_grid_without_observations_is_uniform)
+{
+  const auto u = tools_stats::to_pseudo_obs(
+    tools_stats::simulate_uniform(50, 2, false, { 1 }));
+  for (const std::string method : { "constant", "linear", "quadratic" }) {
+    const Bicop tll = fit_tll(u, method, 1e-7);
+    EXPECT_LT((tll.get_parameters().array() - 1.0).abs().maxCoeff(), 1e-12)
+      << method;
+    EXPECT_NEAR(tll.get_loglik(), 0.0, 1e-10) << method;
+    EXPECT_NEAR(tll.get_npars(), 1.3 * 50, 1e-10) << method;
+  }
+}
+
+// Observations on a line leave no local covariance across it.
+TEST(test_bicop_kernel_margins, perfect_dependence_is_a_ridge)
+{
+  for (int n : { 10, 100, 1000 }) {
+    Eigen::MatrixXd up(n, 2);
+    up.col(0) = Eigen::VectorXd::LinSpaced(n, 1.0, n) / (n + 1.0);
+    up.col(1) = up.col(0);
+    Eigen::MatrixXd down = up;
+    down.col(1) = up.col(0).reverse();
+    const double constant = fit_tll(up, "constant", 1.0).get_loglik();
+    const Bicop ridge = fit_tll(up, "quadratic", 1.0);
+    EXPECT_GT(ridge.get_loglik(), constant) << n;
+    // the density of a ridge is only bounded by the grid
+    EXPECT_LT(ridge.get_loglik(), n * std::log(1.0 / 2.8e-4)) << n;
+    EXPECT_NEAR(
+      fit_tll(down, "quadratic", 1.0).get_loglik(), ridge.get_loglik(), 1e-6)
+      << n;
+    EXPECT_LT(margin_error(ridge), 1e-12) << n;
+    // next to all conditional mass is within two cells of the grid
+    Eigen::MatrixXd line = Eigen::MatrixXd::Constant(2, 2, 0.5);
+    line.col(1) << 0.5 - 0.14, 0.5 + 0.14;
+    const Eigen::VectorXd h = ridge.hfunc1(line);
+    EXPECT_NEAR(h(0), 0.0, 1e-6) << n;
+    EXPECT_NEAR(h(1), 1.0, 1e-6) << n;
+  }
+}
+
+// Every fit is a copula: positive, with proper conditional distributions that
+// invert, and the same after a round trip through JSON.
+TEST(test_bicop_kernel_margins, unresolved_fits_are_copulas)
+{
+  const Eigen::MatrixXd sample =
+    Bicop(BicopFamily::gaussian, 0, Eigen::MatrixXd::Constant(1, 1, -0.95))
+      .simulate(100, false, { 3 });
+  const auto u = tools_stats::to_pseudo_obs(sample);
+  const Eigen::VectorXd weights =
+    0.1 + tools_stats::simulate_uniform(100, 1, false, { 4 }).array();
+  // both variables on five atoms
+  Eigen::MatrixXd atoms(100, 4);
+  atoms.leftCols(2) = (sample.array() * 5.0).ceil() / 5.0;
+  atoms.rightCols(2) = (sample.array() * 5.0).floor() / 5.0;
+
+  const Eigen::VectorXd levels = Eigen::VectorXd::LinSpaced(101, 0.0, 1.0);
+  for (const std::string method : { "constant", "linear", "quadratic" }) {
+    for (double mult : { 1.0, 0.1, 0.01 }) {
+      std::vector<Bicop> fits = {
+        fit_tll(u, method, mult),
+        fit_tll(u, method, mult, weights),
+        fit_tll(atoms, method, mult, Eigen::VectorXd(), { "d", "d" })
+      };
+      for (size_t i = 0; i < fits.size(); ++i) {
+        const std::string where =
+          method + ", " + std::to_string(mult) + ", " + std::to_string(i);
+        EXPECT_TRUE(std::isfinite(fits[i].get_loglik())) << where;
+        EXPECT_TRUE(std::isfinite(fits[i].get_npars())) << where;
+        EXPECT_LT(margin_error(fits[i]), 1e-12) << where;
+
+        // evaluate the fitted grid itself
+        Bicop tll = fits[i];
+        tll.set_var_types({ "c", "c" });
+        const Eigen::MatrixXd grid = tll.get_parameters();
+        EXPECT_TRUE(grid.allFinite()) << where;
+        EXPECT_GT(grid.minCoeff(), 0.0) << where;
+        const Bicop copy(tll.to_json());
+        EXPECT_EQ(copy.get_parameters(), grid) << where;
+
+        for (double given : { 1e-4, 0.02, 0.3, 0.5, 0.98 }) {
+          Eigen::MatrixXd line(levels.size(), 2);
+          line.col(0).setConstant(given);
+          line.col(1) = levels;
+          const Eigen::VectorXd h = tll.hfunc1(line);
+          // arguments are kept 1e-10 from the ends, where the density is at
+          // most the inverse of the grid's smallest weight, 3500
+          EXPECT_LT(h(0), 1e-6) << where;
+          EXPECT_GT(h(h.size() - 1), 1.0 - 1e-6) << where;
+          EXPECT_GE((h.tail(100) - h.head(100)).minCoeff(), 0.0) << where;
+          Eigen::MatrixXd inverse = line;
+          inverse.col(1) = tll.hinv1(line);
+          const Eigen::VectorXd error = tll.hfunc1(inverse) - levels;
+          EXPECT_LT(error.segment(1, 99).cwiseAbs().maxCoeff(), 1e-9) << where;
+        }
+      }
+    }
+  }
+}
+
+namespace {
+
 // The probability of a rectangle, from `(grid_points, values)` alone: the
 // four-corner definition `C(u1, u2) = M(u1, u2) * u2 / M(1, u2)` for the
 // interpolant's mass `M`, evaluated in `long double`.
@@ -410,69 +570,68 @@ TEST(test_bicop_kernel_golden, golden_fits)
   std::vector<GoldenCase> cases(3);
   cases[0].method = "constant";
   cases[0].npars = 37.569790843197538;
-  cases[0].loglik = 83.802106687208749;
+  cases[0].loglik = 83.802106201312796;
   cases[0].pdf = Eigen::VectorXd(6);
-  cases[0].pdf << 1.8940729582511884, 0.70935284843621338, 1.1148071649101758,
-    0.77757379162372142, 2.2676315165456322, 0.17741750671483902;
+  cases[0].pdf << 1.8940729456493548, 0.70935285305538542, 1.1148071633093741,
+    0.77757379522280357, 2.2676314983665788, 0.17741751703586173;
   cases[0].hfunc1 = Eigen::VectorXd(6);
-  cases[0].hfunc1 << 0.21899579248568388, 0.87479181886029278,
-    0.52400104653037682, 0.13936087025008306, 0.80142252950786008,
-    0.9957097179806309;
+  cases[0].hfunc1 << 0.21899579091368579, 0.87479181706556663,
+    0.52400104616192067, 0.13936087184423554, 0.80142253085145199,
+    0.99570971744904013;
   cases[0].hinv1 = Eigen::VectorXd(6);
-  cases[0].hinv1 << 0.042889211995842169, 0.6046520170087788,
-    0.47846417922982398, 0.38336414037387623, 0.94387210622534923,
-    0.79087117919954331;
+  cases[0].hinv1 << 0.042889212318294075, 0.60465201913350619,
+    0.47846417952965353, 0.38336413813604253, 0.94387210595754445,
+    0.79087118388120403;
   cases[0].cdf = Eigen::VectorXd(6);
-  cases[0].cdf << 0.025367960010206622, 0.22763666123632589,
-    0.32481401349537559, 0.23074282202648569, 0.83110985565914741,
-    0.049805007976438359;
+  cases[0].cdf << 0.025367959827455395, 0.22763666069618366,
+    0.32481401244531527, 0.2307428214435383, 0.83110985540106885,
+    0.049805007951608846;
   cases[0].grid_probes = Eigen::VectorXd(5);
-  cases[0].grid_probes << 15.827682893775718, 2.3984959626577322,
-    1.1010338412868619, 2.8078410066920165, 5.790622493853256e-05;
+  cases[0].grid_probes << 15.827682684052286, 2.398495945198194,
+    1.1010338398942126, 2.8078409827249575, 5.791989750743368e-05;
 
   cases[1].method = "linear";
   cases[1].npars = 38.518228881716112;
-  cases[1].loglik = 82.474046581040042;
+  cases[1].loglik = 82.474046077114608;
   cases[1].pdf = Eigen::VectorXd(6);
-  cases[1].pdf << 1.9188084368755076, 0.69510840161844223, 1.137204918323985,
-    0.75619683069637178, 2.2307219461331593, 0.15415538783697091;
+  cases[1].pdf << 1.9188084211784746, 0.69510840701790355, 1.1372049159157569,
+    0.75619683491808798, 2.2307219250968671, 0.15415540180642281;
   cases[1].hfunc1 = Eigen::VectorXd(6);
-  cases[1].hfunc1 << 0.22103482105128525, 0.88281900042762274,
-    0.5218681353794673, 0.12728269288068772, 0.79688343566644859,
-    0.99685079203148297;
+  cases[1].hfunc1 << 0.22103481897472368, 0.88281899813529086,
+    0.52186813497735052, 0.12728269500795647, 0.79688343741524947,
+    0.9968507912498582;
   cases[1].hinv1 = Eigen::VectorXd(6);
-  cases[1].hinv1 << 0.042836645988880998, 0.59177073332846897,
-    0.48076405869388239, 0.39623272868149678, 0.94683523543492631,
-    0.78562273644698866;
+  cases[1].hinv1 << 0.042836646416142779, 0.5917707361078538,
+    0.48076405900703068, 0.39623272591455894, 0.9468352350593856,
+    0.78562274307264857;
   cases[1].cdf = Eigen::VectorXd(6);
-  cases[1].cdf << 0.026760106976800743, 0.22963293048386801,
-    0.33036297224802852, 0.23276056961803065, 0.83294864128931778,
-    0.04988387277881965;
+  cases[1].cdf << 0.026760106686858631, 0.2296329297672593, 0.3303629708595977,
+    0.23276056883430982, 0.83294864089156873, 0.049883872739077635;
   cases[1].grid_probes = Eigen::VectorXd(5);
-  cases[1].grid_probes << 18.699710006479634, 2.4188195976400464,
-    1.1236231416223819, 2.7977314845160701, 2.1478682342732693e-06;
+  cases[1].grid_probes << 18.699709301858, 2.4188195734963855,
+    1.1236231394385794, 2.7977314549754504, 2.1772749531771459e-06;
 
   cases[2].method = "quadratic";
-  cases[2].npars = 33.370124518148273;
-  cases[2].loglik = 76.876425793478063;
+  cases[2].npars = 33.37012408165257;
+  cases[2].loglik = 76.876425351717813;
   cases[2].pdf = Eigen::VectorXd(6);
-  cases[2].pdf << 1.8251813429745112, 0.70329649116715842, 1.1450619754169749,
-    0.74608219048986524, 2.235954375660707, 0.12960910101829565;
+  cases[2].pdf << 1.8251813276103865, 0.70329649749572676, 1.1450619718040222,
+    0.74608219595775904, 2.2359543488111506, 0.12960911572242795;
   cases[2].hfunc1 = Eigen::VectorXd(6);
-  cases[2].hfunc1 << 0.2153720489450402, 0.88690062222533828,
-    0.52421540595933014, 0.12748621382581807, 0.78167702122552829,
-    0.99737633410425253;
+  cases[2].hfunc1 << 0.21537204688273479, 0.88690061941130849,
+    0.52421540529448318, 0.12748621629871465, 0.78167702337906519,
+    0.99737633329247699;
   cases[2].hinv1 = Eigen::VectorXd(6);
-  cases[2].hinv1 << 0.042851904268459945, 0.58854252057678169,
-    0.47885517777009479, 0.39640746891648543, 0.95272760367705434,
-    0.78121889618964591;
+  cases[2].hinv1 << 0.042851904687808196, 0.58854252394012652,
+    0.4788551782839725, 0.39640746567030982, 0.95272760329873651,
+    0.78121890317191367;
   cases[2].cdf = Eigen::VectorXd(6);
-  cases[2].cdf << 0.027415045547700051, 0.23036402155514504,
-    0.33225543730670176, 0.23248452233614378, 0.83480392402231929,
-    0.049904458110113306;
+  cases[2].cdf << 0.027415045195069779, 0.23036402076399926,
+    0.33225543569709198, 0.2324845215059439, 0.83480392346059273,
+    0.049904458068107775;
   cases[2].grid_probes = Eigen::VectorXd(5);
-  cases[2].grid_probes << 27.471550075175461, 2.4263410494972639,
-    1.1361441410553463, 3.1363504740526791, 2.4694365156066189e-11;
+  cases[2].grid_probes << 27.471550148971048, 2.4263410255310758,
+    1.1361441377079806, 3.1363504344211672, 3.2190572701526891e-08;
 
   for (const auto& gc : cases) {
     FitControlsBicop controls({ BicopFamily::tll });
@@ -533,12 +692,19 @@ brute_force_local_likelihood(const Eigen::Vector2d& x,
   const Eigen::Matrix2d Bi = B.inverse();
   const auto n = static_cast<double>(data.rows());
 
-  // the data side of the score: sum_i w_i W_B(Z_i - x) A(Z_i - x)
+  // the data side of the score: sum_i w_i W_B(Z_i - x) A(Z_i - x), with every
+  // observation a normal distribution of covariance `eps * B`
+  const double eps = std::sqrt(std::numeric_limits<double>::epsilon());
+  Eigen::VectorXd blur = Eigen::VectorXd::Zero(p);
+  if (p > 3) {
+    blur.tail(3) << B(0, 0) / 2.0, B(0, 1), B(1, 1) / 2.0;
+  }
   Eigen::VectorXd moments = Eigen::VectorXd::Zero(p);
   for (Eigen::Index i = 0; i < data.rows(); ++i) {
     const Eigen::Vector2d v = data.row(i).transpose() - x;
     const double w = (weights.size() > 0) ? weights(i) : 1.0;
-    moments += w * kernel0 * std::exp(-0.5 * v.dot(Bi * v)) * basis(v);
+    moments +=
+      w * kernel0 * std::exp(-0.5 * v.dot(Bi * v)) * (basis(v) + eps * blur);
   }
 
   // int W_B(v) g(v) dv = E[g(L z)] with z ~ N(0, I) and B = L L'
