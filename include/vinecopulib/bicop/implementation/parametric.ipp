@@ -99,7 +99,13 @@ ParBicop::fit_above(const Eigen::MatrixXd& data,
   Eigen::MatrixXd starts = get_start_parameters(winsorize_tau(tau));
   if (method == "itau") {
     // the first parameter is set from Kendall's tau, the second maximizes the
-    // profile likelihood; Student's degrees of freedom are searched up to 15
+    // profile likelihood; Student's degrees of freedom are searched up to 15.
+    // The density degenerates on the bounds: when tau is undefined or +/- 1,
+    // the first parameter keeps its starting value
+    const double par = get_start_parameters(tau)(0, 0);
+    if (par > lb(0) && par < ub(0)) {
+      starts(0, 0) = par;
+    }
     lb(0) = ub(0) = starts(0, 0);
     if (family_ == BicopFamily::student) {
       ub(1) = 15;

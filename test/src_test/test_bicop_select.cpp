@@ -182,4 +182,19 @@ TEST(bicop_select, restricts_tawn_only_against_other_families)
   EXPECT_EQ(competing.get_parameters_lower_bounds(),
             alone.get_parameters_lower_bounds());
 }
+
+// Inversion of Kendall's tau tells Student from Gaussian data under strong
+// dependence.
+TEST(bicop_select, itau_selects_student_under_strong_dependence)
+{
+  for (double rho : { 0.999, -0.999 }) {
+    Eigen::VectorXd par(2);
+    par << rho, 4.0;
+    auto u = Bicop(BicopFamily::student, 0, par).simulate(1000, false, { 1 });
+    FitControlsBicop controls({ BicopFamily::gaussian, BicopFamily::student },
+                              "itau");
+    Bicop selected(u, controls);
+    EXPECT_EQ(selected.get_family(), BicopFamily::student);
+  }
+}
 }

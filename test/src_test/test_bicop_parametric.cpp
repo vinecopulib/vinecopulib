@@ -1382,6 +1382,80 @@ TEST(BicopMle, undefined_kendalls_tau)
   }
 }
 
+// Student's correlation inverts the sample's Kendall's tau, however strong or
+// weak the dependence, and the fit is then close to maximum likelihood.
+TEST(BicopItau, student_inverts_kendalls_tau)
+{
+  FitControlsBicop itau({ BicopFamily::student }, "itau");
+  Eigen::MatrixXd u;
+  for (double rho : { 0.0, 0.5, -0.999, 0.999 }) {
+    Eigen::VectorXd par(2);
+    par << rho, 4.0;
+    u = Bicop(BicopFamily::student, 0, par).simulate(500, false, { 2 });
+    const double tau = wdm::wdm(u, "tau")(0, 1);
+    if (rho == 0.0) {
+      ASSERT_LT(std::fabs(tau), 0.01);
+    }
+    Bicop fit(BicopFamily::student), best(BicopFamily::student);
+    fit.fit(u, itau);
+    best.fit(u);
+    EXPECT_NEAR(
+      fit.get_parameters()(0), std::sin(constant::pi * tau / 2), 1e-14);
+    EXPECT_NEAR(fit.get_loglik(), best.get_loglik(), 1.0) << fit.str();
+  }
+
+  // strong dependence with the first variable in 50 levels, and with weights
+  Eigen::MatrixXd x(u.rows(), 4);
+  x << (u.col(0).array() * 50).ceil() / 50, u.col(1),
+    (u.col(0).array() * 50).floor() / 50, u.col(1);
+  Bicop discrete(BicopFamily::student);
+  discrete.set_var_types({ "d", "c" });
+  discrete.fit(x, itau);
+  double tau = wdm::wdm(x.leftCols(2), "tau")(0, 1);
+  EXPECT_NEAR(
+    discrete.get_parameters()(0), std::sin(constant::pi * tau / 2), 1e-14);
+
+  const Eigen::VectorXd w = tools_stats::simulate_uniform(500, 1, false, { 2 });
+  itau.set_weights(w);
+  Bicop weighted(BicopFamily::student);
+  weighted.fit(u, itau);
+  tau = wdm::wdm(u, "tau", w)(0, 1);
+  EXPECT_NEAR(
+    weighted.get_parameters()(0), std::sin(constant::pi * tau / 2), 1e-14);
+}
+
+// The Student density degenerates at a correlation of +/- 1, and Kendall's tau
+// can be undefined: fits stay usable.
+TEST(BicopItau, student_fits_without_an_interior_kendalls_tau)
+{
+  const Eigen::MatrixXd u = tools_stats::simulate_uniform(50, 2, false, { 1 });
+  Eigen::MatrixXd identical = u, reversed = u, constant = u;
+  identical.col(1) = u.col(0);
+  reversed.col(1) = 1 - u.col(0).array();
+  constant.col(0).setConstant(0.3);
+  FitControlsBicop controls({ BicopFamily::student }, "itau");
+  for (const auto& x :
+       { identical, reversed, constant, Eigen::MatrixXd(u.topRows(1)) }) {
+    Bicop fit(BicopFamily::student);
+    fit.fit(x, controls);
+    EXPECT_TRUE(fit.get_parameters().allFinite()) << fit.str();
+    EXPECT_LT(std::fabs(fit.get_parameters()(0)), 1.0) << fit.str();
+    EXPECT_TRUE(std::isfinite(fit.get_loglik())) << fit.str();
+  }
+
+  controls.set_family_set(
+    { BicopFamily::indep, BicopFamily::gaussian, BicopFamily::student });
+  for (const auto& x : { identical, reversed }) {
+    EXPECT_EQ(Bicop(x, controls).get_family(), BicopFamily::student);
+  }
+
+  controls.set_weights(Eigen::VectorXd::Unit(u.rows(), 3));
+  Bicop fit(BicopFamily::student);
+  fit.fit(u, controls);
+  EXPECT_TRUE(fit.get_parameters().allFinite()) << fit.str();
+  EXPECT_TRUE(std::isfinite(fit.get_loglik())) << fit.str();
+}
+
 // Discrete and weighted fits are no worse than the true parameters.
 TEST(BicopMle, discrete_and_weighted_fits)
 {
