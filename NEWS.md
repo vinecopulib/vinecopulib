@@ -13,16 +13,16 @@
 * Speed up `tools_stats::pairwise_mcor()`, which sets the bandwidth of `tll`:
   running sums replace the two Fourier transforms of each smoothing step, and
   the iteration stops once its criterion changes by less than its rounding
-  error instead of running all its rounds in large samples (#NNN)
+  error instead of running all its rounds in large samples (#816)
 
 * Speed up `tll` fits: the kernel along a row of the grid comes from a
   recurrence that costs two exponentials per observation, and an observation
   only enters the sums of the grid points within ten bandwidths of it. Fitted
   grids change in the last digits, and more only where a line of the grid has
-  no observation that close: `nonparametric_mult` of 0.1 or less (#NNN)
+  no observation that close: `nonparametric_mult` of 0.1 or less (#816)
 
 * Skip Kendall's tau and the tail statistics in `Bicop::select()` when no
-  candidate family uses them, as for `tll` and `indep` (#NNN)
+  candidate family uses them, as for `tll` and `indep` (#816)
 
 ### BUG FIXES
 
@@ -72,13 +72,13 @@
 * The number of parameters of a quadratic `tll` fit (`get_npars()`) no longer
   depends on rounding at grid points with too few observations nearby to
   estimate a local covariance. Their influence is infinite, and came out with
-  either sign; fits with a small `nonparametric_mult` change (#NNN)
+  either sign; fits with a small `nonparametric_mult` change (#816)
 
 * `tools_stats::pairwise_mcor()` is zero where a transform of the algorithm
   behind it comes out constant, which happens in samples of about a dozen
   observations or fewer. It returned NaN there, or the rounding error of the
   constant standardized to a value of order one, and the bandwidth of a `tll`
-  fit inherited it (#NNN)
+  fit inherited it (#816)
 
 ### BUILD SYSTEM AND DEPENDENCIES
 
