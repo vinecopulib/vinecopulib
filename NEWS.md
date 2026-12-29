@@ -4,7 +4,7 @@
 
 * `tools_stats::ace()` no longer iterates and has lost its window, tolerance and
   iteration arguments. The helpers `cef()`, `win()`, `next_power_of_two()` and
-  `SmoothingWorkspace` are removed without a replacement (#817, #823)
+  `SmoothingWorkspace` are removed without a replacement (#817, #816)
 
 * `tools_stats::BoxCovering` takes bounds and samples as `Eigen::Vector2d`
   (#816)
@@ -27,11 +27,11 @@
   3% with them. Both change more below about 100 observations and under
   dependence with little or no trend, where the bandwidth moves by 5 to 20%, in
   rare cases by 30%. Computing the correlation takes a tenth of the time or less
-  (#817, #823)
+  (#817, #816)
 
 * `tools_stats::pairwise_mcor()` treats weights and missing values like the
   other dependence measures: infinite weights and weights that are all zero are
-  an error instead of NaN, and incomplete observations are dropped (#823)
+  an error instead of NaN, and incomplete observations are dropped (#816)
 
 ### PERFORMANCE
 
@@ -103,29 +103,29 @@
   independence. Regions without observations nearby now fall back to
   independence, and the density is positive everywhere. Other fits change by
   about 1e-8 on top of the new bandwidth, except for the log-likelihood of
-  observations that had a density of nearly zero (#818, #823)
+  observations that had a density of nearly zero (#818, #816)
 
 * `Bicop::get_npars()` of quadratic `tll` fits is accurate where observations
-  lie close to a line, which changes AIC and BIC there (#818, #823)
+  lie close to a line, which changes AIC and BIC there (#818, #816)
 
 * The bandwidth of a `tll` fit no longer vanishes with the correlation of the
   normal scores in a sample without a trend, such as a U-shaped or ring-shaped
   one. A correlation of zero gave NaN. One below a quarter of its standard error
   now counts as that quarter, which also changes the bandwidth for about a fifth
-  of the samples from independent variables (#823)
+  of the samples from independent variables (#816)
 
 * The maximal correlation of a small or gridded sample is not rounding noise
   anymore: `tools_stats::pairwise_mcor()` could scale noise up to a correlation,
-  0.57 for the independent points of a 3 x 3 grid (#817, #823)
+  0.57 for the independent points of a 3 x 3 grid (#817, #816)
 
 * `tools_stats::dnorm()` underflows to zero in the far tails. With Eigen 3 it
   returned 2.2e-309 beyond |x| = 37.7, except for the last elements of an
-  array (#819, #823)
+  array (#819, #816)
 
 * A `tll` fit to a few observations, or with all the weight on one, returns a
   finite model. With up to three observations, and sometimes with a few more, it
   had no parameters or, for discrete data, read out of bounds. A fit without any
-  observation left is an error instead of a crash (#816, #823)
+  observation left is an error instead of a crash (#816)
 
 ### BUILD SYSTEM AND DEPENDENCIES
 
