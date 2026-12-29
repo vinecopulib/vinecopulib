@@ -7,6 +7,8 @@
 #include "gtest/gtest.h"
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <string>
 #include <vinecopulib.hpp>
 #include <vinecopulib/vinecop/tools_select.hpp>
 #include <wdm/eigen.hpp>
@@ -317,5 +319,44 @@ TEST(vinecop_sanity_checks, prim_and_kruskal_agree_on_criteria_above_one)
   // a conditioning set shifts the weights itself
   controls.set_conditioning_set({ 1, 2 });
   EXPECT_NO_THROW(Vinecop(u, RVineStructure(), {}, controls));
+}
+
+TEST(vinecop_sanity_checks, tree_algorithms_agree_on_criteria_they_cannot_use)
+{
+  Eigen::MatrixXd u = tools_stats::simulate_uniform(100, 4, false, { 1 });
+  u.col(3) = 0.7 * u.col(0) + 0.3 * u.col(3);
+  u = tools_stats::to_pseudo_obs(u);
+
+  for (std::string algorithm :
+       { "mst_prim", "mst_kruskal", "random_weighted", "random_unweighted" }) {
+    // the first pair has the given criterion, all others Kendall's tau
+    auto select = [&](double first) {
+      size_t calls = 0;
+      FitControlsVinecop controls({ BicopFamily::gaussian });
+      controls.set_tree_criterion("custom");
+      controls.set_tree_criterion_function(
+        [&](const Eigen::MatrixXd& data, const Eigen::VectorXd& weights) {
+          return (calls++ == 0) ? first : wdm::wdm(data, "tau", weights)(0, 1);
+        });
+      controls.set_tree_algorithm(algorithm);
+      controls.set_seeds({ 1 });
+      return Vinecop(u, RVineStructure(), {}, controls);
+    };
+
+    const double inf = std::numeric_limits<double>::infinity();
+    for (double infinite : { inf, -inf }) {
+      try {
+        select(infinite);
+        ADD_FAILURE() << algorithm << " accepts an infinite criterion";
+      } catch (const std::runtime_error& error) {
+        EXPECT_NE(std::string(error.what()).find("\"custom\" is infinite"),
+                  std::string::npos)
+          << algorithm << ": " << error.what();
+      }
+    }
+    EXPECT_EQ(select(std::numeric_limits<double>::quiet_NaN()).get_matrix(),
+              select(0.0).get_matrix())
+      << algorithm;
+  }
 }
 }

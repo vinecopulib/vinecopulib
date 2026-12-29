@@ -47,6 +47,10 @@
   tree criterion exceeds one, as `"joe"` does for strongly dependent pairs
   (#824)
 
+* A custom tree criterion that returns an infinite value is an error for every
+  `tree_algorithm`. It crashed `"random_weighted"`, and `"mst_prim"` failed with
+  a message about negative weights. NaN still counts as zero (#824)
+
 * `Vinecop::bic()` and `mbicv()` without data report the criteria of the fit, as
   `loglik()` and `aic()` do, instead of minus infinity. For an independence
   `Bicop` that was not fitted to any observation, `bic()`, `mbic()`, `get_bic()`

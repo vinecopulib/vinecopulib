@@ -66,6 +66,11 @@ calculate_criterion_clean(const Eigen::MatrixXd& data,
     if (std::isnan(w)) {
       w = 0.0;
     }
+    if (std::isinf(w)) {
+      throw std::runtime_error("the tree criterion \"" + tree_criterion +
+                               "\" is infinite for a pair of variables; it "
+                               "must be finite.");
+    }
   }
   return std::fabs(w);
 }
@@ -564,7 +569,7 @@ VinecopSelector::select_edges_mst_prim(VineTree& vine_tree)
   for (auto e : boost::make_iterator_range(edges(vine_tree))) {
     shift = std::max(shift, -weights[e]);
   }
-  if ((shift > 0.0) && std::isfinite(shift)) {
+  if (shift > 0.0) {
     for (auto e : boost::make_iterator_range(edges(vine_tree))) {
       weights[e] += shift;
     }
