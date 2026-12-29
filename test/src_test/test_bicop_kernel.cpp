@@ -280,9 +280,11 @@ fit_tll(const Eigen::MatrixXd& u,
         const std::string& method,
         double mult,
         const Eigen::VectorXd& weights = Eigen::VectorXd(),
-        const std::vector<std::string>& var_types = { "c", "c" })
+        const std::vector<std::string>& var_types = { "c", "c" },
+        size_t grid_size = 30)
 {
   FitControlsBicop controls({ BicopFamily::tll });
+  controls.set_nonparametric_grid_size(grid_size);
   controls.set_nonparametric_method(method);
   controls.set_nonparametric_mult(mult);
   if (weights.size() > 0) {
@@ -327,6 +329,28 @@ TEST(test_bicop_kernel_margins, rounding_does_not_decide_a_fit)
         EXPECT_LT(moved.cwiseAbs().maxCoeff(), 1e-7) << where;
         EXPECT_NEAR(other.get_npars(), tll.get_npars(), 1e-7) << where;
         EXPECT_NEAR(other.get_loglik(), tll.get_loglik(), 1e-7) << where;
+      }
+    }
+  }
+}
+
+// Bandwidths below the spacing of the grid leave next to no mass between
+// neighboring nodes, and the scalings that make the margins uniform are far
+// from one.
+TEST(test_bicop_kernel_margins, margins_are_uniform_on_coarse_grids)
+{
+  for (const auto& [rho, seed] : { std::pair(0.99, 11), std::pair(-0.95, 1) }) {
+    const auto u = tools_stats::to_pseudo_obs(
+      Bicop(BicopFamily::gaussian, 0, Eigen::MatrixXd::Constant(1, 1, rho))
+        .simulate(100, false, { seed }));
+    for (const std::string method : { "constant", "linear", "quadratic" }) {
+      for (size_t grid_size : { 5, 10, 20 }) {
+        for (double mult : { 0.1, 0.05 }) {
+          const Bicop tll = fit_tll(
+            u, method, mult, Eigen::VectorXd(), { "c", "c" }, grid_size);
+          EXPECT_LT(margin_error(tll), 1e-12)
+            << method << ", " << rho << ", " << grid_size << ", " << mult;
+        }
       }
     }
   }

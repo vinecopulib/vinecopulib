@@ -239,10 +239,14 @@ InterpolationGrid::normalize_margins(int max_iter)
 //! uniform, on their logarithms
 //!
 //! @details Scaling row \f$ i \f$ by \f$ e^{a_i} \f$ and column \f$ j \f$
-//! by \f$ e^{b_j} \f$ moves the log margins by \f$ a + P b \f$ and
-//! \f$ b + Q a \f$, with \f$ P = \mathrm{diag}(1 / r) V W \f$ and
-//! \f$ Q = \mathrm{diag}(1 / c) V^\top W \f$. Both eliminations are solved,
-//! each pinned once per block of the support, and averaged.
+//! by \f$ e^{b_j} \f$ makes both margins uniform where it minimizes the convex
+//! function \f$ \sum_{ij} w_i v_{ij} w_j e^{a_i + b_j} - w^\top (a + b) \f$.
+//! With \f$ P = \mathrm{diag}(1 / r) V W \f$ and
+//! \f$ Q = \mathrm{diag}(1 / c) V^\top W \f$, a step solves
+//! \f$ a + P b = 1 / r - 1 \f$ and \f$ b + Q a = 1 / c - 1 \f$. Both
+//! eliminations are solved, each pinned once per block of the support, and
+//! averaged. Every step decreases the function, so the margins of a positive
+//! grid converge.
 //!
 //! @param max_steps Maximum number of steps.
 //! @return Whether the margins converged.
@@ -258,19 +262,8 @@ InterpolationGrid::newton_margins(int max_steps)
 
   // both margins as the same product on a column-major matrix, as in a pass
   Eigen::MatrixXd vt = values_.transpose();
-  auto residual = [&](const Eigen::MatrixXd& v,
-                      const Eigen::MatrixXd& v_t,
-                      Eigen::VectorXd& r,
-                      Eigen::VectorXd& c) {
-    r = (v * w).cwiseMax(min_mass);
-    c = (v_t * w).cwiseMax(min_mass);
-    if (!r.allFinite() || !c.allFinite()) {
-      // an overflowed step is no improvement
-      return std::numeric_limits<double>::infinity();
-    }
-    return std::max((r.array() - 1.0).abs().maxCoeff(),
-                    (c.array() - 1.0).abs().maxCoeff());
-  };
+  Eigen::VectorXd r = (values_ * w).cwiseMax(min_mass);
+  Eigen::VectorXd c = (vt * w).cwiseMax(min_mass);
   // `diag(1 / margin) v W`, without entries whose products would be subnormal
   auto stochastic = [&](const Eigen::VectorXd& margin,
                         const Eigen::MatrixXd& v) {
@@ -331,35 +324,45 @@ InterpolationGrid::newton_margins(int max_steps)
     return false;
   };
 
-  Eigen::VectorXd r(m), c(m), r_try(m), c_try(m);
-  double err = residual(values_, vt, r, c);
   double previous = std::numeric_limits<double>::infinity();
   Eigen::MatrixXd trial(m, m), trial_t(m, m);
   for (int step = 0; step < max_steps; ++step) {
+    const Eigen::VectorXd dr = r.array() - 1.0;
+    const Eigen::VectorXd dc = c.array() - 1.0;
+    const double err =
+      std::max(dr.cwiseAbs().maxCoeff(), dc.cwiseAbs().maxCoeff());
     if ((err <= exact) || ((err < rounding) && (err >= previous))) {
       return true;
     }
-    const Eigen::VectorXd lr = r.array().log();
-    const Eigen::VectorXd lc = c.array().log();
+    previous = err;
+    const Eigen::VectorXd gr = dr.cwiseQuotient(r);
+    const Eigen::VectorXd gc = dc.cwiseQuotient(c);
     const Eigen::MatrixXd p = stochastic(r, values_);
     const Eigen::MatrixXd q = stochastic(c, vt);
     const bool whole = connected(p, q);
     const Eigen::VectorXd b1 =
       Eigen::MatrixXd(eye - q * p + (whole ? pin : pin_cols))
         .partialPivLu()
-        .solve(q * lr - lc);
-    const Eigen::VectorXd a1 = -lr - p * b1;
+        .solve(q * gr - gc);
+    const Eigen::VectorXd a1 = -gr - p * b1;
     const Eigen::VectorXd a2 =
       Eigen::MatrixXd(eye - p * q + (whole ? pin : pin_rows))
         .partialPivLu()
-        .solve(p * lc - lr);
-    const Eigen::VectorXd b2 = -lc - q * a2;
+        .solve(p * gc - gr);
+    const Eigen::VectorXd b2 = -gc - q * a2;
     const Eigen::VectorXd a = (a1 + a2) / 2.0;
     const Eigen::VectorXd b = (b1 + b2) / 2.0;
+    if (!a.allFinite() || !b.allFinite()) {
+      return false;
+    }
 
-    bool improved = false;
-    double t = 1.0;
-    for (int halving = 0; halving < 30; ++halving, t /= 2.0) {
+    // Halve the step until the function falls by a tenth of what its slope
+    // predicts. It falls by more whenever no entry of the grid grows by more
+    // than a factor of e, which also holds where rounding hides the change.
+    const double slope = w.dot(dr.cwiseProduct(a)) + w.dot(dc.cwiseProduct(b));
+    const double shift = w.dot(a) + w.dot(b);
+    const double growth = a.maxCoeff() + b.maxCoeff();
+    for (double t = 1.0;; t /= 2.0) {
       const Eigen::VectorXd sr = (t * a).array().exp();
       const Eigen::VectorXd sc = (t * b).array().exp();
       for (ptrdiff_t j = 0; j < m; ++j) {
@@ -368,24 +371,20 @@ InterpolationGrid::newton_margins(int max_steps)
         }
       }
       trial_t = trial.transpose();
-      const double err_try = residual(trial, trial_t, r_try, c_try);
-      if (err_try < err) {
+      const Eigen::VectorXd r_try = (trial * w).cwiseMax(min_mass);
+      const Eigen::VectorXd c_try = (trial_t * w).cwiseMax(min_mass);
+      const double change =
+        (w.dot(r_try - r) + w.dot(c_try - c)) / 2.0 - t * shift;
+      if ((t * growth <= 1.0) || (change <= 0.1 * t * slope)) {
         values_.swap(trial);
         vt.swap(trial_t);
-        r.swap(r_try);
-        c.swap(c_try);
-        previous = err;
-        err = err_try;
-        improved = true;
+        r = r_try;
+        c = c_try;
         break;
       }
     }
-    if (!improved) {
-      // at the floor of rounding, no step can reduce the residual further
-      return err < rounding;
-    }
   }
-  return (err <= exact) || ((err < rounding) && (err >= previous));
+  return false;
 }
 
 inline ptrdiff_t
