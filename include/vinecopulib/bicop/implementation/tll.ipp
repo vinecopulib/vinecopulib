@@ -72,7 +72,7 @@ TllBicop::select_bandwidth(const Eigen::MatrixXd& psobs,
   // that, by this ratio; the optimal bandwidth is proportional to the width of
   // a ridge to the power 5/3.
   const double phi2 = tools_stats::pseudo_obs_phi2(psobs, weights);
-  const double ratio = std::max((1.0 + phi2) * (1.0 - cor * cor), 1.0);
+  const double ratio = std::max(1.0, (1.0 + phi2) * (1.0 - cor * cor));
   const double scale = std::pow(ratio, -5.0 / 3.0);
 
   return mult * cov * scale;
