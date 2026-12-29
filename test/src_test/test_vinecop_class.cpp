@@ -2355,6 +2355,25 @@ TEST(VinecopFit, parallel_fit_matches_serial)
   }
 }
 
+// The Kendall's tau between a column and its copy or reversal is +/- 1: later
+// trees and the density stay finite.
+TEST(VinecopFit, itau_handles_duplicated_columns)
+{
+  Eigen::MatrixXd u(100, 4);
+  u.leftCols(3) = tools_stats::simulate_uniform(100, 3, false, { 1 });
+  for (bool reversed : { false, true }) {
+    u.col(3) = u.col(0);
+    if (reversed) {
+      u.col(3) = 1 - u.col(0).array();
+    }
+    Vinecop fit(4);
+    fit.select(u, FitControlsVinecop({ BicopFamily::gaussian }, "itau"));
+    EXPECT_TRUE(fit.pdf(u).allFinite());
+    EXPECT_TRUE(fit.rosenblatt(u).allFinite());
+    EXPECT_GT(fit.get_loglik(), 0);
+  }
+}
+
 TEST_F(VinecopTest, aic_bic_are_correct)
 {
   int d = 7;

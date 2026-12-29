@@ -1425,36 +1425,50 @@ TEST(BicopItau, student_inverts_kendalls_tau)
     weighted.get_parameters()(0), std::sin(constant::pi * tau / 2), 1e-14);
 }
 
-// The Student density degenerates at a correlation of +/- 1, and Kendall's tau
-// can be undefined: fits stay usable.
-TEST(BicopItau, student_fits_without_an_interior_kendalls_tau)
+// Kendall's tau can be undefined, or +/- 1, where the elliptical densities
+// degenerate: fits stay usable.
+TEST(BicopItau, fits_without_an_interior_kendalls_tau)
 {
   const Eigen::MatrixXd u = tools_stats::simulate_uniform(50, 2, false, { 1 });
   Eigen::MatrixXd identical = u, reversed = u, constant = u;
   identical.col(1) = u.col(0);
   reversed.col(1) = 1 - u.col(0).array();
   constant.col(0).setConstant(0.3);
-  FitControlsBicop controls({ BicopFamily::student }, "itau");
+  auto check_fits = [](const Eigen::MatrixXd& x, FitControlsBicop controls) {
+    for (auto family : bicop_families::itau) {
+      if (family == BicopFamily::indep) {
+        continue;
+      }
+      controls.set_family_set({ family });
+      Bicop fit(family);
+      fit.fit(x, controls);
+      EXPECT_TRUE(fit.get_parameters().allFinite()) << fit.str();
+      EXPECT_TRUE(fit.pdf(x).allFinite()) << fit.str();
+      EXPECT_TRUE(std::isfinite(fit.get_loglik())) << fit.str();
+    }
+  };
+  FitControlsBicop controls(bicop_families::itau, "itau");
   for (const auto& x :
        { identical, reversed, constant, Eigen::MatrixXd(u.topRows(1)) }) {
-    Bicop fit(BicopFamily::student);
-    fit.fit(x, controls);
-    EXPECT_TRUE(fit.get_parameters().allFinite()) << fit.str();
-    EXPECT_LT(std::fabs(fit.get_parameters()(0)), 1.0) << fit.str();
-    EXPECT_TRUE(std::isfinite(fit.get_loglik())) << fit.str();
+    check_fits(x, controls);
   }
-
-  controls.set_family_set(
-    { BicopFamily::indep, BicopFamily::gaussian, BicopFamily::student });
-  for (const auto& x : { identical, reversed }) {
-    EXPECT_EQ(Bicop(x, controls).get_family(), BicopFamily::student);
-  }
-
   controls.set_weights(Eigen::VectorXd::Unit(u.rows(), 3));
-  Bicop fit(BicopFamily::student);
-  fit.fit(u, controls);
-  EXPECT_TRUE(fit.get_parameters().allFinite()) << fit.str();
-  EXPECT_TRUE(std::isfinite(fit.get_loglik())) << fit.str();
+  check_fits(u, controls);
+
+  for (auto family : bicop_families::elliptical) {
+    FitControlsBicop select({ BicopFamily::indep, family }, "itau");
+    for (const auto& x : { identical, reversed }) {
+      EXPECT_EQ(Bicop(x, select).get_family(), family);
+    }
+  }
+
+  // a tau below 1 can still round the correlation to 1
+  Eigen::MatrixXd swapped(30000, 2);
+  swapped.col(0) = Eigen::VectorXd::LinSpaced(30000, 1, 30000) / 30001;
+  swapped.col(1) = swapped.col(0);
+  std::swap(swapped(0, 1), swapped(1, 1));
+  ASSERT_LT(wdm::wdm(swapped, "tau")(0, 1), 1);
+  check_fits(swapped, FitControlsBicop(bicop_families::itau, "itau"));
 }
 
 // Discrete and weighted fits are no worse than the true parameters.

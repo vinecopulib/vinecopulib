@@ -78,6 +78,13 @@
   another family. The correlation now inverts the sample's tau; fitted values
   change where |tau| is above 0.9 or below 0.01 (#820, #822)
 
+* Fits with `parametric_method = "itau"` could return a model whose density is
+  NaN: Gaussian when Kendall's tau is +/- 1, as between duplicated columns, and
+  the Gaussian and Archimedean families when it is undefined, as with a constant
+  column. In a vine, one such pair made the whole density NaN. They now use the
+  parameter for a tau of +/- 0.9 and 0.01, respectively, as Student already did
+  (#822)
+
 ### BUILD SYSTEM AND DEPENDENCIES
 
 * The Clayton, Gumbel, Frank, Joe, Tawn, BB1, BB6, BB7 and BB8 families
