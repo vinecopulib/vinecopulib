@@ -451,6 +451,20 @@ TllBicop::fit(const Eigen::MatrixXd& data,
   const Eigen::VectorXd nodes = make_normal_nodes(grid_size);
   const Eigen::VectorXd grid_points = tools_stats::pnorm(nodes);
 
+  const Eigen::Index n_obs =
+    (weights.size() > 0) ? (weights.array() != 0.0).count() : data.rows();
+  if (n_obs == 0) {
+    throw std::runtime_error("cannot fit a tll copula without observations.");
+  }
+  if (n_obs == 1) {
+    // no dependence to estimate, and no correlation to choose a bandwidth from
+    interp_grid_ = std::make_shared<InterpolationGrid>(
+      grid_points, Eigen::MatrixXd::Ones(grid_size, grid_size));
+    npars_ = 1.0;
+    set_loglik(0.0);
+    return;
+  }
+
   bool discrete = (var_types_[0] == "d") || (var_types_[1] == "d");
   // ties broken at random; on a discrete edge, soft ranks
   Eigen::MatrixXd psobs = tools_stats::pair_soft_pseudo_obs(

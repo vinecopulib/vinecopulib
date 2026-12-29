@@ -122,6 +122,11 @@
   returned 2.2e-309 beyond |x| = 37.7, except for the last elements of an
   array (#819, #823)
 
+* A `tll` fit to a few observations, or with all the weight on one, returns a
+  finite model. With up to three observations, and sometimes with a few more, it
+  had no parameters or, for discrete data, read out of bounds. A fit without any
+  observation left is an error instead of a crash (#816, #823)
+
 ### BUILD SYSTEM AND DEPENDENCIES
 
 * The Clayton, Gumbel, Frank, Joe, Tawn, BB1, BB6, BB7 and BB8 families
