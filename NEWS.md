@@ -56,6 +56,10 @@
   `Bicop` that was not fitted to any observation, `bic()`, `mbic()`, `get_bic()`
   and `get_mbic()` are an error instead of NaN (#824)
 
+* The log-likelihood of a weighted `tll` fit uses the weights, as that of every
+  other family does. It used to ignore them, and `Bicop::select()` compared it
+  with weighted ones, so selections with weights can change (#824)
+
 * The derivatives of the Clayton, Gumbel, Frank, Joe, Tawn, BB1, BB6, BB7 and
   BB8 densities, h-functions and log densities (`Bicop::pdf_deriv()` to
   `logpdf_deriv2()`, and through them the scores and Hessians of `Vinecop`) are

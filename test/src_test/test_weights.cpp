@@ -144,6 +144,31 @@ TEST(test_weights, fits_need_a_complete_observation)
   EXPECT_THROW(cop.mbic(incomplete), std::runtime_error);
 }
 
+TEST(test_weights, enter_the_loglik_of_every_family)
+{
+  Bicop cop(BicopFamily::clayton, 0, Eigen::VectorXd::Constant(1, 3.0));
+  const Eigen::MatrixXd u = cop.simulate(100, false, { 1 });
+  // both variables in five levels, with the left limits in the last columns
+  Eigen::MatrixXd u_disc(100, 4);
+  u_disc.leftCols(2) = (u.array() * 5.0).ceil() / 5.0;
+  u_disc.rightCols(2) = u_disc.leftCols(2).array() - 0.2;
+  FitControlsBicop controls;
+  controls.set_weights(Eigen::VectorXd::LinSpaced(100, 0.1, 3.0));
+  const Eigen::VectorXd w = controls.get_weights();
+
+  for (auto family : bicop_families::all) {
+    for (const std::string type : { "c", "d" }) {
+      Bicop fit(family);
+      fit.set_var_types({ type, type });
+      const Eigen::MatrixXd& data = (type == "c") ? u : u_disc;
+      fit.fit(data, controls);
+      const Eigen::VectorXd log_pdf = fit.pdf(data).array().log();
+      EXPECT_NEAR(fit.get_loglik(), w.dot(log_pdf), 1e-8)
+        << get_family_name(family) << " " << type;
+    }
+  }
+}
+
 TEST(test_weights, works_in_bicop_select)
 {
   // if half of the weights are zero

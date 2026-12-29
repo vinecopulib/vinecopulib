@@ -366,6 +366,6 @@ TllBicop::fit(const Eigen::MatrixXd& data,
   } else {
     npars_ = std::max(infl_grid.interpolate(data).sum(), 1.0);
   }
-  set_loglik(pdf(data).array().log().sum());
+  set_loglik(loglik(data, weights));
 }
 }
