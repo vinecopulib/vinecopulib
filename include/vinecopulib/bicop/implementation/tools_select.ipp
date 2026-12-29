@@ -121,21 +121,17 @@ get_c1c2(const Eigen::MatrixXd& data,
     ++count;
   };
 
+  // Each quadrant contains its boundary, up to rounding, so that a median
+  // among the values of a discrete variable is not lost to both quadrants.
+  const double eps = tools_stats::default_soft_scale();
+  const double sign = (tau > 0) ? 1.0 : -1.0;
   for (Eigen::Index j = 0; j < n; ++j) {
-    if (tau > 0) {
-      if ((x(j, 0) > 0) && (x(j, 1) > 0)) {
-        append(z1, w1, count1, j);
-      }
-      if ((x(j, 0) < 0) && (x(j, 1) < 0)) {
-        append(z2, w2, count2, j);
-      }
-    } else {
-      if ((x(j, 0) < 0) && (x(j, 1) > 0)) {
-        append(z1, w1, count1, j);
-      }
-      if ((x(j, 0) > 0) && (x(j, 1) < 0)) {
-        append(z2, w2, count2, j);
-      }
+    const double x0 = sign * x(j, 0);
+    if ((x0 >= -eps) && (x(j, 1) >= -eps)) {
+      append(z1, w1, count1, j);
+    }
+    if ((x0 <= eps) && (x(j, 1) <= eps)) {
+      append(z2, w2, count2, j);
     }
   }
 
