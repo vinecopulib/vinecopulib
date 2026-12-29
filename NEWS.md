@@ -24,8 +24,8 @@
   strong tail dependence. Fits are more accurate for nearly all copulas, the
   more so the further from Gaussian and the larger the sample. The bandwidth
   neither vanishes with the correlation nor depends on the order of the
-  observations, and a repeated observation counts like one with a larger weight
-  (#816)
+  observations, and does not collapse when observations are repeated, as in a
+  bootstrap sample (#816)
 
 * The maximal correlation (`tools_stats::pairwise_mcor()`, the tree criterion
   `"mcor"`) is computed directly instead of by an iteration that never settled
