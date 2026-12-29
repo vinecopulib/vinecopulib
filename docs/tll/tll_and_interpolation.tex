@@ -69,7 +69,8 @@ $R_{ij}$ the rank of observation $i$ in column $j$, the pseudo-observations are
 $\widehat U_{ij} = R_{ij} / (n + 1)$ and $Z_i = \Phi^{-1}(\widehat U_i)$.
 Ties are ordered by a fixed random key per observation (\code{to\_pseudo\_obs}
 with \code{"random"} ties, through \code{pair\_soft\_pseudo\_obs}), so the
-ranks are reproducible on every platform.
+ranks are reproducible on every platform. With ties, a fit therefore depends on
+the order of the rows.
 
 \section{Local likelihood on the normal scale}
 \label{sec:locallik}
@@ -138,12 +139,11 @@ lie on a line or in a single point. The code uses
 \end{equation}
 in place of $\Sigma$, in~\eqref{eq:quadratic} and in the influence of
 Section~\ref{sec:edf}: the covariance if every observation were a normal
-distribution with covariance $\eta B$, about $10^{-4}$ bandwidths wide. In the
-whitened coordinates, it adds $\eta$ to both variances. It changes an estimate
-by a relative $O(\eta / \lambda)$, with $\lambda$ the smallest eigenvalue of
-the whitened $\Sigma$. Rounding errors in $\Sigma$, of order
-$\epsilon_{\text{mach}}$, change it by $O(\epsilon_{\text{mach}} / \eta) =
-O(\eta)$ at most, instead of without bound.
+distribution with covariance $\eta B$, about $10^{-4}$ bandwidths wide. It
+changes an estimate by a relative $O(\eta / \lambda)$, with $\lambda$ the
+smallest eigenvalue of the whitened $\Sigma$, and bounds the effect of rounding
+errors, of order $\epsilon_{\text{mach}}$, by $O(\epsilon_{\text{mach}} / \eta)
+= O(\eta)$.
 
 \subsection{Evaluation on the grid}
 \label{sec:window}
@@ -160,23 +160,23 @@ coordinates $L^{-1} Z_i$. Let $L^{-1} c$ be the center of a tile, $v_i = L^{-1}
   e^{v_i^\top e} = e^{s_{i1} (t_a - c_1)}\, e^{s_{i2} (t_b - c_2)},
   \quad s_i = L^{-\top} v_i .
 \]
-Collect the factors of the first coordinate in a matrix $E_1$ and those of the
-second one, times $e^{-\|v_i\|^2 / 2}$, in a matrix $E_2$, with one row per
-observation and one column per node. The sums over a tile are the entries of
-$E_2^\top E_1$ times $W_B(0)\, e^{-\|e\|^2 / 2}$, and the moments of $v_i$ up
-to order two come from the same product with the rows of $E_2$ multiplied by
-$v_{i1}$, $v_{i2}$, $v_{i1}^2$, $v_{i1} v_{i2}$ and $v_{i2}^2$. From one node to
-the next, each row of $E_1$ and $E_2$ changes by a constant ratio, so an
-observation costs five exponentials. The mean $\mu$ and the covariance
-$\Sigma$ of a node combine those of its tiles.
+The moments of the differences up to order $p$ are sums of these factors times
+powers of the differences,
+\[
+  \sum_i \omega_i W_B(Z_i - x)\, (Z_{i1} - t_a)^q\, (Z_{i2} - t_b)^r
+  = W_B(0)\, e^{-\|e\|^2 / 2}\, \bigl(E_{1,q}^\top E_{2,r}\bigr)_{ab},
+\]
+where the matrices $E_{1,q}$ and $E_{2,r}$ have one row per observation of the
+tile and one column per node, and $E_{2,r}$ includes $\omega_i\, e^{-\|v_i\|^2 /
+2}$. From one node to the next, an exponential changes by a constant ratio, so
+an observation costs five of them (\code{TllBicop::local\_moments}).
 
 A tile only enters the sums of the nodes around it: of all nodes within ten
 bandwidths of an observation, and of some further away. A term left out is
 below $e^{-50}\, W_B(0)$, less than the rounding error of any sum that holds
 an observation within five bandwidths. A node that no tile reaches gets
 $\hat f = 0$ and an infinite influence, the limit of~\eqref{eq:infl} as
-$\tilde f \to 0$. A line of the grid made of such nodes becomes uniform
-(Section~\ref{sec:regularization}).
+$\tilde f \to 0$.
 
 \subsection{Bandwidth}
 \label{sec:bandwidth}
@@ -195,8 +195,8 @@ The bandwidth matrix (\code{TllBicop::select\_bandwidth}) is
 where $\kappa$ is \code{nonparametric\_mult},
 $n_e = (\sum_i \omega_i)^2 / \sum_i \omega_i^2$ is the effective sample size
 ($n$ without weights), $\hat\rho$ is the (weighted)
-Pearson correlation of the $Z_i$, clamped to $[-0.95, 0.95]$, and $\hat R$
-estimates the curvature of the density of the uncorrelated variables
+Pearson correlation of the $Z_i$, clamped to $[-0.95, 0.95]$, or zero if
+rounding leaves the $Z_i$ no variance, and $\hat R$ estimates the curvature of the density of the uncorrelated variables
 \[
   S = \frac{Z_1 + Z_2}{\sqrt{2 (1 + \hat\rho)}}, \qquad
   D = \frac{Z_1 - Z_2}{\sqrt{2 (1 - \hat\rho)}}
@@ -274,8 +274,7 @@ the factor in front of the brace is $W_B(0) / \sum_i W_B(Z_i - x)$. The influenc
 is infinite where no observation carries any kernel weight, and at least that of
 the constant fit elsewhere.
 
-The influence is computed at the grid nodes, clamped to $[-0.2, 1.3]$, and
-interpolated bilinearly at the data on the copula scale, without
+The influence is computed at the grid nodes, capped at $1.3$, and interpolated bilinearly at the data on the copula scale, without
 normalization. The number of parameters is $\max(\nu, 1)$, and the
 log-likelihood is $\sum_i \log \hat c(U_i)$ with the final interpolant.
 
@@ -384,8 +383,7 @@ the minimum it can rise first.
 
 \paragraph{Stopping.} Normalization stops once
 $\varepsilon \leq 8\,\epsilon_{\text{mach}}$, or once $\varepsilon < 10^{-12}$
-stops decreasing. Newton's method runs at most 50 steps, after which the passes
-resume. A fit allows 2000 passes; setting a grid as
+stops decreasing. Newton's method runs at most 50 steps. Setting a grid as
 parameters does not normalize it.
 
 \section{Evaluation}
@@ -409,7 +407,7 @@ function. The normalization makes the denominator one to rounding.
 \paragraph{Their inverses.} Along the line, the cumulative integral is
 piecewise quadratic, so the quantile has a closed form in the cell that holds
 it, found by bisection (\code{cond\_quantile},
-Appendix~\ref{app:interpolant}), with the level clamped like $h_1$. In a cell
+Appendix~\ref{app:interpolant}). In a cell
 carrying no mass, every point is a quantile and the cell's left end is
 returned.
 
@@ -623,18 +621,12 @@ Both have total mass one, so at most a mass of $\delta / 2$ changes place.
   \begin{pmatrix} \diag(w r) & DVD \\ (DVD)^\top & \diag(w c) \end{pmatrix},
 \]
 and dividing the rows of the Newton equations by $w r$ and $w c$ gives those of
-Section~\ref{sec:normalization}.
+Section~\ref{sec:normalization}. Transposing the grid swaps $r \leftrightarrow
+c$, $P \leftrightarrow Q$ and $a \leftrightarrow b$, and with them the two
+eliminations, so their average takes the transposed step.
 
-\paragraph{Elimination and symmetry.} Substituting $a = -g_r - Pb$ into the
-second equation gives the system for $b$, and the other substitution the
-system for $a$. Transposing the grid swaps $r \leftrightarrow c$,
-$P \leftrightarrow Q$ and $a \leftrightarrow b$, so it swaps the two
-eliminations, and their average is unchanged: a grid and its transpose take
-transposed steps.
-
-\paragraph{The pin.} $P \one = \one$ and $Q \one = \one$, so $QP$ is row
-stochastic and $(I - QP)\one = 0$: scaling the rows by $e^t$ and the columns by
-$e^{-t}$ leaves the grid unchanged. For an irreducible stochastic matrix $T$ and
+\paragraph{The pin.} $P \one = \one$ and $Q \one = \one$, so $(I - QP)\one =
+0$. For an irreducible stochastic matrix $T$ and
 any $z$ with $z^\top \one \neq 0$, $I - T + \one z^\top$ is nonsingular; with $z =
 \one / m$, so are $I - QP + \Pi$ and $I - PQ + \Pi$ for a positive grid. If zeros
 divide a grid into blocks, there is one such direction per block. A ridge of
