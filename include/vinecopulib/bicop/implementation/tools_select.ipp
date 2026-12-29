@@ -24,18 +24,14 @@ create_candidate_bicops(const Eigen::MatrixXd& data,
 {
   std::vector<BicopFamily> families = get_candidate_families(controls);
 
-  // Kendall's tau picks the rotations of the families that have any, and the
-  // preselection compares the tails of those and of the Frank copula; every
-  // other family is a candidate whatever the data
-  const bool rotated =
+  // Kendall's tau picks rotations and serves the preselection; these two
+  // families are candidates whatever the data
+  const bool needs_tau =
     std::any_of(families.begin(), families.end(), [](BicopFamily fam) {
-      return !tools_stl::is_member(fam, bicop_families::rotationless);
+      return (fam != BicopFamily::indep) && (fam != BicopFamily::tll);
     });
-  const bool preselected =
-    controls.get_preselect_families() &&
-    (rotated || tools_stl::is_member(BicopFamily::frank, families));
   double tau = 0.0;
-  if (rotated || preselected) {
+  if (needs_tau) {
     tau = wdm::wdm(data.leftCols(2), "tau", controls.get_weights())(0, 1);
   } else {
     // wdm() checks the weights, the independence copula does not
@@ -67,7 +63,7 @@ create_candidate_bicops(const Eigen::MatrixXd& data,
   }
 
   // remove combinations based on symmetry characteristics
-  if (preselected) {
+  if (needs_tau && controls.get_preselect_families()) {
     preselect_candidates(
       new_bicops, data.leftCols(2), tau, controls.get_weights());
   }
