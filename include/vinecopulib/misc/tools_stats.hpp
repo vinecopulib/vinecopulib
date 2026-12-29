@@ -160,12 +160,12 @@ class BoxCovering
 {
 public:
   explicit BoxCovering(const Eigen::MatrixXd& u, uint16_t K = 40);
-  std::vector<size_t> get_box_indices(const Eigen::Vector2d& lower,
-                                      const Eigen::Vector2d& upper) const;
-  void get_box_indices(const Eigen::Vector2d& lower,
-                       const Eigen::Vector2d& upper,
+  std::vector<size_t> get_box_indices(const Eigen::VectorXd& lower,
+                                      const Eigen::VectorXd& upper) const;
+  void get_box_indices(const Eigen::VectorXd& lower,
+                       const Eigen::VectorXd& upper,
                        std::vector<size_t>& indices) const;
-  void swap_sample(size_t i, const Eigen::Vector2d& new_sample);
+  void swap_sample(size_t i, const Eigen::VectorXd& new_sample);
 
 private:
   size_t cell(double x) const;

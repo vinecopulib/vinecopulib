@@ -6,9 +6,6 @@
   and `SmoothingWorkspace` are removed without a replacement.
   `tools_stats::pairwise_mcor()` still gives the maximal correlation (#816)
 
-* `tools_stats::BoxCovering` takes bounds and samples as `Eigen::Vector2d`
-  (#816)
-
 ### BEHAVIOR CHANGES
 
 * Selecting the truncation level (`select_trunc_lvl`) keeps the trees up to the

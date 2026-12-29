@@ -306,8 +306,8 @@ BoxCovering::cell_end(double x) const
 // @param lower Lower bounds of the box.
 // @param upper Upper bounds of the box.
 inline std::vector<size_t>
-BoxCovering::get_box_indices(const Eigen::Vector2d& lower,
-                             const Eigen::Vector2d& upper) const
+BoxCovering::get_box_indices(const Eigen::VectorXd& lower,
+                             const Eigen::VectorXd& upper) const
 {
   std::vector<size_t> indices;
   get_box_indices(lower, upper, indices);
@@ -317,8 +317,8 @@ BoxCovering::get_box_indices(const Eigen::Vector2d& lower,
 // Buffer-reusing variant: clears `indices` and fills it (the capacity
 // persists across calls, avoiding an allocation per call).
 inline void
-BoxCovering::get_box_indices(const Eigen::Vector2d& lower,
-                             const Eigen::Vector2d& upper,
+BoxCovering::get_box_indices(const Eigen::VectorXd& lower,
+                             const Eigen::VectorXd& upper,
                              std::vector<size_t>& indices) const
 {
   indices.clear();
@@ -348,7 +348,7 @@ BoxCovering::get_box_indices(const Eigen::Vector2d& lower,
 // Swap a sample in the box covering.
 // @param i Index of the sample to swap.
 inline void
-BoxCovering::swap_sample(size_t i, const Eigen::Vector2d& new_sample)
+BoxCovering::swap_sample(size_t i, const Eigen::VectorXd& new_sample)
 {
   std::vector<size_t>& box = boxes_[cell(u_(i, 0)) * K_ + cell(u_(i, 1))];
   *std::find(box.begin(), box.end(), i) = box.back();
