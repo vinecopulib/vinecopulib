@@ -2,6 +2,13 @@
 
 ### BEHAVIOR CHANGES
 
+* `FitControlsBicop::set_weights()` rejects infinite and negative weights and
+  weights that are all zero, and an observation with a missing weight is
+  discarded. A single missing or infinite weight used to discard the whole
+  sample: `Bicop::select()` returned independence and `tll` fits crashed.
+  Fitting a family to data without a complete observation is an error, and so
+  are `Bicop::bic()` and `mbic()` of such data (#824)
+
 * Selecting the truncation level (`select_trunc_lvl`) keeps the trees up to the
   level of smallest mBICv, as `Vinecop::get_mbicv()` reports it, among the trees
   fitted. Each tree is weighed against the independence copulas it replaces and
@@ -26,6 +33,19 @@
   `get_loglik()`, `get_aic()`, `get_bic()` and `get_mbicv()` describe the
   truncated model instead of combining its penalty with the log-likelihood of
   the untruncated one (#809)
+
+* Family preselection in `Bicop::select()` counts an observation at 0.5 in the
+  tails it adjoins, where it used to count in none, or in one because of a
+  rounding error. This changes selections for discrete variables with a level
+  that ends at 0.5, and for a few small samples of odd size (#824)
+
+* The tree criterion `"joe"` is no longer zero for data that contain 0 or 1,
+  such as those of any discrete variable whose top level is 1, and is finite
+  under perfect dependence (#824)
+
+* `Vinecop::select()` no longer fails with the default `tree_algorithm` when a
+  tree criterion exceeds one, as `"joe"` does for strongly dependent pairs
+  (#824)
 
 * The derivatives of the Clayton, Gumbel, Frank, Joe, Tawn, BB1, BB6, BB7 and
   BB8 densities, h-functions and log densities (`Bicop::pdf_deriv()` to
