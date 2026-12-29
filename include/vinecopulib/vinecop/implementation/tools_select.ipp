@@ -889,8 +889,11 @@ VinecopSelector::get_mbicv_of_tree(size_t t, double loglik)
   double log_prior = non_indeps * (std::log(psi0) - std::log(1.0 - psi0));
   double n_eff = static_cast<double>(n_);
   if (controls_.get_weights().size() > 0) {
-    n_eff = std::pow(controls_.get_weights().sum(), 2);
-    n_eff /= controls_.get_weights().array().pow(2).sum();
+    // an observation with a missing weight is discarded
+    Eigen::ArrayXd w = controls_.get_weights();
+    w = w.isNaN().select(0.0, w);
+    n_eff = std::pow(w.sum(), 2);
+    n_eff /= w.pow(2).sum();
   }
 
   return -2 * loglik + std::log(n_eff) * npars - 2 * log_prior;

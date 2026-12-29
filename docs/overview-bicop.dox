@@ -105,7 +105,9 @@ understanding the second argument of `select()`, an object of the class
   `tll` (default `30`).
 - `std::string selection_criterion` — `"loglik"`, `"aic"` (default), `"bic"` or
   `"mbic"`.
-- `Eigen::VectorXd weights` — optional observation weights.
+- `Eigen::VectorXd weights` — optional observation weights, finite and
+  nonnegative with a positive sum; an observation whose weight is NaN is
+  discarded.
 - `double psi0` — the prior probability of non-independence used by `"mbic"`
   (default `0.9`).
 - `bool preselect_families` — a heuristic preselection (default `true`) based on

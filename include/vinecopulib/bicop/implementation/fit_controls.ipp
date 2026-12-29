@@ -8,6 +8,7 @@
 #include <thread>
 #include <utility>
 #include <vinecopulib/misc/tools_stl.hpp>
+#include <wdm/eigen.hpp>
 
 //! Tools for bivariate and vine copula modeling
 namespace vinecopulib {
@@ -26,7 +27,9 @@ namespace vinecopulib {
 //!     interpolation in nonparametric models (default: 30).
 //! @param selection_criterion The selection criterion (`"loglik"`, `"aic"`,
 //!     `"bic"`, `"mbic"`, or `"mbicv"`) for the pair copula families.
-//! @param weights A vector of weights for the observations.
+//! @param weights A vector of weights for the observations, finite and
+//!     nonnegative with a positive sum. An observation whose weight is missing
+//!     (NaN) is discarded.
 //! @param psi0 Only for `selection_criterion = "mbic"`, the prior probability
 //!     of non-independence.
 //! @param preselect_families Whether to exclude families before fitting
@@ -312,11 +315,18 @@ FitControlsBicop::set_selection_criterion(std::string selection_criterion)
 }
 
 //! @brief Sets the observation weights.
+//! @param weights A vector of weights for the observations, finite and
+//!     nonnegative with a positive sum. An observation whose weight is missing
+//!     (NaN) is discarded.
 inline void
 FitControlsBicop::set_weights(const Eigen::VectorXd& weights)
 {
-  // store standardized weights (should sum up to number of observations)
-  weights_ = weights / weights.sum() * weights.size();
+  const Eigen::VectorXd observed = weights.array().isNaN().select(0.0, weights);
+  wdm::utils::validate_weights(wdm::utils::convert_vec(observed));
+  // store standardized weights (should sum up to number of observations); the
+  // missing ones stay, to be discarded along with their observations
+  const Eigen::Index n = weights.size() - weights.array().isNaN().count();
+  weights_ = weights / observed.sum() * n;
 }
 
 //! @brief Sets whether to preselect the families.

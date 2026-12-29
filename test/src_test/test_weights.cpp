@@ -5,6 +5,8 @@
 // vinecopulib or https://vinecopulib.github.io/vinecopulib/.
 
 #include "gtest/gtest.h"
+#include <cmath>
+#include <limits>
 #include <vinecopulib.hpp>
 
 namespace test_weights {
@@ -22,14 +24,124 @@ TEST(test_weights, catches_incompatible_sizes)
     Vinecop(u, RVineStructure(), {}, FitControlsVinecop(controls)));
 }
 
-TEST(test_weights, allows_nans)
+TEST(test_weights, a_missing_weight_discards_its_observation)
 {
-  auto u = tools_stats::simulate_uniform(20, 2, false, { 1 });
-  auto w = tools_stats::simulate_uniform(20, 1, false, { 2 });
-  w(1) = std::numeric_limits<double>::quiet_NaN();
-  FitControlsBicop controls;
+  // what is left has to be the fit without the observation, for every family
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  Bicop cop(BicopFamily::gaussian, 0, Eigen::VectorXd::Constant(1, 0.5));
+  const Eigen::MatrixXd u = cop.simulate(50, false, { 1 });
+  Eigen::VectorXd w = Eigen::VectorXd::LinSpaced(50, 0.5, 1.5);
+  w(49) = nan;
+  const Eigen::MatrixXd u_left = u.topRows(49);
+  FitControlsBicop controls, controls_left;
   controls.set_weights(w);
-  EXPECT_NO_THROW(Bicop(u, controls));
+  controls_left.set_weights(w.head(49));
+  EXPECT_TRUE(std::isnan(controls.get_weights()(49)));
+  EXPECT_TRUE(controls.get_weights().head(49).isApprox(
+    controls_left.get_weights(), 1e-14));
+
+  for (auto family : bicop_families::all) {
+    Bicop fit(family), fit_left(family);
+    fit.fit(u, controls);
+    fit_left.fit(u_left, controls_left);
+    EXPECT_TRUE(fit.get_parameters().isApprox(fit_left.get_parameters(), 1e-5))
+      << get_family_name(family);
+    EXPECT_NEAR(fit.get_loglik(), fit_left.get_loglik(), 1e-8);
+    EXPECT_EQ(fit.get_nobs(), static_cast<size_t>(49));
+  }
+  const Bicop fit(u, controls), fit_left(u_left, controls_left);
+  EXPECT_EQ(fit.get_family(), fit_left.get_family());
+  EXPECT_NEAR(fit.get_loglik(), fit_left.get_loglik(), 1e-8);
+}
+
+TEST(test_weights, a_missing_weight_discards_its_observation_in_a_vine)
+{
+  const auto pcs = std::vector<std::vector<Bicop>>{
+    std::vector<Bicop>(
+      3, Bicop(BicopFamily::clayton, 0, Eigen::VectorXd::Constant(1, 2))),
+    std::vector<Bicop>(2),
+    std::vector<Bicop>(1)
+  };
+  const Vinecop vine(DVineStructure({ 1, 2, 3, 4 }), pcs);
+  const Eigen::MatrixXd u = vine.simulate(100, false, 1, { 1 });
+  Eigen::VectorXd w = Eigen::VectorXd::LinSpaced(100, 0.5, 1.5);
+  w(99) = std::numeric_limits<double>::quiet_NaN();
+
+  auto fit = [&](const Eigen::MatrixXd& data,
+                 const Eigen::VectorXd& weights,
+                 bool sparse) {
+    FitControlsVinecop controls(bicop_families::itau, "itau");
+    controls.set_weights(weights);
+    controls.set_select_trunc_lvl(sparse);
+    controls.set_select_threshold(sparse);
+    return Vinecop(data, RVineStructure(), {}, controls);
+  };
+  for (bool sparse : { false, true }) {
+    const auto all = fit(u, w, sparse);
+    const auto left = fit(u.topRows(99), w.head(99), sparse);
+    EXPECT_EQ(all.get_trunc_lvl(), left.get_trunc_lvl());
+    EXPECT_GT(all.get_trunc_lvl(), static_cast<size_t>(0));
+    EXPECT_EQ(all.get_all_families(), left.get_all_families());
+    EXPECT_NEAR(all.get_loglik(), left.get_loglik(), 1e-10);
+  }
+}
+
+TEST(test_weights, rejects_unusable_weights)
+{
+  const double inf = std::numeric_limits<double>::infinity();
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const Eigen::VectorXd ones = Eigen::VectorXd::Ones(20);
+  Eigen::VectorXd infinite = ones, negative = ones;
+  infinite(3) = inf;
+  negative(3) = -1.0;
+  FitControlsBicop controls;
+  FitControlsVinecop controls_vine;
+  for (const Eigen::VectorXd& w : { infinite,
+                                    negative,
+                                    Eigen::VectorXd(0 * ones),
+                                    Eigen::VectorXd(nan * ones),
+                                    Eigen::VectorXd(1e308 * ones) }) {
+    EXPECT_THROW(controls.set_weights(w), std::runtime_error);
+    EXPECT_THROW(controls_vine.set_weights(w), std::runtime_error);
+  }
+  EXPECT_NO_THROW(controls.set_weights(Eigen::VectorXd()));
+  EXPECT_EQ(controls.get_weights().size(), 0);
+}
+
+TEST(test_weights, fits_need_a_complete_observation)
+{
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const Eigen::MatrixXd u = tools_stats::simulate_uniform(20, 2, false, { 1 });
+  Eigen::MatrixXd incomplete = u;
+  incomplete.col(0).head(10).setConstant(nan);
+  incomplete.col(1).tail(10).setConstant(nan);
+  // the only observations with a positive weight are incomplete
+  Eigen::MatrixXd half = u;
+  half.col(0).head(10).setConstant(nan);
+  Eigen::VectorXd w = Eigen::VectorXd::Zero(20);
+  w.head(10).setOnes();
+  FitControlsBicop weighted;
+  weighted.set_weights(w);
+
+  for (auto family : bicop_families::all) {
+    Bicop cop(family);
+    if (family == BicopFamily::indep) {
+      EXPECT_NO_THROW(cop.fit(incomplete));
+      continue;
+    }
+    EXPECT_THROW(cop.fit(incomplete), std::runtime_error)
+      << get_family_name(family);
+    EXPECT_THROW(cop.fit(half, weighted), std::runtime_error)
+      << get_family_name(family);
+  }
+  // as with any sample too small to select from
+  EXPECT_EQ(Bicop(incomplete).get_family(), BicopFamily::indep);
+
+  Bicop cop(BicopFamily::gaussian);
+  cop.fit(u);
+  EXPECT_EQ(cop.loglik(incomplete), 0.0);
+  EXPECT_THROW(cop.bic(incomplete), std::runtime_error);
+  EXPECT_THROW(cop.mbic(incomplete), std::runtime_error);
 }
 
 TEST(test_weights, works_in_bicop_select)

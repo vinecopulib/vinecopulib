@@ -1639,6 +1639,7 @@ Bicop::bic(const Eigen::MatrixXd& u) const
   double n = static_cast<double>(nobs_);
   if (u.rows() > 0) {
     tools_eigen::remove_nans(u_no_nan);
+    check_any_observation(u_no_nan);
     n = static_cast<double>(u_no_nan.rows());
   }
   return -2 * loglik(u_no_nan) + get_npars() * log(n);
@@ -1674,6 +1675,7 @@ Bicop::mbic(const Eigen::MatrixXd& u, const double psi0) const
   double n = static_cast<double>(nobs_);
   if (u.rows() > 0) {
     tools_eigen::remove_nans(u_no_nan);
+    check_any_observation(u_no_nan);
     n = static_cast<double>(u_no_nan.rows());
   }
   return -2 * this->loglik(u_no_nan) + std::log(n) * npars - 2 * log_prior;
@@ -2141,6 +2143,9 @@ Bicop::fit(const Eigen::MatrixXd& u, const FitControlsBicop& controls)
   Eigen::MatrixXd u_no_nan = u;
   check_weights_size(w, u);
   tools_eigen::remove_nans(u_no_nan, w);
+  if (get_family() != BicopFamily::indep) {
+    check_any_observation(u_no_nan);
+  }
 
   bicop_->fit(prep_for_abstract(u_no_nan),
               method,
@@ -2391,6 +2396,16 @@ Bicop::check_weights_size(const Eigen::VectorXd& weights,
 {
   if ((weights.size() > 0) && (weights.size() != data.rows())) {
     throw std::runtime_error("sizes of weights and data don't match.");
+  }
+}
+
+//! @brief Checks whether discarding observations has left any.
+inline void
+Bicop::check_any_observation(const Eigen::MatrixXd& u) const
+{
+  if (u.rows() == 0) {
+    throw std::runtime_error("the data have no complete observation, or none "
+                             "with a positive weight.");
   }
 }
 

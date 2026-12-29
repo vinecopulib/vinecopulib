@@ -418,6 +418,8 @@ private:
   void check_weights_size(const Eigen::VectorXd& weights,
                           const Eigen::MatrixXd& data) const;
 
+  void check_any_observation(const Eigen::MatrixXd& u) const;
+
   void check_fitted() const;
 
   unsigned short get_n_discrete() const;
