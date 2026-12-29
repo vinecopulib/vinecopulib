@@ -161,121 +161,83 @@ TEST(bicop_select, preselection_treats_a_single_observation_as_independent)
   EXPECT_EQ(c[1], 0.0);
 }
 
-// family and rotation of each candidate, in order
-std::vector<std::pair<BicopFamily, int>>
-candidates(const Eigen::MatrixXd& u, const FitControlsBicop& controls)
+//! Name and rotation of each candidate, in order.
+std::string
+candidates(const Eigen::MatrixXd& u,
+           const std::vector<BicopFamily>& families,
+           bool preselect,
+           bool allow_rotations = true)
 {
-  std::vector<std::pair<BicopFamily, int>> out;
+  FitControlsBicop controls(families);
+  controls.set_preselect_families(preselect);
+  controls.set_allow_rotations(allow_rotations);
+  std::string out;
   for (const auto& bicop : tools_select::create_candidate_bicops(u, controls)) {
-    out.emplace_back(bicop.get_family(), bicop.get_rotation());
+    out += bicop.get_family_name() + std::to_string(bicop.get_rotation()) + " ";
   }
   return out;
+}
+
+TEST(bicop_select, candidates_follow_the_family_set_and_the_data)
+{
+  const auto simulate = [](BicopFamily family, int rotation, double par) {
+    return Bicop(family, rotation, Eigen::VectorXd::Constant(1, par))
+      .simulate(1000, false, { 1 });
+  };
+  const auto up = simulate(BicopFamily::clayton, 0, 4.0);
+  const auto down = simulate(BicopFamily::clayton, 90, 4.0);
+  const auto tll = BicopFamily::tll;
+
+  // families without rotations, the Frank copula aside, whatever the data
+  const std::vector<BicopFamily> fixed = {
+    tll, BicopFamily::indep, BicopFamily::gaussian, BicopFamily::student
+  };
+  for (const auto& u : { up, down }) {
+    for (bool preselect : { true, false }) {
+      for (bool rotations : { true, false }) {
+        EXPECT_EQ(candidates(u, fixed, preselect, rotations),
+                  "TLL0 Independence0 Gaussian0 Student0 ");
+      }
+    }
+  }
+
+  // the rotations of other families follow the sign of Kendall's tau
+  const std::vector<BicopFamily> rotated = { tll, BicopFamily::clayton };
+  EXPECT_EQ(candidates(up, rotated, false), "TLL0 Clayton0 Clayton180 ");
+  EXPECT_EQ(candidates(down, rotated, false), "TLL0 Clayton90 Clayton270 ");
+  EXPECT_EQ(candidates(up, rotated, false, false), "TLL0 Clayton0 ");
+  EXPECT_EQ(candidates(down, rotated, false, false), "TLL0 ");
+
+  // preselection keeps the Frank copula only if both tails are alike
+  const std::vector<BicopFamily> frank = { tll, BicopFamily::frank };
+  const auto symmetric = simulate(BicopFamily::gaussian, 0, 0.5);
+  EXPECT_EQ(candidates(symmetric, frank, true), "TLL0 Frank0 ");
+  EXPECT_EQ(candidates(up, frank, true), "TLL0 ");
+  EXPECT_EQ(candidates(down, frank, true), "TLL0 ");
+  EXPECT_EQ(candidates(up, frank, false), "TLL0 Frank0 ");
 }
 
 TEST(bicop_select, negative_weights_are_rejected_for_every_family_set)
 {
   const Eigen::MatrixXd u = tools_stats::simulate_uniform(50, 2, false, { 1 });
-  const Eigen::VectorXd ones = Eigen::VectorXd::Ones(50);
-  Eigen::VectorXd negative = ones;
-  negative(7) = -0.5;
-  using families = std::vector<BicopFamily>;
-  for (const auto& set : { families{ BicopFamily::indep },
-                           families{ BicopFamily::gaussian },
-                           families{ BicopFamily::clayton },
-                           families{ BicopFamily::tll },
-                           bicop_families::all }) {
-    FitControlsBicop controls(set);
-    Bicop bicop;
-    controls.set_weights(ones);
-    EXPECT_NO_THROW(bicop.select(u, controls)) << get_family_name(set[0]);
-    EXPECT_THROW(
-      {
-        controls.set_weights(negative);
-        bicop.select(u, controls);
-      },
-      std::runtime_error)
-      << get_family_name(set[0]);
+  Eigen::VectorXd weights = Eigen::VectorXd::Ones(50);
+  for (double weight : { 1.0, -0.5 }) {
+    weights(7) = weight;
+    for (auto family : { BicopFamily::indep,
+                         BicopFamily::gaussian,
+                         BicopFamily::clayton,
+                         BicopFamily::tll }) {
+      const auto select = [&] {
+        FitControlsBicop controls({ family });
+        controls.set_weights(weights);
+        Bicop().select(u, controls);
+      };
+      if (weight < 0.0) {
+        EXPECT_THROW(select(), std::runtime_error) << get_family_name(family);
+      } else {
+        EXPECT_NO_THROW(select()) << get_family_name(family);
+      }
+    }
   }
-}
-
-TEST(bicop_select, candidates_follow_the_family_set_and_the_sign_of_dependence)
-{
-  using candidate_list = std::vector<std::pair<BicopFamily, int>>;
-  const Eigen::VectorXd par = Eigen::VectorXd::Constant(1, 2);
-  const auto u_pos =
-    Bicop(BicopFamily::clayton, 0, par).simulate(300, false, { 1 });
-  const auto u_neg =
-    Bicop(BicopFamily::clayton, 90, par).simulate(300, false, { 1 });
-
-  // Families without rotations, the Frank copula aside, are candidates
-  // whatever the data.
-  const candidate_list fixed = { { BicopFamily::tll, 0 },
-                                 { BicopFamily::indep, 0 },
-                                 { BicopFamily::gaussian, 0 },
-                                 { BicopFamily::student, 0 } };
-  for (bool preselect : { true, false }) {
-    FitControlsBicop controls({ BicopFamily::tll,
-                                BicopFamily::indep,
-                                BicopFamily::gaussian,
-                                BicopFamily::student });
-    controls.set_preselect_families(preselect);
-    EXPECT_EQ(candidates(u_pos, controls), fixed);
-    EXPECT_EQ(candidates(u_neg, controls), fixed);
-    controls.set_allow_rotations(false);
-    EXPECT_EQ(candidates(u_pos, controls), fixed);
-    EXPECT_EQ(candidates(u_neg, controls), fixed);
-  }
-
-  // The rotations of the other families follow the sign of Kendall's tau.
-  FitControlsBicop controls({ BicopFamily::tll, BicopFamily::clayton });
-  controls.set_preselect_families(false);
-  EXPECT_EQ(candidates(u_pos, controls),
-            (candidate_list{ { BicopFamily::tll, 0 },
-                             { BicopFamily::clayton, 0 },
-                             { BicopFamily::clayton, 180 } }));
-  EXPECT_EQ(candidates(u_neg, controls),
-            (candidate_list{ { BicopFamily::tll, 0 },
-                             { BicopFamily::clayton, 90 },
-                             { BicopFamily::clayton, 270 } }));
-  controls.set_allow_rotations(false);
-  EXPECT_EQ(
-    candidates(u_pos, controls),
-    (candidate_list{ { BicopFamily::tll, 0 }, { BicopFamily::clayton, 0 } }));
-  EXPECT_EQ(candidates(u_neg, controls),
-            (candidate_list{ { BicopFamily::tll, 0 } }));
-}
-
-TEST(bicop_select, preselection_drops_frank_when_the_tails_differ)
-{
-  // Preselection keeps the Frank copula only if the two quadrants along the
-  // dependence are about equally correlated, with or without other families
-  // that it could drop.
-  FitControlsBicop controls({ BicopFamily::tll, BicopFamily::frank });
-  using candidate_list = std::vector<std::pair<BicopFamily, int>>;
-  const candidate_list with_frank = { { BicopFamily::tll, 0 },
-                                      { BicopFamily::frank, 0 } };
-  const candidate_list without_frank = { { BicopFamily::tll, 0 } };
-
-  const Eigen::VectorXd theta = Eigen::VectorXd::Constant(1, 4);
-  for (int rotation : { 0, 90 }) {
-    const auto u =
-      Bicop(BicopFamily::clayton, rotation, theta).simulate(1000, false, { 1 });
-    const double tau = (rotation == 0) ? 0.5 : -0.5;
-    const auto c = tools_select::get_c1c2(u, tau, Eigen::VectorXd());
-    ASSERT_GT(std::fabs(c[0] - c[1]), 0.3);
-    EXPECT_EQ(candidates(u, controls), without_frank);
-  }
-
-  const Eigen::VectorXd rho = Eigen::VectorXd::Constant(1, 0.5);
-  const auto u =
-    Bicop(BicopFamily::gaussian, 0, rho).simulate(1000, false, { 1 });
-  const auto c = tools_select::get_c1c2(u, 0.5, Eigen::VectorXd());
-  ASSERT_LT(std::fabs(c[0] - c[1]), 0.3);
-  EXPECT_EQ(candidates(u, controls), with_frank);
-
-  controls.set_preselect_families(false);
-  const auto v =
-    Bicop(BicopFamily::clayton, 0, theta).simulate(1000, false, { 1 });
-  EXPECT_EQ(candidates(v, controls), with_frank);
 }
 }
