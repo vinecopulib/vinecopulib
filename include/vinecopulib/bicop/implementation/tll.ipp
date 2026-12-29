@@ -79,10 +79,10 @@ TllBicop::select_bandwidth(const Eigen::MatrixXd& x,
     w.dot(ties_are_draws
             ? w
             : multiplicity(observations, tools_stats::default_soft_scale(), w));
-  // the curvature of a ridge of width s is proportional to s^-5; this exponent
-  // makes the bandwidth proportional to the width
+  // the squared bandwidth that minimizes the integrated squared error is
+  // proportional to the curvature to the power of -1/3
   const double curvature = tools_stats::relative_curvature(x, cor, w, noise);
-  const double scale = 1.15 * std::pow(std::max(1.0, curvature), -0.4);
+  const double scale = 1.15 * std::pow(std::max(1.0, curvature), -1.0 / 3.0);
 
   return mult * cov * scale;
 }

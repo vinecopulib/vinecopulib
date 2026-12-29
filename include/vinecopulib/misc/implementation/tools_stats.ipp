@@ -600,8 +600,7 @@ pairwise_mcor(const Eigen::MatrixXd& x, const Eigen::VectorXd& weights)
 //! @param cor Their correlation, between -1 and 1, exclusive.
 //! @param weights Weights of the observations, summing to one.
 //! @param noise What sampling adds to `|phi|^2`: the sum of the squared
-//! weights,
-//!   where observations that repeat each other count as one.
+//!   weights, where observations that repeat each other count as one.
 //! @return The ratio, zero if nothing stands out from the noise.
 inline double
 relative_curvature(const Eigen::MatrixXd& x,
