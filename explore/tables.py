@@ -1,4 +1,4 @@
-"""tables.py DATA...: the final comparison. main against #823 (A) and the new rule on the records of sim.cpp."""
+"""tables.py DATA...: the final comparison: main against #823 (A), the new rule and its neighbors, on the records of sim.cpp and four.cpp."""
 import sys
 from rules import *
 D = Data(*sys.argv[1:]); A = rule(D.cor, D.varA(5, .01), D.n); R = Power(D, *sys.argv[1:]).curvature(); N = 'new'; F = {'#823': A, N: new(R), 'max(1, R/1.5)^-.4': new(R / 1.5, 1), '1.3 max(1, R)^-.4': new(R, 1.3), 'max(1, R)^-1/3': new(R, 1, 1 / 3), 'phi2': ridge(D), 'no scaling': np.ones(len(A))}
