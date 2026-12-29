@@ -35,7 +35,8 @@ private:
 
   static Eigen::VectorXd multiplicity(const Eigen::MatrixXd& x, double scale);
 
-  Eigen::Matrix2d select_bandwidth(const Eigen::MatrixXd& x,
+  Eigen::Matrix2d select_bandwidth(const Eigen::MatrixXd& psobs,
+                                   const Eigen::MatrixXd& x,
                                    const std::string& method,
                                    const Eigen::VectorXd& weights);
 

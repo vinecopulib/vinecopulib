@@ -10,7 +10,7 @@
 #include <limits>
 #include <memory>
 #include <numeric>
-#include <unsupported/Eigen/FFT>
+#include <vinecopulib/misc/tools_constants.hpp>
 #include <vinecopulib/misc/tools_stats_ghalton.hpp>
 #include <vinecopulib/misc/tools_stats_sobol.hpp>
 #include <vinecopulib/misc/tools_stl.hpp>
@@ -431,180 +431,196 @@ find_latent_sample(const Eigen::MatrixXd& u, double b, size_t niter)
   return latent;
 }
 
-// Utility function to compute the next power of 2.
-inline size_t
-next_power_of_two(size_t n)
+//! The ranks of a sample in (0, 1): the share of the weight below each value,
+//! plus half of the share at it. They do not depend on the order of ties.
+//!
+//! @param x The sample.
+//! @param weights Weights of the observations, summing to one.
+inline Eigen::VectorXd
+mid_ranks(const Eigen::Ref<const Eigen::VectorXd>& x,
+          const Eigen::VectorXd& weights)
 {
-  size_t power = 1;
-  while (power < n) {
-    power *= 2;
+  const auto order = tools_stl::get_order(wdm::utils::convert_vec(x));
+  const auto at = [&](size_t i) { return static_cast<Eigen::Index>(order[i]); };
+  Eigen::VectorXd ranks(x.size());
+  double below = 0.0;
+  for (size_t i = 0, end = 0; i < order.size(); i = end) {
+    double tied = weights(at(i));
+    for (end = i + 1; (end < order.size()) && (x(at(end)) == x(at(i))); ++end) {
+      tied += weights(at(end));
+    }
+    for (size_t k = i; k < end; ++k) {
+      ranks(at(k)) = below + 0.5 * tied;
+    }
+    below += tied;
   }
-  return power;
+  return ranks;
 }
 
-//! reusable state for the FFT window smoother: the plan, the window
-//! transform, and the scratch buffers only depend on (fftSize, wl), which is
-//! constant across all `win` calls of one `ace` run
-struct SmoothingWorkspace
+//! number of cosines in each of the transforms of `ace()`
+inline constexpr int ace_dim = 5;
+
+//! the functions `ace()` combines: `cos(k pi u)` for `k = 1, ..., ace_dim`, one
+//! per column, at ranks `u` in (0, 1).
+inline Eigen::Matrix<double, Eigen::Dynamic, ace_dim>
+rank_cosines(const Eigen::Ref<const Eigen::VectorXd>& ranks)
 {
-  Eigen::FFT<double> fft;
-  Eigen::VectorXd xx;
-  Eigen::VectorXcd win_fft, tmp1, tmp2;
-  size_t fft_size{ 0 };
-  size_t wl{ 0 };
+  Eigen::Array<double, Eigen::Dynamic, ace_dim> c(ranks.size(), ace_dim);
+  c.col(0) = (constant::pi * ranks.array()).cos();
+  c.col(1) = 2.0 * c.col(0).square() - 1.0;
+  for (Eigen::Index k = 2; k < ace_dim; ++k) {
+    c.col(k) = 2.0 * c.col(0) * c.col(k - 1) - c.col(k - 2);
+  }
+  return c.matrix();
+}
+
+//! The covariance matrix of the cosines of two variables.
+//!
+//! @param ranks The ranks of the variables, one per column.
+//! @param weights Weights of the observations, summing to one.
+//! @return The covariances; the first half of the rows and columns belongs to
+//!   the first variable.
+inline Eigen::Matrix<double, 2 * ace_dim, 2 * ace_dim>
+cosine_covariance(const Eigen::MatrixXd& ranks, const Eigen::VectorXd& weights)
+{
+  // the moments, along with those of a constant, over batches that fit in cache
+  const Eigen::Index batch_size = 256;
+  Eigen::Matrix<double, 2 * ace_dim + 1, 2 * ace_dim + 1> moments;
+  moments.setZero();
+  for (Eigen::Index i = 0; i < ranks.rows(); i += batch_size) {
+    const Eigen::Index m = std::min(batch_size, ranks.rows() - i);
+    Eigen::Matrix<double, Eigen::Dynamic, 2 * ace_dim + 1> z(m,
+                                                             2 * ace_dim + 1);
+    z << rank_cosines(ranks.col(0).segment(i, m)),
+      rank_cosines(ranks.col(1).segment(i, m)), Eigen::VectorXd::Ones(m);
+    moments.noalias() +=
+      z.transpose() * (weights.segment(i, m).asDiagonal() * z);
+  }
+  const Eigen::Matrix<double, 2 * ace_dim, 1> mean =
+    moments.topRightCorner<2 * ace_dim, 1>();
+  return moments.topLeftCorner<2 * ace_dim, 2 * ace_dim>() -
+         mean * mean.transpose();
+}
+
+//! The transforms of `ace()`, before centering.
+struct AceTransforms
+{
+  //! the coefficients of the cosines, those of the first variable first
+  Eigen::Matrix<double, 2 * ace_dim, 1> coef;
+  //! the correlation of the transforms
+  double cor;
 };
 
-//! window smoother
-inline Eigen::VectorXd
-win(const Eigen::VectorXd& x, size_t wl, SmoothingWorkspace& ws)
+//! Computes the transforms of `ace()`.
+//!
+//! The alternating conditional expectations are ridge regressions of the
+//! transform of one variable on the cosines of the other one. Alternating them
+//! converges to the pair of transforms with the largest covariance, subject to
+//! a bound on their variances plus penalties: the leading eigenvector below.
+//!
+//! The penalties are those of a smoothing spline, the integral of the squared
+//! second derivative, which grows with `k^4`. If the ranks are uniform, a
+//! regression shrinks the coefficient of `cos(k pi u)` by `1 / (1 + 0.3 k^4)`.
+//! These factors add up to one: a transform is as flexible as a straight line.
+//!
+//! @param ranks The ranks of two variables, as `mid_ranks()` gives them.
+//! @param weights Weights of the observations, summing to one.
+//! @return The transforms, with variance one, and their correlation; zeros if a
+//!   transform is constant.
+inline AceTransforms
+ace_transforms(Eigen::MatrixXd ranks, const Eigen::VectorXd& weights)
 {
-  size_t n = x.size();
-  // pad length to powers of 2 to force FFT to use its fastest algorithm
-  size_t fftSize = next_power_of_two(n + 2 * wl);
-
-  if ((ws.fft_size != fftSize) || (ws.wl != wl)) {
-    // the conjugated window transform is constant; compute it once
-    Eigen::VectorXd yy = Eigen::VectorXd::Zero(fftSize);
-    yy.head(2 * wl + 1) = Eigen::VectorXd::Ones(2 * wl + 1);
-    Eigen::VectorXcd tmp = ws.fft.fwd(yy);
-    ws.win_fft = tmp.conjugate();
-    ws.xx = Eigen::VectorXd::Zero(fftSize);
-    ws.fft_size = fftSize;
-    ws.wl = wl;
+  // a pair and its flip run the same arithmetic
+  if (swaps_pair(ranks)) {
+    ranks.col(0).swap(ranks.col(1));
+    AceTransforms res = ace_transforms(std::move(ranks), weights);
+    res.coef.head<ace_dim>().swap(res.coef.tail<ace_dim>());
+    return res;
   }
 
-  ws.xx.setZero();
-  ws.xx.segment(2 * wl, n) = x;
-  ws.fft.fwd(ws.tmp1, ws.xx);
-  ws.tmp1 = ws.tmp1.cwiseProduct(ws.win_fft);
-  ws.fft.inv(ws.tmp2, ws.tmp1);
-
-  Eigen::VectorXd result = ws.tmp2.real().segment(wl, n);
-  result /= 2.0 * static_cast<double>(wl) + 1.0;
-  result.head(wl).setConstant(result(wl));
-  result.tail(wl).setConstant(result(n - wl - 1));
-
-  return result;
+  using Matrix = Eigen::Matrix<double, 2 * ace_dim, 2 * ace_dim>;
+  const Matrix cov = cosine_covariance(ranks, weights);
+  Matrix within = cov;
+  within.topRightCorner<ace_dim, ace_dim>().setZero();
+  within.bottomLeftCorner<ace_dim, ace_dim>().setZero();
+  const Matrix between = cov - within;
+  Matrix penalty = Matrix::Zero();
+  for (int k = 0; k < 2 * ace_dim; ++k) {
+    penalty(k, k) = 0.15 * std::pow(k % ace_dim + 1, 4);
+  }
+  Eigen::GeneralizedSelfAdjointEigenSolver<Matrix> solver(between,
+                                                          within + penalty);
+  const auto& values = solver.eigenvalues();
+  if (values(2 * ace_dim - 1) - values(2 * ace_dim - 2) < 1e-8) {
+    // a sample that looks the same after a quarter turn has two leading
+    // eigenvectors; a larger penalty for one variable picks the one with the
+    // larger correlation, whatever the rounding
+    penalty.topLeftCorner<ace_dim, ace_dim>() *= 1.0 + 1e-8;
+    solver.compute(between, within + penalty);
+  }
+  AceTransforms res{ solver.eigenvectors().rightCols<1>(), 0.0 };
+  for (int j : { 0, ace_dim }) {
+    auto part = res.coef.segment<ace_dim>(j);
+    const double variance = part.dot(cov.block<ace_dim, ace_dim>(j, j) * part);
+    // the moments of a constant cancel up to rounding
+    if (!(variance > 1e-14)) {
+      res.coef.setZero();
+      return res;
+    }
+    part /= std::sqrt(variance);
+  }
+  // half the quadratic form, as it counts the covariance twice
+  res.cor = 0.5 * res.coef.dot(between * res.coef);
+  res.cor = std::min(std::max(res.cor, 0.0), 1.0);
+  return res;
 }
 
-//! helper routine for ace (In R, this would be win(x[ind], wl)[ranks])
+//! weights of `n` observations that sum to one, equal ones if none are given
 inline Eigen::VectorXd
-cef(const Eigen::VectorXd& x,
-    const Eigen::Matrix<size_t, Eigen::Dynamic, 1>& ind,
-    const Eigen::Matrix<size_t, Eigen::Dynamic, 1>& ranks,
-    size_t wl,
-    SmoothingWorkspace& ws)
+normalize_weights(Eigen::Index n, const Eigen::VectorXd& weights)
 {
-  Eigen::VectorXd cey = x(ind);
-  cey = win(cey, wl, ws);
-  return cey(ranks);
+  if (weights.size() == 0) {
+    return Eigen::VectorXd::Constant(n, 1.0 / static_cast<double>(n));
+  }
+  if (weights.size() != n) {
+    throw std::runtime_error("weights should have a length equal to "
+                             "the number of rows in data");
+  }
+  return weights / weights.sum();
 }
 
-//! alternating conditional expectation algorithm
+//! @brief Transforms two variables to be as correlated as possible.
+//!
+//! The transforms are smooth functions of the ranks of a variable, not
+//! necessarily monotone. They depend neither on the order of the observations
+//! nor on which variable comes first. An observation with weight two counts as
+//! two observations.
+//!
+//! @literature
+//! Breiman, Leo and Friedman, Jerome H. *Estimating Optimal Transformations for
+//! Multiple Regression and Correlation*. Journal of the American Statistical
+//! Association 80(391), 580-598, 1985
+//!
+//! @param data Two columns of observations.
+//! @param weights Optional weights for the observations.
+//! @return The two transformed variables, one per column, with (weighted) mean
+//!   zero and variance one. Their correlation is not negative. Both are zero if
+//!   one of the variables is constant.
 inline Eigen::MatrixXd
-ace(const Eigen::MatrixXd& data,                        // data
-    const Eigen::VectorXd& weights = Eigen::VectorXd(), // weights
-    size_t wl = 0,                // window length for the smoother
-    size_t outer_iter_max = 100,  // max number of outer iterations
-    size_t inner_iter_max = 10,   // max number of inner iterations
-    double outer_abs_tol = 2e-15, // outer stopping criterion
-    double inner_abs_tol = 1e-4)  // inner stopping criterion
+ace(const Eigen::MatrixXd& data, const Eigen::VectorXd& weights)
 {
-  // sample size and memory allocation for the outer/inner loops
-  size_t n = data.rows();
-  Eigen::VectorXd tmp(n);
-
-  size_t nw = weights.size();
-  Eigen::VectorXd w(n);
-  if (nw == 0) {
-    w = Eigen::VectorXd::Ones(n);
-  } else {
-    if (nw != n) {
-      throw std::runtime_error("weights should have a length equal to "
-                               "the number of rows in data");
-    }
-    w = weights;
-  }
-
-  // default window size
-  double n_dbl = static_cast<double>(n);
-  if (wl == 0) {
-    wl = static_cast<size_t>(std::ceil(n_dbl / 5));
-  }
-
-  // assign order/ranks to ind/ranks
-  Eigen::Matrix<size_t, Eigen::Dynamic, 2> ind(n, 2);
-  Eigen::Matrix<size_t, Eigen::Dynamic, 2> ranks(n, 2);
-  for (size_t i = 0; i < 2; i++) {
-    std::vector<double> xvec(data.data() + n * i, data.data() + n * (i + 1));
-    auto order = tools_stl::get_order(xvec);
-    for (auto j : order) {
-      ind(j, i) = order[j];
-      ranks(order[j], i) = j;
-    }
-  }
-
-  // initialize output
-  Eigen::MatrixXd phi = ranks.cast<double>();
-  phi.array() -= (n_dbl - 1.0) / 2.0 - 1.0;
-  phi /= std::sqrt(n_dbl * (n_dbl - 1.0) / 12.0);
-  if (nw > 0) {
-    phi.col(0) = phi.col(0).cwiseProduct(w);
-    phi.col(1) = phi.col(1).cwiseProduct(w);
-  }
-
-  // initialize variables for the outer loop
-  size_t outer_iter = 1;
-  double outer_eps = 1.0;
-  double outer_abs_err = 1.0;
-  SmoothingWorkspace ws;
-
-  // outer loop (expectation of the first variable given the second)
-  while (outer_iter <= outer_iter_max && outer_abs_err > outer_abs_tol) {
-    // initialize variables for the inner loop
-    size_t inner_iter = 1;
-    double inner_eps = 1.0;
-    double inner_abs_err = 1.0;
-
-    // inner loop (expectation of the second variable given the first)
-    while (inner_iter <= inner_iter_max && inner_abs_err > inner_abs_tol) {
-      // conditional expectation
-      phi.col(1) =
-        cef(phi.col(0).cwiseProduct(w), ind.col(1), ranks.col(1), wl, ws);
-
-      // center and standardize
-      double m1 = phi.col(1).sum() / n_dbl;
-      phi.col(1).array() -= m1;
-      double s1 = std::sqrt(phi.col(1).cwiseAbs2().sum() / (n_dbl - 1));
-      phi.col(1) /= s1;
-
-      // compute error and increase step
-      inner_abs_err = inner_eps;
-      tmp = (phi.col(1) - phi.col(0));
-      inner_eps = tmp.cwiseAbs2().sum() / n_dbl;
-      inner_abs_err = std::fabs(inner_abs_err - inner_eps);
-      inner_iter = inner_iter + 1;
-    }
-
-    // conditional expectation
-    phi.col(0) =
-      cef(phi.col(1).cwiseProduct(w), ind.col(0), ranks.col(0), wl, ws);
-
-    // center and standardize
-    double m0 = phi.col(0).sum() / n_dbl;
-    phi.col(0).array() -= m0;
-    double s0 = std::sqrt(phi.col(0).cwiseAbs2().sum() / (n_dbl - 1));
-    phi.col(0) /= s0;
-
-    // compute error and increase step
-    outer_abs_err = outer_eps;
-    tmp = (phi.col(1) - phi.col(0));
-    outer_eps = tmp.cwiseAbs2().sum() / n_dbl;
-    outer_abs_err = std::fabs(outer_abs_err - outer_eps);
-    outer_iter = outer_iter + 1;
-  }
-
-  // return result
+  const Eigen::VectorXd w = normalize_weights(data.rows(), weights);
+  Eigen::MatrixXd ranks(data.rows(), 2);
+  ranks << mid_ranks(data.col(0), w), mid_ranks(data.col(1), w);
+  auto coef = ace_transforms(ranks, w).coef;
+  // the first transform increases with the ranks, as far as it is monotone
+  Eigen::Index k = 0;
+  coef.head<ace_dim>().cwiseAbs().maxCoeff(&k);
+  coef *= (coef(k) > 0.0) ? -1.0 : 1.0;
+  Eigen::MatrixXd phi(data.rows(), 2);
+  phi << rank_cosines(ranks.col(0)) * coef.head<ace_dim>(),
+    rank_cosines(ranks.col(1)) * coef.tail<ace_dim>();
+  phi.rowwise() -= (w.transpose() * phi).eval();
   return phi;
 }
 
@@ -613,17 +629,28 @@ ace(const Eigen::MatrixXd& data,                        // data
 
 //! calculates the pairwise maximum correlation coefficient.
 //!
-//! @details Symmetric in the two variables, as the measure is by definition.
+//! @details The correlation of the two variables transformed by `ace()`,
+//! between zero and one. Symmetric in the two variables, as the measure is by
+//! definition. Zero if one of them is constant.
 inline double
 pairwise_mcor(const Eigen::MatrixXd& x, const Eigen::VectorXd& weights)
 {
-  // ACE updates one variable first, so the pair is put in its own order
-  Eigen::MatrixXd v = x.leftCols(2);
-  if (swaps_pair(v)) {
-    v.col(0).swap(v.col(1));
-  }
-  Eigen::MatrixXd phi = ace(v, weights);
-  return wdm::wdm(phi, "cor", weights)(0, 1);
+  const Eigen::VectorXd w = normalize_weights(x.rows(), weights);
+  Eigen::MatrixXd ranks(x.rows(), 2);
+  ranks << mid_ranks(x.col(0), w), mid_ranks(x.col(1), w);
+  return ace_transforms(std::move(ranks), w).cor;
+}
+
+//! the `pairwise_mcor()` of `pair_soft_pseudo_obs()`, whose ranks are used as
+//! they are: it moves continuously with them.
+inline double
+pseudo_obs_mcor(const Eigen::MatrixXd& psobs, const Eigen::VectorXd& weights)
+{
+  const Eigen::VectorXd w = normalize_weights(psobs.rows(), weights);
+  // a pseudo-observation is the share of the weight up to and including the
+  // observation, times n / (n + 1)
+  const double scale = 1.0 + 1.0 / static_cast<double>(psobs.rows());
+  return ace_transforms((scale * psobs).colwise() - 0.5 * w, w).cor;
 }
 
 //! @brief calculates the pairwise symmetrized Chatterjee's xi.

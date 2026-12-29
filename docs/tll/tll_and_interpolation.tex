@@ -144,12 +144,52 @@ $\hat\rho_{\max}$ is their maximal correlation. The last factor shrinks the
 bandwidth when the dependence is far from Gaussian, that is when
 $\hat\rho_{\max}$ exceeds $|\hat\rho|$.
 
-The maximal correlation is estimated by alternating conditional expectations
-(\code{tools\_stats::ace}): starting from the standardized ranks, each variable
-is replaced in turn by the running mean of the other, over a window of
-half-width $\lceil n / 5 \rceil$ in its rank order, and standardized;
-$\hat\rho_{\max}$ is the correlation of the two transformed variables
-(\code{pairwise\_mcor}).
+The maximal correlation is the correlation of the transforms $\varphi_1(U_1)$
+and $\varphi_2(U_2)$ that alternating conditional expectations lead to
+(\code{tools\_stats::ace}, \code{pairwise\_mcor}). The transforms are sums of
+cosines of the ranks,
+\[
+  \varphi_j(u) = \sum_{k=1}^5 a_{jk} \cos(k \pi u),
+\]
+up to a constant, where $U_{ij}$ is the share of the weight of the observations
+below the $i$th one in variable $j$, plus half of the share tied with it.
+Without weights and ties, $U_{ij}$ is the rank minus one half, divided by $n$.
+A fit reads $U_{ij}$ off its pseudo-observations (\code{pseudo\_obs\_mcor}); on
+a discrete edge these are soft ranks, so the bandwidth moves continuously with
+the data.
+Each conditional expectation is a ridge regression of one transform on the
+cosines of the other variable, with the penalty of a smoothing spline: with
+$C_{jl}$ the covariance matrix of the cosines of variables $j$ and $l$ and
+$\Lambda = 0.15\, \diag(1^4, \dots, 5^4)$,
+\[
+  a_1 \leftarrow (C_{11} + \Lambda)^{-1} C_{12}\, a_2, \qquad
+  a_2 \leftarrow (C_{22} + \Lambda)^{-1} C_{21}\, a_1 .
+\]
+If the ranks are uniform, $C_{jj} = I / 2$ and the regression shrinks the $k$th
+coefficient by $1 / (1 + 0.3\, k^4)$. These factors add up to one, so a
+transform has as many degrees of freedom as a straight line. Both regressions
+are self-adjoint and positive semi-definite in the inner product given by the
+weights. Alternating them is therefore a power iteration on a matrix whose
+eigenvalues are real and not negative: it converges, to the solution
+$(a_1, a_2)$ with the largest $\sigma$ of
+\[
+  \begin{pmatrix} 0 & C_{12} \\ C_{21} & 0 \end{pmatrix}
+  \begin{pmatrix} a_1 \\ a_2 \end{pmatrix}
+  = \sigma
+  \begin{pmatrix} C_{11} + \Lambda & 0 \\ 0 & C_{22} + \Lambda \end{pmatrix}
+  \begin{pmatrix} a_1 \\ a_2 \end{pmatrix},
+\]
+which is computed directly. A sample that looks the same after a quarter turn
+has two such solutions. If the two largest $\sigma$ are closer than $10^{-8}$,
+the code enlarges the penalty of one variable by a factor of $1 + 10^{-8}$,
+which settles on the solution with the larger correlation. Then
+\[
+  \hat\rho_{\max} = \frac{a_1^\top C_{12}\, a_2}
+    {\sqrt{a_1^\top C_{11}\, a_1}\, \sqrt{a_2^\top C_{22}\, a_2}} \ge 0,
+\]
+since $a_1^\top C_{12}\, a_2 = \sigma\, a_1^\top (C_{11} + \Lambda)\, a_1$. If a
+variable is constant, $\hat\rho_{\max}$ is zero and the last factor of the
+bandwidth is one, its limit as $\hat\rho_{\max} \to 0$.
 
 \section{Effective degrees of freedom and log-likelihood}
 \label{sec:edf}

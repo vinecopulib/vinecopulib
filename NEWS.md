@@ -8,6 +8,20 @@
   every fitted tree is checked, so selected levels change, and are 0 when no
   tree improves on independence (#809)
 
+* The maximal correlation (`tools_stats::pairwise_mcor()`, the tree criterion
+  `"mcor"`) is computed directly instead of by an iteration that never settled
+  for part of the weakly dependent samples and returned whatever it had reached
+  after 100 rounds. It is never negative, does not depend on the order of the
+  observations, and counts an observation with weight two as two. Values
+  change, by up to 0.02 for most copulas in large samples, and with them the
+  bandwidth of every `tll` fit: typically by less than 1%, and by more under
+  weak or non-monotone dependence. Computing it takes a tenth of the time or
+  less (#817, #NNN)
+
+* `tools_stats::ace()` has no window, tolerance or iteration arguments anymore
+  and standardizes with the weights. `cef()`, `win()`, `next_power_of_two()` and
+  `SmoothingWorkspace` are gone (#817, #NNN)
+
 ### BUG FIXES
 
 * Selecting the truncation level or the threshold (`select_trunc_lvl`,
@@ -58,6 +72,10 @@
   array. `tll` fits with a `nonparametric_mult` of about 0.05 or less can
   change: the margins of their grid scaled that value up to a density of order
   one (#819, #NNN)
+
+* The maximal correlation of a small or gridded sample is not rounding noise
+  anymore: `tools_stats::pairwise_mcor()` could scale noise up to a correlation,
+  0.57 for the independent points of a 3 x 3 grid (#817, #NNN)
 
 ### BUILD SYSTEM AND DEPENDENCIES
 
