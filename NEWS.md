@@ -2,9 +2,9 @@
 
 ### BREAKING API CHANGES
 
-* `tools_stats::ace()` no longer iterates and has lost its window, tolerance and
-  iteration arguments. The helpers `cef()`, `win()`, `next_power_of_two()` and
-  `SmoothingWorkspace` are removed without a replacement (#817, #816)
+* `tools_stats::ace()` and its helpers `cef()`, `win()`, `next_power_of_two()`
+  and `SmoothingWorkspace` are removed without a replacement.
+  `tools_stats::pairwise_mcor()` still gives the maximal correlation (#816)
 
 * `tools_stats::BoxCovering` takes bounds and samples as `Eigen::Vector2d`
   (#816)
@@ -17,17 +17,23 @@
   every fitted tree is checked, so selected levels change, and are 0 when no
   tree improves on independence (#809)
 
+* The bandwidth of `tll` fits adapts to how strongly the density is curved,
+  instead of to the correlation and the maximal correlation. Every `tll` fit
+  changes. The bandwidth is 10 to 30% wider where the data look Gaussian, and
+  shrinks as they concentrate on ridges or clusters: X, U and ring shapes, or
+  strong tail dependence. Fits are more accurate for nearly all copulas, the
+  more so the further from Gaussian and the larger the sample. The bandwidth
+  neither vanishes with the correlation nor depends on the order of the
+  observations, and a repeated observation counts like one with a larger weight
+  (#816)
+
 * The maximal correlation (`tools_stats::pairwise_mcor()`, the tree criterion
   `"mcor"`) is computed directly instead of by an iteration that never settled
-  for part of the weakly dependent samples and returned whatever it had reached
-  after 100 rounds. It is never negative, does not depend on the order of the
-  observations, and counts an observation with weight two as two. It favors
-  smooth dependence. For the usual parametric copulas values increase, by 0.01
-  to 0.05 in large samples, and every default `tll` bandwidth narrows by 0.5 to
-  3% with them. Both change more below about 100 observations and under
-  dependence with little or no trend, where the bandwidth moves by 5 to 20%, in
-  rare cases by 30%. Computing the correlation takes a tenth of the time or less
-  (#817, #816)
+  for part of the weakly dependent samples. It does not depend on the order of
+  the observations, and counts an observation with weight two as two. Values
+  increase, for the usual parametric copulas by 0.01 to 0.1 in large samples and
+  by up to 0.2 at 50 observations. It takes a tenth of the time or less (#817,
+  #816)
 
 * `tools_stats::pairwise_mcor()` treats weights and missing values like the
   other dependence measures: infinite weights and weights that are all zero are
@@ -108,11 +114,8 @@
 * `Bicop::get_npars()` of quadratic `tll` fits is accurate where observations
   lie close to a line, which changes AIC and BIC there (#818, #816)
 
-* The bandwidth of a `tll` fit no longer vanishes with the correlation of the
-  normal scores in a sample without a trend, such as a U-shaped or ring-shaped
-  one. A correlation of zero gave NaN. One below a quarter of its standard error
-  now counts as that quarter, which also changes the bandwidth for about a fifth
-  of the samples from independent variables (#816)
+* A `tll` fit to a sample with a correlation of zero on the normal scale has a
+  finite bandwidth instead of NaN (#816)
 
 * The maximal correlation of a small or gridded sample is not rounding noise
   anymore: `tools_stats::pairwise_mcor()` could scale noise up to a correlation,
