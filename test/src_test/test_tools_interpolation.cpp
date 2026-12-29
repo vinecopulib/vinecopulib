@@ -133,6 +133,18 @@ TEST(tools_interpolation, normalization_converges_where_rounding_hides_progress)
   }
 }
 
+// With almost no mass in a corner that covers more than half of each margin,
+// the Newton steps move the grid and then give up, and the passes take over.
+TEST(tools_interpolation, normalization_converges_after_failed_newton_steps)
+{
+  const auto [g, w] = grid_and_weights(30);
+  for (double concentration : { 1.0, 5.0, 40.0 }) {
+    Eigen::MatrixXd v = concentrated_surface(g, concentration);
+    v.bottomRightCorner(16, 16) *= 1e-30;
+    expect_normalized_and_equivariant(g, w, v, std::to_string(concentration));
+  }
+}
+
 // the masses over a partition of the first argument add up to the strip's
 TEST(tools_interpolation, rect_mass_telescopes_in_the_first_argument)
 {
@@ -306,6 +318,50 @@ TEST(tools_interpolation, conditional_cdf_and_quantile_agree)
         probe << (cond_var == 1 ? u_cond : p), (cond_var == 1 ? p : u_cond);
         EXPECT_NEAR(grid.inverse_integrate_1d(probe, cond_var)(0), u, 1e-9)
           << "cond_var " << cond_var << ", u_cond " << u_cond << ", u " << u;
+      }
+    }
+  }
+}
+
+// On and between the nodes of an unequally spaced grid, with a density that
+// vanishes on whole cells: the cdf is the mass over `[0, u]`, and the quantile
+// is the smallest point at which the cdf reaches the level.
+TEST(tools_interpolation, conditional_cdf_and_quantile_handle_empty_cells)
+{
+  const int m = 30;
+  const Eigen::VectorXd z = Eigen::VectorXd::LinSpaced(m, -3.25, 3.25);
+  const Eigen::VectorXd g = tools_stats::pnorm(z);
+  Eigen::MatrixXd v = concentrated_surface(g, 20.0);
+  v.topRightCorner(m / 2, m / 2).setZero();
+  v.bottomLeftCorner(m / 2, m / 2).setZero();
+  InterpolationGrid grid(g, v);
+
+  Eigen::VectorXd points(2 * m + 1);
+  points << g, 0.5 * (g.head(m - 1) + g.tail(m - 1)), 0.0, 1.0;
+  for (size_t cond_var : { 1u, 2u }) {
+    const Eigen::Index free = (cond_var == 1) ? 1 : 0;
+    for (Eigen::Index c = 0; c < points.size(); ++c) {
+      const double u_cond = points(c);
+      Eigen::MatrixXd q = Eigen::MatrixXd::Constant(points.size(), 2, u_cond);
+      q.col(free) = points;
+      const Eigen::VectorXd p = grid.integrate_1d(q, cond_var);
+      for (Eigen::Index k = 0; k < p.size(); ++k) {
+        const double mass =
+          grid.cond_interval_mass(u_cond, 0.0, points(k), cond_var);
+        EXPECT_NEAR(p(k), std::min(std::max(mass, 1e-10), 1 - 1e-10), 1e-14)
+          << "cond_var " << cond_var << ", " << u_cond << ", " << points(k);
+      }
+
+      q.col(free) = Eigen::VectorXd::LinSpaced(points.size(), 0.001, 0.999);
+      const Eigen::VectorXd level = q.col(free);
+      const Eigen::VectorXd quantile = grid.inverse_integrate_1d(q, cond_var);
+      q.col(free) = quantile;
+      const Eigen::VectorXd at = grid.integrate_1d(q, cond_var);
+      q.col(free) = quantile.array() - 1e-6;
+      const Eigen::VectorXd before = grid.integrate_1d(q, cond_var);
+      for (Eigen::Index k = 0; k < level.size(); ++k) {
+        EXPECT_NEAR(at(k), level(k), 1e-12) << u_cond << ", " << level(k);
+        EXPECT_LT(before(k), level(k)) << u_cond << ", " << level(k);
       }
     }
   }

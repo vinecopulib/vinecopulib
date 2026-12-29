@@ -411,16 +411,18 @@ Every evaluation reads the interpolant and its exact integrals.
   h_1(u_2 \mid u_1) = \frac{\int_0^{u_2} \hat c(u_1, s)\, ds}
                            {\int_0^1 \hat c(u_1, s)\, ds},
 \]
-read off the line through $u_1$, whose knots are interpolated between the two
-bracketing grid lines, and clamped to $[10^{-10}, 1 - 10^{-10}]$; $h_2$ is the
-same with the arguments' roles swapped (\code{cond\_interval\_mass}). The
-normalization makes the denominator one to rounding.
+and clamped to $[10^{-10}, 1 - 10^{-10}]$; $h_2$ is the same with the
+arguments' roles swapped (\code{integrate\_1d}). The line through $u_1$ and its
+cumulative integral at the nodes are both interpolated between the two
+bracketing grid lines, and the cell of $u_2$ adds the integral of a linear
+function. The normalization makes the denominator one to rounding.
 
 \paragraph{Their inverses.} Along the line, the cumulative integral is
 piecewise quadratic, so the quantile has a closed form in the cell that holds
-it (\code{cond\_quantile}, Appendix~\ref{app:interpolant}), with the level
-clamped like $h_1$. In a cell carrying no mass, every point is a quantile and
-the cell's left end is returned.
+it, found by bisection (\code{cond\_quantile},
+Appendix~\ref{app:interpolant}), with the level clamped like $h_1$. In a cell
+carrying no mass, every point is a quantile and the cell's left end is
+returned.
 
 \paragraph{Distribution function.} $\hat C(u_1, u_2)$ is the mass of
 $[0, u_1] \times [0, u_2]$: the line integrals $L_k(u_2) = \int_0^{u_2}
@@ -436,7 +438,7 @@ integrating the linear basis over each interval (\code{rect\_mass}). Nothing
 cancels, so its relative error does not grow as the rectangle narrows, as a
 difference of four values of $\hat C$ would. The conditional mass of an
 interval given one argument is the line's mass over the interval divided by
-its total.
+its total (\code{cond\_interval\_mass}).
 
 \section{Discrete and mixed data}
 \label{sec:discrete}

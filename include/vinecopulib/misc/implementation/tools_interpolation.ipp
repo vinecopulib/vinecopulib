@@ -46,16 +46,22 @@ inline InterpolationGrid::InterpolationGrid(const Eigen::VectorXd& grid_points,
   update_cached_integrals();
 }
 
-//! builds the bucket acceleration table for cell searches; the grid is
-//! immutable after construction, so this runs exactly once.
+//! builds the bucket acceleration table for cell searches: the cell holding
+//! the left end of each of the equally wide buckets. The grid is immutable
+//! after construction, so this runs exactly once.
 inline void
 InterpolationGrid::update_cell_lookup()
 {
   const ptrdiff_t n_buckets = 1024;
+  const ptrdiff_t last = grid_points_.size() - 2;
   cell_lookup_.resize(n_buckets);
+  ptrdiff_t cell = 0;
   for (ptrdiff_t k = 0; k < n_buckets; ++k) {
-    cell_lookup_[k] =
-      binary_search(static_cast<double>(k) / static_cast<double>(n_buckets));
+    const double x = static_cast<double>(k) / static_cast<double>(n_buckets);
+    while ((cell < last) && (grid_points_(cell + 1) <= x)) {
+      ++cell;
+    }
+    cell_lookup_[k] = cell;
   }
 }
 
@@ -89,7 +95,7 @@ InterpolationGrid::cumulative_lines(const Eigen::MatrixXd& v,
 }
 
 //! O(1) cell search: bucket lookup plus a guarded advance (exact for any
-//! ascending grid; equivalent to `binary_search`).
+//! ascending grid).
 inline ptrdiff_t
 InterpolationGrid::find_cell(double x) const
 {
@@ -188,16 +194,15 @@ InterpolationGrid::normalize_margins(int max_iter)
   const double min_mass = 1e-20; // prevent 0/0
   double previous = std::numeric_limits<double>::infinity();
   const Eigen::VectorXd& w = weights_;
-  Eigen::MatrixXd vt(m, m);
+  // the transpose is kept rather than left as an expression, so that both
+  // margins are the same product on a column-major matrix and transposing the
+  // grid swaps them bit for bit
+  Eigen::MatrixXd vt = values_.transpose();
 
   const int newton_after = 25;
   const int newton_steps = 50;
 
   for (int k = 0; k < max_iter; ++k) {
-    // the transpose is materialized rather than left as an expression, so
-    // that both margins are the same product on a column-major matrix and
-    // transposing the grid swaps them bit for bit
-    vt = values_.transpose();
     const Eigen::VectorXd r = (values_ * w).cwiseMax(min_mass);
     const Eigen::VectorXd c = (vt * w).cwiseMax(min_mass);
     const double err = std::max((r.array() - 1.0).abs().maxCoeff(),
@@ -212,6 +217,7 @@ InterpolationGrid::normalize_margins(int max_iter)
       }
       // the passes resume from wherever the steps left the grid
       previous = std::numeric_limits<double>::infinity();
+      vt = values_.transpose();
       continue;
     }
 
@@ -230,6 +236,9 @@ InterpolationGrid::normalize_margins(int max_iter)
     for (ptrdiff_t j = 0; j < m; ++j) {
       for (ptrdiff_t i = 0; i < m; ++i) {
         values_(i, j) *= sr(i) * sc(j);
+      }
+      for (ptrdiff_t i = 0; i < m; ++i) {
+        vt(i, j) *= sr(j) * sc(i);
       }
     }
   }
@@ -388,25 +397,6 @@ InterpolationGrid::newton_margins(int max_steps)
   return false;
 }
 
-inline ptrdiff_t
-InterpolationGrid::binary_search(double x)
-{
-  ptrdiff_t low = 0;
-  ptrdiff_t high = grid_points_.size() - 2; // there's one cell less than points
-  ptrdiff_t mid;
-
-  while (low < high) {
-    mid = (low + high + 1) / 2; // Use upper midpoint
-    if (grid_points_(mid) <= x) {
-      low = mid; // Move lower bound up
-    } else {
-      high = mid - 1; // Move upper bound down
-    }
-  }
-
-  return low;
-}
-
 //! @brief Bilinear interpolation in two dimensions.
 //!
 //! @param x Mx2 matrix of evaluation points.
@@ -455,6 +445,16 @@ InterpolationGrid::cond_knot(const CondLine& line, ptrdiff_t j) const
   return std::max(knot, 0.0);
 }
 
+//! the integral of the line up to node `j`
+inline double
+InterpolationGrid::cond_mass(const CondLine& line, ptrdiff_t j) const
+{
+  const ptrdiff_t i = line.cell;
+  const Eigen::MatrixXd& cum =
+    (line.cond_var == 1) ? row_cum_int_ : col_cum_int_;
+  return (cum(i, j) * line.x2x + cum(i + 1, j) * line.xx1) / line.x2x1;
+}
+
 //! the weights of the nodes at `g0` and `g1` integrating the linear basis over
 //! the cell's overlap with `[a, b]`; zero for a cell outside it. Callers take
 //! wholly covered cells themselves, where the trapezoid needs no division.
@@ -472,58 +472,34 @@ InterpolationGrid::cell_weights(double g0, double g1, double a, double b)
 //! within the bracketing cell. Where the density vanishes the cdf is flat and
 //! the inverse is not unique; the smallest quantile is returned.
 inline double
-InterpolationGrid::cond_quantile(double u_cond,
-                                 double p,
-                                 size_t cond_var,
-                                 Eigen::VectorXd& knots) const
+InterpolationGrid::cond_quantile(double u_cond, double p, size_t cond_var) const
 {
-  const ptrdiff_t m = grid_points_.size();
-
-  // the grid line is walked twice below, so interpolate it once into the
-  // caller's buffer
   const CondLine line = cond_line(u_cond, cond_var);
-  for (ptrdiff_t j = 0; j < m; ++j) {
-    knots(j) = cond_knot(line, j);
+  const ptrdiff_t last = grid_points_.size() - 1;
+  const double target = std::min(std::max(p, 1e-10), 1 - 1e-10) *
+                        std::max(cond_mass(line, last), 1e-20);
+
+  // the first cell whose right end reaches the target
+  ptrdiff_t k = 0;
+  for (ptrdiff_t hi = last - 1; k < hi;) {
+    const ptrdiff_t mid = (k + hi) / 2;
+    const bool reached = cond_mass(line, mid + 1) >= target;
+    k = reached ? k : mid + 1;
+    hi = reached ? mid : hi;
   }
 
-  // total mass (normalization of the conditional cdf)
-  const double int1 = weights_.dot(knots);
-  const double target =
-    std::min(std::max(p, 1e-10), 1 - 1e-10) * std::max(int1, 1e-20);
-
-  // locate the bracketing cell and solve the quadratic within it
-  double cum = 0.0;
-  double v_k = knots(0);
-  for (ptrdiff_t k = 0; k < m - 1; ++k) {
-    const double v_k1 = knots(k + 1);
-    const double g_k = grid_points_(k);
-    const double dg = grid_points_(k + 1) - g_k;
-    const double cell = (v_k1 + v_k) * dg / 2.0;
-    if ((cum + cell >= target) || (k == m - 2)) {
-      // target = cum + v_k s + (v_k1 - v_k) / (2 dg) s^2 with s in [0, dg];
-      // stable quadratic root (b > 0 always holds, -c >= 0 within the cell)
-      const double a = (v_k1 - v_k) / (2.0 * dg);
-      const double b = v_k;
-      const double c = cum - target;
-      const double disc = std::max(b * b - 4.0 * a * c, 0.0);
-      const double denom = b + std::sqrt(disc);
-      double s;
-      if (denom <= 0.0) {
-        // the cell carries no mass: the cdf is flat across it, so every point
-        // in it is a quantile and the left endpoint is the smallest
-        s = 0.0;
-      } else if (std::fabs(a) < 1e-300) {
-        s = -c / b;
-      } else {
-        s = 2.0 * (-c) / denom;
-      }
-      s = std::min(std::max(s, 0.0), dg);
-      return g_k + s;
-    }
-    cum += cell;
-    v_k = v_k1;
-  }
-  return 1.0; // unreachable: the last cell always catches the target
+  // target = cum + v_k s + (v_k1 - v_k) / (2 dg) s^2 with s in [0, dg];
+  // stable quadratic root (b > 0 always holds, -c >= 0 within the cell)
+  const double g_k = grid_points_(k);
+  const double dg = grid_points_(k + 1) - g_k;
+  const double v_k = cond_knot(line, k);
+  const double a = (cond_knot(line, k + 1) - v_k) / (2.0 * dg);
+  const double c = cond_mass(line, k) - target;
+  const double denom = v_k + std::sqrt(std::max(v_k * v_k - 4.0 * a * c, 0.0));
+  // a cell without mass has a flat cdf: every point in it is a quantile, and
+  // the left end is the smallest
+  const double s = (denom > 0.0) ? 2.0 * (-c) / denom : 0.0;
+  return g_k + std::min(std::max(s, 0.0), dg);
 }
 
 //! Integrate the grid along one axis
@@ -535,10 +511,18 @@ inline Eigen::VectorXd
 InterpolationGrid::integrate_1d(const tools_eigen::ConstMatRef& u,
                                 size_t cond_var)
 {
-  auto f = [this, cond_var](double u1, double u2) {
-    const double p = (cond_var == 1) ? cond_interval_mass(u1, 0.0, u2, 1)
-                                     : cond_interval_mass(u2, 0.0, u1, 2);
-    // clipped here rather than in `cond_interval_mass`, which is a mass
+  const ptrdiff_t last = grid_points_.size() - 1;
+  auto f = [this, cond_var, last](double u1, double u2) {
+    const CondLine line = cond_line((cond_var == 1) ? u1 : u2, cond_var);
+    const double upr = std::min(std::max((cond_var == 1) ? u2 : u1, 0.0), 1.0);
+    const ptrdiff_t j = find_cell(upr);
+    const double s = upr - grid_points_(j);
+    const double dg = grid_points_(j + 1) - grid_points_(j);
+    const double v_j = cond_knot(line, j);
+    const double part =
+      (v_j + (cond_knot(line, j + 1) - v_j) * s / (2.0 * dg)) * s;
+    const double p =
+      (cond_mass(line, j) + part) / std::max(cond_mass(line, last), 1e-20);
     return std::min(std::max(p, 1e-10), 1 - 1e-10);
   };
 
@@ -555,10 +539,9 @@ inline Eigen::VectorXd
 InterpolationGrid::inverse_integrate_1d(const tools_eigen::ConstMatRef& u,
                                         size_t cond_var)
 {
-  Eigen::VectorXd knots(grid_points_.size());
-  auto f = [this, cond_var, &knots](double u1, double u2) {
-    return (cond_var == 1) ? cond_quantile(u1, u2, 1, knots)
-                           : cond_quantile(u2, u1, 2, knots);
+  auto f = [this, cond_var](double u1, double u2) {
+    return (cond_var == 1) ? cond_quantile(u1, u2, 1)
+                           : cond_quantile(u2, u1, 2);
   };
 
   return tools_eigen::binaryExpr_or_nan(u, f);

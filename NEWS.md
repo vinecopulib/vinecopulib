@@ -37,6 +37,10 @@
   bandwidths away from a grid point. Fitted grids change in the last digits
   (#816)
 
+* The h-functions of `tll` and their inverses look up the integrals along the
+  grid lines instead of summing them at each evaluation. Values change in the
+  last digits (#816)
+
 ### BUG FIXES
 
 * Selecting the truncation level or the threshold (`select_trunc_lvl`,
