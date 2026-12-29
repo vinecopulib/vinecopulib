@@ -511,9 +511,12 @@ cosine_covariance(const Eigen::MatrixXd& ranks, const Eigen::VectorXd& weights)
 //! @param ranks The ranks of the variables, as `mid_ranks()` gives them.
 //! @param weights Weights of the observations, summing to one.
 inline double
-maximal_correlation(const Eigen::MatrixXd& ranks,
-                    const Eigen::VectorXd& weights)
+maximal_correlation(Eigen::MatrixXd ranks, const Eigen::VectorXd& weights)
 {
+  // a pair and its flip run the same arithmetic
+  if (swaps_pair(ranks)) {
+    ranks.col(0).swap(ranks.col(1));
+  }
   using Block = Eigen::Matrix<double, ace_dim, ace_dim>;
   const auto cov = cosine_covariance(ranks, weights);
   Block within1 = cov.topLeftCorner<ace_dim, ace_dim>();
@@ -595,12 +598,16 @@ pairwise_mcor(const Eigen::MatrixXd& x, const Eigen::VectorXd& weights)
 //!
 //! @param x Two variables with mean zero and variance one.
 //! @param cor Their correlation, between -1 and 1, exclusive.
-//! @param weights Weights of the observations; empty for equal ones.
+//! @param weights Weights of the observations, summing to one.
+//! @param noise What sampling adds to `|phi|^2`: the sum of the squared
+//! weights,
+//!   where observations that repeat each other count as one.
 //! @return The ratio, zero if nothing stands out from the noise.
 inline double
 relative_curvature(const Eigen::MatrixXd& x,
                    double cor,
-                   const Eigen::VectorXd& weights)
+                   const Eigen::VectorXd& weights,
+                   double noise)
 {
   constexpr int max_freq = 10;
   constexpr int dim = max_freq + 1;
@@ -620,7 +627,6 @@ relative_curvature(const Eigen::MatrixXd& x,
     return f;
   };
 
-  const Eigen::VectorXd w = normalize_weights(x.rows(), weights);
   const Eigen::ArrayXd sum =
     (x.col(0) + x.col(1)).array() / std::sqrt(2.0 * (1.0 + cor));
   const Eigen::ArrayXd diff =
@@ -632,14 +638,13 @@ relative_curvature(const Eigen::MatrixXd& x,
   for (Eigen::Index i = 0; i < x.rows(); i += batch_size) {
     const Eigen::Index m = std::min(batch_size, x.rows() - i);
     const Eigen::MatrixXd weighted =
-      w.segment(i, m).asDiagonal() * waves(diff.segment(i, m)).matrix();
+      weights.segment(i, m).asDiagonal() * waves(diff.segment(i, m)).matrix();
     phi.noalias() += waves(sum.segment(i, m)).matrix().transpose() * weighted;
   }
   phi = phi.cwiseAbs2().eval();
 
   // |phi|^2 over all integer frequencies, less twice its expectation under
   // noise, by the squared length of the frequency
-  const double noise = w.squaredNorm();
   std::vector<double> terms(max_freq * max_freq + 1, 0.0);
   for (int j = 0; j < dim; ++j) {
     for (int k = 0; j * j + k * k <= max_freq * max_freq; ++k) {
@@ -656,7 +661,7 @@ relative_curvature(const Eigen::MatrixXd& x,
     largest = std::max(largest, partial);
   }
   // the integral is 2 pi for a standard normal density
-  return largest / (2.0 * constant::pi * (1.0 - noise));
+  return largest / (2.0 * constant::pi);
 }
 
 //! @brief calculates the pairwise symmetrized Chatterjee's xi.

@@ -201,7 +201,8 @@ pairwise_mcor(const Eigen::MatrixXd& x,
 double
 relative_curvature(const Eigen::MatrixXd& x,
                    double cor,
-                   const Eigen::VectorXd& weights = Eigen::VectorXd());
+                   const Eigen::VectorXd& weights,
+                   double noise);
 
 double
 pairwise_cxi(const Eigen::MatrixXd& x,

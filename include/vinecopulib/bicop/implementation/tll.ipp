@@ -41,10 +41,12 @@ TllBicop::regularization()
 //! @param x The pseudo-observations on the standard normal scale.
 //! @param method Order of local polynomial approximation.
 //! @param weights Vector of weights for the observations.
+//! @param observations The observations as recorded, to find repeated ones.
 inline Eigen::Matrix2d
 TllBicop::select_bandwidth(const Eigen::MatrixXd& x,
                            const std::string& method,
-                           const Eigen::VectorXd& weights)
+                           const Eigen::VectorXd& weights,
+                           const Eigen::MatrixXd& observations)
 {
   size_t n = x.rows();
   double cor = wdm::wdm(x, "cor", weights)(0, 1);
@@ -65,9 +67,21 @@ TllBicop::select_bandwidth(const Eigen::MatrixXd& x,
     }
     mult = 1.5 * std::pow(n, -1.0 / (2.0 * degree + 1.0));
   }
+  Eigen::VectorXd w =
+    Eigen::VectorXd::Constant(n, 1.0 / static_cast<double>(n));
+  if (weights.size() > 0) {
+    w = weights / weights.sum();
+  }
+  // the sum of the squared weights of the draws: rows that repeat each other
+  // are one draw, unless both variables are discrete and ties are natural
+  const bool ties_are_draws = (var_types_[0] == "d") && (var_types_[1] == "d");
+  const double noise =
+    w.dot(ties_are_draws
+            ? w
+            : multiplicity(observations, tools_stats::default_soft_scale(), w));
   // the curvature of a ridge of width s is proportional to s^-5; this exponent
   // makes the bandwidth proportional to the width
-  const double curvature = tools_stats::relative_curvature(x, cor, weights);
+  const double curvature = tools_stats::relative_curvature(x, cor, w, noise);
   const double scale = 1.15 * std::pow(std::max(1.0, curvature), -0.4);
 
   return mult * cov * scale;
@@ -215,14 +229,16 @@ TllBicop::calculate_infl(const size_t& n,
   return kernel0 * det_irB / f0 * growth * weight / static_cast<double>(n);
 }
 
-//! The number of points close to each point, counted continuously:
-//! \f$ m_i = \sum_j e^{-\|x_i - x_j\|^2 / (2 s^2)} \f$.
+//! The weight of the points close to each point, counted continuously:
+//! \f$ m_i = \sum_j w_j e^{-\|x_i - x_j\|^2 / (2 s^2)} \f$.
 //!
 //! @param x Points, one per row.
 //! @param scale The distance \f$ s \f$.
-//! @return The counts, each at least one.
+//! @param weights Weights of the points.
 inline Eigen::VectorXd
-TllBicop::multiplicity(const Eigen::MatrixXd& x, double scale)
+TllBicop::multiplicity(const Eigen::MatrixXd& x,
+                       double scale,
+                       const Eigen::VectorXd& weights)
 {
   const Eigen::Index n = x.rows();
   std::vector<Eigen::Index> order(static_cast<size_t>(n));
@@ -236,7 +252,7 @@ TllBicop::multiplicity(const Eigen::MatrixXd& x, double scale)
     }
     return a < b;
   });
-  // the distinct points in that order, and how often each occurs
+  // the distinct points in that order, and the weight of each
   std::vector<Eigen::Index> point;
   std::vector<double> copies;
   std::vector<size_t> distinct(static_cast<size_t>(n));
@@ -246,7 +262,7 @@ TllBicop::multiplicity(const Eigen::MatrixXd& x, double scale)
       point.push_back(i);
       copies.push_back(0.0);
     }
-    copies.back() += 1.0;
+    copies.back() += weights(i);
     distinct[static_cast<size_t>(i)] = point.size() - 1;
   }
   // where the run of distinct points sharing a first coordinate ends
@@ -324,8 +340,14 @@ TllBicop::fit(const Eigen::MatrixXd& data,
     data, weights, discrete ? tools_stats::default_soft_scale() : 0.0);
   Eigen::MatrixXd z_data = tools_stats::qnorm(psobs);
 
+  // the observations as recorded, at mid ranks if discrete
+  Eigen::MatrixXd observations = data.leftCols(2);
+  if (discrete) {
+    observations = 0.5 * (observations + data.rightCols(2));
+  }
+
   // find bandwidth matrix
-  Eigen::Matrix2d B = select_bandwidth(z_data, method, weights);
+  Eigen::Matrix2d B = select_bandwidth(z_data, method, weights, observations);
   B *= mult;
 
   // find latent sample in case observations are discrete
@@ -366,11 +388,11 @@ TllBicop::fit(const Eigen::MatrixXd& data,
     // for discrete, use mid ranks to compute EDF and log-likelihood
     // (this is closer to "observations" than jittered or "upper" pseudo data);
     // an observation counts once however often it is repeated
-    psobs = 0.5 * (data.leftCols(2) + data.rightCols(2)).array();
-    npars_ =
-      infl_grid.interpolate(psobs)
-        .cwiseQuotient(multiplicity(psobs, tools_stats::default_soft_scale()))
-        .sum();
+    const Eigen::VectorXd ones = Eigen::VectorXd::Ones(data.rows());
+    npars_ = infl_grid.interpolate(observations)
+               .cwiseQuotient(multiplicity(
+                 observations, tools_stats::default_soft_scale(), ones))
+               .sum();
     npars_ = std::max(npars_, 1.0);
   } else {
     npars_ = std::max(infl_grid.interpolate(data).sum(), 1.0);

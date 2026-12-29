@@ -26,7 +26,8 @@ public:
 protected:
   Eigen::Matrix2d select_bandwidth(const Eigen::MatrixXd& x,
                                    const std::string& method,
-                                   const Eigen::VectorXd& weights);
+                                   const Eigen::VectorXd& weights,
+                                   const Eigen::MatrixXd& observations);
 
   Eigen::MatrixXd fit_local_likelihood(const Eigen::MatrixXd& x,
                                        const Eigen::MatrixXd& x_data,
@@ -39,7 +40,9 @@ private:
 
   static Eigen::VectorXd gaussian_kernel_2d(const Eigen::MatrixXd& x);
 
-  static Eigen::VectorXd multiplicity(const Eigen::MatrixXd& x, double scale);
+  static Eigen::VectorXd multiplicity(const Eigen::MatrixXd& x,
+                                      double scale,
+                                      const Eigen::VectorXd& weights);
 
   double calculate_infl(const size_t& n,
                         const double& f0,
