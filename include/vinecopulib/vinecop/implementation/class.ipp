@@ -3123,7 +3123,7 @@ Vinecop::aic(const Eigen::MatrixXd& u, const size_t num_threads) const
 //! where \f$ \mathrm{loglik} \f$ is the log-liklihood (see `Vinecop::loglik()`)
 //! and \f$ p \f$ is the (effective) number of parameters of the model.
 //! The BIC is a consistent model selection criterion
-//! for nonparametric models.
+//! for nonparametric models. An empty `u` reports the BIC of the fit.
 //!
 //! @param u An \f$ n \times d \f$ matrix of evaluation points for a
 //!   continuous model. For a model with \f$ k \f$ discrete variables, use an
@@ -3137,6 +3137,9 @@ Vinecop::aic(const Eigen::MatrixXd& u, const size_t num_threads) const
 inline double
 Vinecop::bic(const Eigen::MatrixXd& u, const size_t num_threads) const
 {
+  if (u.rows() < 1) {
+    return this->get_bic();
+  }
   return -2 * this->loglik(u, num_threads) +
          get_npars() * log(static_cast<double>(u.rows()));
 }
@@ -3153,7 +3156,7 @@ Vinecop::bic(const Eigen::MatrixXd& u, const size_t num_threads) const
 //! non-independence copula in the first tree, and \f$ q_t \f$ is the number of
 //! non-independence copulas in tree \f$ t \f$; The vBIC is a consistent model
 //! selection criterion for parametric sparse vine copula models when
-//! \f$ d = o(\sqrt{n \log n})\f$.
+//! \f$ d = o(\sqrt{n \log n})\f$. An empty `u` reports the mBICV of the fit.
 //!
 //! @param u An \f$ n \times d \f$ matrix of evaluation points for a
 //!   continuous model. For a model with \f$ k \f$ discrete variables, use an
@@ -3171,7 +3174,9 @@ Vinecop::mbicv(const Eigen::MatrixXd& u,
                const double psi0,
                const size_t num_threads) const
 {
-
+  if (u.rows() < 1) {
+    return this->get_mbicv(psi0);
+  }
   size_t n = u.rows();
   double ll = this->loglik(u, num_threads);
   return -2.0 * ll + this->calculate_mbicv_penalty(n, psi0);

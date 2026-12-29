@@ -1635,13 +1635,13 @@ Bicop::aic(const Eigen::MatrixXd& u) const
 inline double
 Bicop::bic(const Eigen::MatrixXd& u) const
 {
-  Eigen::MatrixXd u_no_nan = u;
-  double n = static_cast<double>(nobs_);
-  if (u.rows() > 0) {
-    tools_eigen::remove_nans(u_no_nan);
-    check_any_observation(u_no_nan);
-    n = static_cast<double>(u_no_nan.rows());
+  if (u.rows() < 1) {
+    return get_bic();
   }
+  Eigen::MatrixXd u_no_nan = u;
+  tools_eigen::remove_nans(u_no_nan);
+  check_any_observation(u_no_nan);
+  double n = static_cast<double>(u_no_nan.rows());
   return -2 * loglik(u_no_nan) + get_npars() * log(n);
 }
 
@@ -1667,17 +1667,17 @@ Bicop::bic(const Eigen::MatrixXd& u) const
 inline double
 Bicop::mbic(const Eigen::MatrixXd& u, const double psi0) const
 {
+  if (u.rows() < 1) {
+    return get_mbic(psi0);
+  }
   Eigen::MatrixXd u_no_nan = u;
   bool is_indep = (this->get_family() == BicopFamily::indep);
   double npars = this->get_npars();
   double log_prior = static_cast<double>(!is_indep) * std::log(psi0) +
                      static_cast<double>(is_indep) * std::log(1.0 - psi0);
-  double n = static_cast<double>(nobs_);
-  if (u.rows() > 0) {
-    tools_eigen::remove_nans(u_no_nan);
-    check_any_observation(u_no_nan);
-    n = static_cast<double>(u_no_nan.rows());
-  }
+  tools_eigen::remove_nans(u_no_nan);
+  check_any_observation(u_no_nan);
+  double n = static_cast<double>(u_no_nan.rows());
   return -2 * this->loglik(u_no_nan) + std::log(n) * npars - 2 * log_prior;
 }
 
@@ -1869,6 +1869,7 @@ inline double
 Bicop::get_bic() const
 {
   check_fitted();
+  check_nobs();
   double npars = bicop_->get_npars();
   return -2 * bicop_->get_loglik() + std::log(nobs_) * npars;
 }
@@ -1878,6 +1879,7 @@ inline double
 Bicop::get_mbic(const double psi0) const
 {
   check_fitted();
+  check_nobs();
   return -2 * bicop_->get_loglik() + compute_mbic_penalty(nobs_, psi0);
 }
 
@@ -2406,6 +2408,16 @@ Bicop::check_any_observation(const Eigen::MatrixXd& u) const
   if (u.rows() == 0) {
     throw std::runtime_error("the data have no complete observation, or none "
                              "with a positive weight.");
+  }
+}
+
+//! @brief Checks whether the model was fitted to any observation. The
+//! independence copula has a log-likelihood without that, but no sample size.
+inline void
+Bicop::check_nobs() const
+{
+  if (nobs_ == 0) {
+    throw std::runtime_error("copula has not been fitted from data");
   }
 }
 

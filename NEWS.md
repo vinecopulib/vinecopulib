@@ -47,6 +47,11 @@
   tree criterion exceeds one, as `"joe"` does for strongly dependent pairs
   (#824)
 
+* `Vinecop::bic()` and `mbicv()` without data report the criteria of the fit, as
+  `loglik()` and `aic()` do, instead of minus infinity. For an independence
+  `Bicop` that was not fitted to any observation, `bic()`, `mbic()`, `get_bic()`
+  and `get_mbic()` are an error instead of NaN (#824)
+
 * The derivatives of the Clayton, Gumbel, Frank, Joe, Tawn, BB1, BB6, BB7 and
   BB8 densities, h-functions and log densities (`Bicop::pdf_deriv()` to
   `logpdf_deriv2()`, and through them the scores and Hessians of `Vinecop`) are

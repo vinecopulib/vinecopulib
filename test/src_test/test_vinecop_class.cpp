@@ -357,6 +357,30 @@ TEST_F(VinecopTest, fit_statistics_getters_are_correct)
   EXPECT_NEAR(vc.get_mbicv(0.6), vc.mbicv(data, 0.6), 1e-10);
 }
 
+TEST(VinecopFitStatistics, without_data_are_those_of_the_fit)
+{
+  const auto u = tools_stats::to_pseudo_obs(
+    Bicop(BicopFamily::clayton, 0, Eigen::VectorXd::Constant(1, 3))
+      .simulate(100, false, { 1 }));
+  for (auto family : { BicopFamily::clayton, BicopFamily::indep }) {
+    const Vinecop fit(u, RVineStructure(), {}, FitControlsVinecop({ family }));
+    EXPECT_EQ(fit.loglik(), fit.get_loglik());
+    EXPECT_EQ(fit.aic(), fit.get_aic());
+    EXPECT_EQ(fit.bic(), fit.get_bic());
+    EXPECT_EQ(fit.mbicv(Eigen::MatrixXd(), 0.6), fit.get_mbicv(0.6));
+    EXPECT_NEAR(fit.bic(), fit.bic(u), 1e-10);
+  }
+  for (const Vinecop& unfitted :
+       { Vinecop(2),
+         Vinecop(DVineStructure({ 1, 2 }), { { Bicop(BicopFamily::clayton) } }),
+         Vinecop(DVineStructure({ 1, 2 }), { { Bicop() } }) }) {
+    EXPECT_THROW(unfitted.loglik(), std::runtime_error);
+    EXPECT_THROW(unfitted.aic(), std::runtime_error);
+    EXPECT_THROW(unfitted.bic(), std::runtime_error);
+    EXPECT_THROW(unfitted.mbicv(), std::runtime_error);
+  }
+}
+
 TEST(VinecopTruncate, gives_the_fit_statistics_of_the_truncated_model)
 {
   auto pcs = Vinecop::make_pair_copula_store(5);

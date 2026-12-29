@@ -420,6 +420,8 @@ private:
 
   void check_any_observation(const Eigen::MatrixXd& u) const;
 
+  void check_nobs() const;
+
   void check_fitted() const;
 
   unsigned short get_n_discrete() const;

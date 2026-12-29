@@ -168,6 +168,16 @@ TEST(bicop_sanity_checks, catches_not_fitted_to_data)
   EXPECT_ANY_THROW(bc.get_aic());
   EXPECT_ANY_THROW(bc.get_bic());
   EXPECT_ANY_THROW(bc.get_mbic(0.6));
+
+  // independence has the log-likelihood 0 without a fit, but no sample size
+  bc = Bicop();
+  EXPECT_EQ(bc.get_loglik(), 0.0);
+  EXPECT_THROW(bc.get_bic(), std::runtime_error);
+  EXPECT_THROW(bc.get_mbic(), std::runtime_error);
+  EXPECT_THROW(bc.bic(), std::runtime_error);
+  EXPECT_THROW(bc.mbic(), std::runtime_error);
+  bc.fit(tools_stats::simulate_uniform(20, 2, false, { 1 }));
+  EXPECT_EQ(bc.bic(), 0.0);
 }
 
 TEST(bicop_sanity_checks, select_can_handle_zeros_and_ones)
