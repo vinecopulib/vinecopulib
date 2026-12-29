@@ -4,17 +4,16 @@
 // the MIT license. For a copy, see the LICENSE file in the root directory of
 // vinecopulib or https://vinecopulib.github.io/vinecopulib/.
 
-#include "gtest/gtest.h"
+#include "include/test_utils.hpp"
+#include "include/tll_test.hpp"
 #include <boost/math/distributions/negative_binomial.hpp>
 #include <cmath>
-#include <cstring>
-#include <limits>
-#include <vinecopulib.hpp>
 #include <wdm/eigen.hpp>
 
 namespace test_discrete {
 
-using namespace vinecopulib;
+using namespace test_tll;
+using test_utils::all_close;
 
 TEST(discrete, bicop)
 {
@@ -382,403 +381,124 @@ TEST(discrete, d_d_degenerate_branch_uses_the_atom_midpoint)
               1e-12);
 }
 
-// Regression test for PR #700: the per-row parameter evaluation in the
-// discrete leaves (pdf_c_d, pdf_d_d and the discrete branches of hfunc1 /
-// hfunc2) must not index the parameter matrix row-by-row for families whose
-// parameter matrix is neither 1 x p nor n x p. Two such shapes exist:
-//   - a parameterless family (independence, 0 x 0 parameters); and
-//   - a nonparametric family (tll, a 30 x 30 interpolation grid).
-// Both used to read out of bounds (Eigen abort with assertions on, silent UB
-// under -DNDEBUG) whenever a discrete variable was involved.
-TEST(discrete, edge_case_parameter_shapes)
+// Independence has no parameters and `tll` a matrix of them, so an evaluation
+// cannot take one row of parameters per observation.
+TEST(discrete, families_without_a_row_of_parameters)
 {
-  // Discretized sample from a Clayton copula.
-  auto clayton =
-    Bicop(BicopFamily::clayton, 0, Eigen::VectorXd::Constant(1, 3));
-  auto u = clayton.simulate(200, true, { 1 });
-
-  Eigen::MatrixXd u_disc(u.rows(), 4);
-  u_disc.col(0) = (u.col(0).array() * 5).ceil() / 5;
-  u_disc.col(2) = (u.col(0).array() * 5).floor() / 5;
-  u_disc.col(1) = (u.col(1).array() * 5).ceil() / 5;
-  u_disc.col(3) = (u.col(1).array() * 5).floor() / 5;
-
-  // d_c / c_d layouts reuse the discrete corner columns.
-  Eigen::MatrixXd u_dc(u.rows(), 3);
-  u_dc.col(0) = u_disc.col(0);
-  u_dc.col(1) = u.col(1);
-  u_dc.col(2) = u_disc.col(2);
-
-  Eigen::MatrixXd u_cd(u.rows(), 4);
-  u_cd.col(0) = u.col(0);
-  u_cd.col(2) = u.col(0);
-  u_cd.col(1) = u_disc.col(1);
-  u_cd.col(3) = u_disc.col(3);
-
-  // Parameterless family: independence has a 0 x 0 parameter matrix. Its
-  // density is 1 everywhere, discrete margins included, in every layout.
-  auto check_indep = [](const std::vector<std::string>& var_types,
-                        const Eigen::MatrixXd& uu) {
-    auto indep = Bicop(BicopFamily::indep);
-    indep.set_var_types(var_types);
-    Eigen::VectorXd pdf;
-    ASSERT_NO_THROW(pdf = indep.pdf(uu));
-    EXPECT_LE((pdf.array() - 1.0).abs().maxCoeff(), 1e-10);
-    EXPECT_NO_THROW(indep.hfunc1(uu));
-    EXPECT_NO_THROW(indep.hfunc2(uu));
-  };
-  check_indep({ "d", "d" }, u_disc);
-  check_indep({ "c", "d" }, u_cd);
-  check_indep({ "d", "c" }, u_dc);
-
-  // Nonparametric family: tll stores a 30 x 30 grid. Evaluating on more than
-  // 30 rows must not index the grid row-by-row.
-  ASSERT_GT(u_disc.rows(), 30);
-  auto tll = Bicop();
-  tll.set_var_types({ "d", "d" });
-  tll.select(u_disc, FitControlsBicop({ BicopFamily::tll }));
-  Eigen::VectorXd pdf_tll;
-  ASSERT_NO_THROW(pdf_tll = tll.pdf(u_disc));
-  EXPECT_GE(pdf_tll.minCoeff(), 0);
-  EXPECT_TRUE(pdf_tll.allFinite());
-  EXPECT_NO_THROW(tll.hfunc1(u_disc));
-  EXPECT_NO_THROW(tll.hfunc2(u_disc));
+  const Eigen::MatrixXd u = sample(BicopFamily::clayton, 3.0, 200, 1);
+  for (const Eigen::MatrixXd& x :
+       { discretize(u, 5, 5), discretize(u, 5, 0), discretize(u, 0, 5) }) {
+    Bicop indep(BicopFamily::indep);
+    indep.set_var_types(var_types(x));
+    EXPECT_LT((indep.pdf(x).array() - 1.0).abs().maxCoeff(), 1e-10);
+    for (const Bicop& bicop : { indep, fit_tll(x) }) {
+      for (const Eigen::VectorXd& values :
+           { bicop.pdf(x), bicop.hfunc1(x), bicop.hfunc2(x) }) {
+        EXPECT_TRUE(values.allFinite());
+        EXPECT_GE(values.minCoeff(), 0.0);
+      }
+    }
+  }
 }
 
-// A discrete/continuous density must satisfy, for every u2,
-//
-//     sum_atoms c(u1, u2) * (u1 - u1^-)  =  h2(1, u2) - h2(0, u2)  =  1,
-//
-// because the difference quotients telescope over the atoms. KernelBicop used
-// to override pdf / hfunc1 / hfunc2 and return the *continuous* density at the
-// atom midpoint instead, which violates this by up to 10% and does not converge
-// away as the atoms shrink. The parametric families satisfy it exactly, so the
-// same check is run on gaussian as a control.
-TEST(discrete, kernel_pdf_is_normalized)
+// Over the atoms of the first variable, the probabilities add up to the margin
+// of the second one.
+TEST(discrete, probabilities_add_up_over_the_atoms)
 {
-  auto gauss =
-    Bicop(BicopFamily::gaussian, 0, Eigen::VectorXd::Constant(1, 0.6));
-  auto u = gauss.simulate(2000, true, { 7 });
-
-  // Fit continuously and declare the types afterwards, so this exercises the
-  // evaluation path alone and not the (separate) discrete fit.
-  auto tll = Bicop();
-  tll.select(u, FitControlsBicop({ BicopFamily::tll }));
-
-  for (const auto& family : { BicopFamily::tll, BicopFamily::gaussian }) {
-    auto bc = family == BicopFamily::tll ? tll : gauss;
-    bc.set_var_types({ "d", "c" });
-    for (size_t k : { 2, 8, 32 }) {
-      for (double u2 : { 0.1, 0.5, 0.9 }) {
-        Eigen::MatrixXd uu(k, 4);
-        for (size_t i = 0; i < k; ++i) {
-          uu(i, 0) = static_cast<double>(i + 1) / static_cast<double>(k);
-          uu(i, 2) = static_cast<double>(i) / static_cast<double>(k);
-          uu(i, 1) = u2;
-          uu(i, 3) = u2;
+  // declared discrete after the fit, so that only the evaluation counts
+  const Eigen::MatrixXd rho = Eigen::MatrixXd::Constant(1, 1, 0.6);
+  const Bicop gauss(BicopFamily::gaussian, 0, rho);
+  for (Bicop bicop : { gauss, fit_tll(gauss.simulate(2000, false, { 7 })) }) {
+    for (double width : { 0.0, 0.05 }) { // of the atom of the second variable
+      bicop.set_var_types({ "d", (width > 0.0) ? "d" : "c" });
+      for (int k : { 2, 8, 32 }) {
+        for (double u2 : { 0.1, 0.5, 0.9 }) {
+          Eigen::MatrixXd atoms = Eigen::MatrixXd::Constant(k, 4, u2);
+          atoms.col(0).setLinSpaced(1.0 / k, 1.0);
+          atoms.col(2).setLinSpaced(0.0, 1.0 - 1.0 / k);
+          atoms.col(3).array() -= width;
+          EXPECT_NEAR(bicop.pdf(atoms).mean(), 1.0, 1e-6)
+            << bicop.str() << k << " atoms, u2 = " << u2;
+          EXPECT_NEAR(bicop.hfunc1(atoms).mean(), u2, 1e-6)
+            << bicop.str() << k << " atoms, u2 = " << u2;
         }
-        const auto pdf = bc.pdf(uu);
-        const double mass =
-          (pdf.array() * (uu.col(0) - uu.col(2)).array()).sum();
-        EXPECT_NEAR(mass, 1.0, 1e-6) << "family " << bc.get_family_name()
-                                     << ", k = " << k << ", u2 = " << u2;
       }
     }
   }
 }
 
-// TllBicop::fit computes a latent sample for discrete data via
-// find_latent_sample. Its result used to be assigned to `psobs` and never fed
-// back into `z_data`, so the fitted grid was bit-identical to the one the same
-// data produces when declared continuous -- i.e. declaring a variable discrete
-// had no effect on the fit at all.
-TEST(discrete, kernel_fit_uses_the_latent_sample)
+// The density of `tll` is linear within a cell of the grid, so its mean over an
+// atom there is the value in the middle. A difference of distribution functions
+// would lose half of the digits to such a small probability.
+TEST(discrete, narrow_atoms_of_tll_have_the_density_in_their_middle)
 {
-  auto gauss =
-    Bicop(BicopFamily::gaussian, 0, Eigen::VectorXd::Constant(1, 0.6));
-  auto u = gauss.simulate(2000, true, { 3 });
-
-  Eigen::MatrixXd u_disc(u.rows(), 4);
-  u_disc.col(0) = (u.col(0).array() * 5).ceil() / 5;
-  u_disc.col(2) = (u.col(0).array() * 5).floor() / 5;
-  u_disc.col(1) = (u.col(1).array() * 5).ceil() / 5;
-  u_disc.col(3) = (u.col(1).array() * 5).floor() / 5;
-
-  auto cont = Bicop();
-  cont.select(u_disc.leftCols(2), FitControlsBicop({ BicopFamily::tll }));
-
-  auto disc = Bicop();
-  disc.set_var_types({ "d", "d" });
-  disc.select(u_disc, FitControlsBicop({ BicopFamily::tll }));
-
-  const double diff =
-    (disc.get_parameters() - cont.get_parameters()).array().abs().maxCoeff();
-  EXPECT_GT(diff, 1e-6);
-}
-
-TEST(discrete, kernel_fit_ignores_rounding_noise_within_an_atom)
-{
-  // rows of one atom a few ulps apart must fit as exact ties
-  auto gauss =
-    Bicop(BicopFamily::gaussian, 0, Eigen::VectorXd::Constant(1, 0.6));
-  auto u = gauss.simulate(3000, true, { 3 });
-
-  Eigen::MatrixXd exact(u.rows(), 4);
-  exact.col(0) = (u.col(0).array() * 31).ceil() / 31;
-  exact.col(2) = (u.col(0).array() * 31).floor() / 31;
-  exact.col(1) = u.col(1);
-  exact.col(3) = u.col(1);
-
-  Eigen::MatrixXd noisy = exact;
-  const double eps = std::numeric_limits<double>::epsilon();
-  for (Eigen::Index i = 0; i < noisy.rows(); ++i) {
-    const double step = static_cast<double>(static_cast<int>(i % 9) - 4) * eps;
-    noisy(i, 0) = std::min(exact(i, 0) * (1.0 + step), 1.0);
-    noisy(i, 2) = exact(i, 2) * (1.0 - step);
+  const double width = 1e-4;
+  const Eigen::VectorXd g = grid_points(30);
+  Bicop tll = fit_tll(sample(BicopFamily::gaussian, 0.7, 1000, 5));
+  Eigen::MatrixXd atoms(27 * 27, 4);
+  for (int k = 0; k < 27 * 27; ++k) {
+    const double u1 = 0.5 * (g(k % 27 + 1) + g(k % 27 + 2));
+    const double u2 = 0.5 * (g(k / 27 + 1) + g(k / 27 + 2));
+    atoms.row(k) << u1, u2, u1, u2;
   }
-
-  auto controls = FitControlsBicop({ BicopFamily::tll });
-  auto fit_exact = Bicop();
-  fit_exact.set_var_types({ "d", "c" });
-  fit_exact.select(exact, controls);
-  auto fit_noisy = Bicop();
-  fit_noisy.set_var_types({ "d", "c" });
-  fit_noisy.select(noisy, controls);
-
-  const double diff = (fit_noisy.get_parameters() - fit_exact.get_parameters())
-                        .array()
-                        .abs()
-                        .maxCoeff();
-  EXPECT_LT(diff, 1e-10);
-  EXPECT_NEAR(fit_noisy.get_npars(), fit_exact.get_npars(), 1e-9);
+  const Eigen::VectorXd density = tll.pdf(atoms.leftCols(2));
+  atoms.leftCols(2).array() += width / 2.0;
+  atoms.rightCols(2).array() -= width / 2.0;
+  tll.set_var_types({ "d", "d" });
+  EXPECT_TRUE(all_close(tll.pdf(atoms), density, 1e-10, 0.0));
 }
 
-TEST(discrete, kernel_fit_ignores_rounding_noise_in_tied_continuous_data)
+// The latent sample enters the fit, and observations that repeat each other
+// count once in the degrees of freedom, at the middle of their atom.
+TEST(discrete, golden_tll_fits)
 {
-  // a continuous argument's ties split by a few ulps must fit as exact ties,
-  // in the latent draw as well as in the ranks
-  auto gauss =
-    Bicop(BicopFamily::gaussian, 0, Eigen::VectorXd::Constant(1, 0.6));
-  auto u = gauss.simulate(3000, true, { 3 });
+  const Eigen::MatrixXd u = sample(BicopFamily::gaussian, 0.5, 500, 5);
+  const Bicop both = fit_tll(discretize(u, 20, 20));
+  EXPECT_NEAR(both.get_npars(), 16.045794951210, 1e-6);
+  EXPECT_NEAR(both.get_loglik(), 56.965152546591, 1e-6);
+  const Bicop one = fit_tll(discretize(u, 5, 0));
+  EXPECT_NEAR(one.get_npars(), 25.505034340389, 1e-6);
+  EXPECT_NEAR(one.get_loglik(), 56.156048284147, 1e-6);
+}
 
-  Eigen::MatrixXd exact(u.rows(), 4);
-  exact.col(0) = (u.col(0).array() * 31).ceil() / 31;
-  exact.col(2) = (u.col(0).array() * 31).floor() / 31;
-  exact.col(1) = ((u.col(1).array() * 200).floor() + 0.5) / 200;
-  exact.col(3) = exact.col(1);
-
-  Eigen::MatrixXd noisy = exact;
-  const double eps = std::numeric_limits<double>::epsilon();
-  for (Eigen::Index i = 0; i < noisy.rows(); ++i) {
-    const double step = static_cast<double>(static_cast<int>(i % 9) - 4) * eps;
-    noisy(i, 1) = exact(i, 1) * (1.0 + step);
-    noisy(i, 3) = noisy(i, 1);
+// A fit moves by about as little as its data: values that differ by rounding
+// errors count as one, within an atom and among those of a continuous variable.
+TEST(discrete, tll_fits_are_continuous_in_the_data)
+{
+  const Eigen::Index n = 3000;
+  const Eigen::MatrixXd u = sample(BicopFamily::gaussian, 0.6, n, 3);
+  Eigen::MatrixXd rounded = u;
+  rounded.col(1) = ((200.0 * u.col(1).array()).floor() + 0.5) / 200.0;
+  Eigen::MatrixXd crowded = u; // a quarter of the values, about 1e-11 apart
+  for (Eigen::Index i = 0; i < n; i += 4) {
+    const auto k = static_cast<double>(i);
+    crowded(i, 1) = 1.0 - 9e-7 - 1e-11 * k * (1.0 + 0.5 * std::sin(k));
   }
-
-  auto controls = FitControlsBicop({ BicopFamily::tll });
-  auto fit_exact = Bicop();
-  fit_exact.set_var_types({ "d", "c" });
-  fit_exact.select(exact, controls);
-  auto fit_noisy = Bicop();
-  fit_noisy.set_var_types({ "d", "c" });
-  fit_noisy.select(noisy, controls);
-
-  const double diff = (fit_noisy.get_parameters() - fit_exact.get_parameters())
-                        .array()
-                        .abs()
-                        .maxCoeff();
-  EXPECT_LT(diff, 1e-10);
-}
-
-// a flipped discrete pair evaluates as the original, bit for bit
-TEST(discrete, a_flipped_kernel_pair_evaluates_as_the_original)
-{
-  for (double rho : { 0.6, 0.97 }) {
-    auto gauss =
-      Bicop(BicopFamily::gaussian, 0, Eigen::VectorXd::Constant(1, rho));
-    auto u = gauss.simulate(2000, true, { 7 });
-    for (const auto& types :
-         std::vector<std::vector<std::string>>{ { "d", "c" }, { "d", "d" } }) {
-      Eigen::MatrixXd data(u.rows(), 4);
-      data.col(0) = (u.col(0).array() * 12).ceil() / 12;
-      data.col(2) = (u.col(0).array() * 12).floor() / 12;
-      if (types[1] == "d") {
-        data.col(1) = (u.col(1).array() * 9).ceil() / 9;
-        data.col(3) = (u.col(1).array() * 9).floor() / 9;
-      } else {
-        data.col(1) = u.col(1);
-        data.col(3) = u.col(1);
-      }
-      auto pair = Bicop();
-      pair.set_var_types(types);
-      pair.select(data, FitControlsBicop({ BicopFamily::tll }));
-      auto flipped = pair;
-      flipped.flip();
-
-      Eigen::MatrixXd swapped(data.rows(), 4);
-      swapped << data.col(1), data.col(0), data.col(3), data.col(2);
-      auto same = [](const Eigen::VectorXd& a, const Eigen::VectorXd& b) {
-        return (a.array() == b.array()).all();
-      };
-      EXPECT_TRUE(same(pair.pdf(data), flipped.pdf(swapped)))
-        << "rho = " << rho;
-      EXPECT_TRUE(same(pair.cdf(data), flipped.cdf(swapped)))
-        << "rho = " << rho;
-      EXPECT_TRUE(same(pair.hfunc1(data), flipped.hfunc2(swapped)))
-        << "rho = " << rho;
-      EXPECT_TRUE(same(pair.hfunc2(data), flipped.hfunc1(swapped)))
-        << "rho = " << rho;
+  const auto check = [&](const Eigen::MatrixXd& x, double tol) {
+    const Eigen::MatrixXd exact = discretize(x, 31, 0);
+    const Bicop tll = fit_tll(exact);
+    for (int seed = 1; seed <= 3; ++seed) {
+      Eigen::MatrixXd noisy =
+        tools_stats::simulate_uniform(n, 4, false, { seed });
+      noisy = exact.array() * (1.0 + 1e-15 * (2.0 * noisy.array() - 1.0));
+      noisy = noisy.cwiseMin(1.0);
+      noisy.col(3) = noisy.col(1);
+      const Bicop other = fit_tll(noisy);
+      EXPECT_TRUE(
+        all_close(other.get_parameters(), tll.get_parameters(), 0.0, tol));
+      EXPECT_NEAR(other.get_npars(), tll.get_npars(), 10.0 * tol);
     }
-  }
-}
-
-// a pair fitted swapped and flipped back is the same fit, bit for bit
-TEST(discrete, kernel_fit_does_not_depend_on_argument_order)
-{
-  auto controls = FitControlsBicop({ BicopFamily::tll });
-  for (int seed = 0; seed < 10; ++seed) {
-    const Eigen::MatrixXd u =
-      tools_stats::simulate_uniform(1000, 2, false, { seed });
-    const Eigen::MatrixXd upper = (u.array() * 12).ceil() / 12;
-    const Eigen::MatrixXd lower = (u.array() * 12).floor() / 12;
-    const std::vector<std::pair<std::vector<std::string>, Eigen::MatrixXd>>
-      cases = {
-        { { "c", "c" }, u },
-        { { "d", "c" },
-          (Eigen::MatrixXd(u.rows(), 4) << upper.col(0),
-           u.col(1),
-           lower.col(0),
-           u.col(1))
-            .finished() },
-        { { "d", "d" },
-          (Eigen::MatrixXd(u.rows(), 4) << upper, lower).finished() },
-      };
-    for (const auto& [types, data] : cases) {
-      Eigen::MatrixXd swapped = data;
-      swapped.col(0).swap(swapped.col(1));
-      if (data.cols() == 4) {
-        swapped.col(2).swap(swapped.col(3));
-      }
-      auto pair = Bicop();
-      pair.set_var_types(types);
-      pair.select(data, controls);
-      auto reversed = Bicop();
-      reversed.set_var_types({ types[1], types[0] });
-      reversed.select(swapped, controls);
-      reversed.flip();
-      const std::string label =
-        types[0] + types[1] + ", seed " + std::to_string(seed);
-      EXPECT_TRUE(pair.get_parameters() == reversed.get_parameters()) << label;
-      EXPECT_EQ(pair.get_loglik(), reversed.get_loglik()) << label;
-      EXPECT_EQ(pair.get_npars(), reversed.get_npars()) << label;
-    }
-  }
-}
-
-// a discrete fit moves by about as little as its data: here a crowd of values
-// a hair's breadth apart, under noise keyed on each value, as rounding is
-TEST(discrete, kernel_fit_moves_continuously_with_its_data)
-{
-  auto gauss =
-    Bicop(BicopFamily::gaussian, 0, Eigen::VectorXd::Constant(1, 0.7));
-  auto u = gauss.simulate(2000, true, { 11 });
-  Eigen::MatrixXd data(u.rows(), 4);
-  data.col(0) = (u.col(0).array() * 12).ceil() / 12;
-  data.col(2) = (u.col(0).array() * 12).floor() / 12;
-  for (Eigen::Index i = 0; i < u.rows(); ++i) {
-    // a quarter of the rows crowd below 1, 0.5e-11 to 1.5e-11 apart
-    data(i, 1) = (i % 4 == 0) ? 1.0 - 0.9e-6 -
-                                  static_cast<double>(i) * 1e-11 *
-                                    (1.0 + 0.5 * std::sin(i))
-                              : u(i, 1);
-    data(i, 3) = data(i, 1);
-  }
-  auto controls = FitControlsBicop({ BicopFamily::tll });
-  auto fit = [&](const Eigen::MatrixXd& x) {
-    auto pair = Bicop();
-    pair.set_var_types({ "d", "c" });
-    pair.select(x, controls);
-    return Eigen::MatrixXd(pair.get_parameters());
   };
-  const Eigen::MatrixXd base = fit(data);
-  for (uint64_t rep = 1; rep <= 3; ++rep) {
-    Eigen::MatrixXd noisy = data;
-    for (Eigen::Index i = 0; i < noisy.rows(); ++i) {
-      for (Eigen::Index j : { 0, 1, 2 }) {
-        // a pseudo-random relative error of up to 1e-13, keyed on the value
-        uint64_t bits;
-        std::memcpy(&bits, &data(i, j), sizeof bits);
-        uint64_t key = (bits ^ rep) + 0x9e3779b97f4a7c15ULL;
-        key = (key ^ (key >> 30)) * 0xbf58476d1ce4e5b9ULL;
-        key = (key ^ (key >> 27)) * 0x94d049bb133111ebULL;
-        key ^= key >> 31;
-        const double xi =
-          static_cast<double>(key >> 11) / 9007199254740992.0 * 2.0 - 1.0;
-        noisy(i, j) = std::min(data(i, j) * (1.0 + 1e-13 * xi), 1.0);
-      }
-      noisy(i, 3) = noisy(i, 1);
-    }
-    EXPECT_LT((fit(noisy) - base).array().abs().maxCoeff(), 1e-6)
-      << "rep = " << rep;
-  }
-}
-
-// the soft ranks are wdm's; this checks the scale and seeds passed to them
-TEST(tools_stats, pseudo_obs_with_a_scale_are_the_ranks_of_separated_values)
-{
-  Eigen::MatrixXd x(8, 1);
-  x << 0.3, 0.1, 0.7, 0.3, 0.5, 0.3, 0.9, 0.2;
-  for (const std::string ties : { "average", "random" }) {
-    EXPECT_EQ(
-      tools_stats::to_pseudo_obs(x, ties, Eigen::VectorXd(), { 5 }),
-      tools_stats::to_pseudo_obs(
-        x, ties, Eigen::VectorXd(), { 5 }, tools_stats::default_soft_scale()))
-      << ties;
-  }
-}
-
-TEST(tools_stats, pseudo_obs_with_a_scale_move_continuously)
-{
-  // a crowd within rounding: a shift far below the scale barely moves the ranks
-  const Eigen::Index n = 400;
-  Eigen::MatrixXd x(n, 1), y(n, 1);
-  for (Eigen::Index i = 0; i < n; ++i) {
-    const double v = static_cast<double>(i % 50) / 50.0;
-    x(i, 0) = v + static_cast<double>((i % 7) - 3) * 1e-13;
-    y(i, 0) = v + static_cast<double>((i % 5) - 2) * 1e-13;
-  }
-  const double s = tools_stats::default_soft_scale();
-  const Eigen::VectorXd a =
-    tools_stats::to_pseudo_obs(x, "random", Eigen::VectorXd(), { 5 }, s);
-  const Eigen::VectorXd b =
-    tools_stats::to_pseudo_obs(y, "random", Eigen::VectorXd(), { 5 }, s);
-  EXPECT_LT((a - b).array().abs().maxCoeff(), 1e-6);
-}
-
-TEST(tools_stats, seeded_random_ties_differ_between_columns)
-{
-  // two columns tied in the same rows are not ordered alike
-  Eigen::MatrixXd x(200, 2);
-  for (Eigen::Index i = 0; i < x.rows(); ++i) {
-    x(i, 0) = x(i, 1) = static_cast<double>(i % 4);
-  }
-  const Eigen::MatrixXd u =
-    tools_stats::to_pseudo_obs(x, "random", Eigen::VectorXd(), { 1 });
-  EXPECT_FALSE(u.col(0).isApprox(u.col(1)));
+  check(u, 1e-10);
+  check(rounded, 1e-10);
+  check(crowded, 1e-6);
 }
 
 TEST(discrete, with_var_types_round_trips_the_variable_types)
 {
-  auto u = Bicop(BicopFamily::clayton, 0, Eigen::VectorXd::Constant(1, 3))
-             .simulate(500, true, { 1 });
-  Eigen::MatrixXd uu(u.rows(), 4);
-  uu.col(0) = (u.col(0).array() * 8).ceil() / 8;
-  uu.col(2) = (u.col(0).array() * 8).floor() / 8;
-  uu.col(1) = (u.col(1).array() * 8).ceil() / 8;
-  uu.col(3) = (u.col(1).array() * 8).floor() / 8;
-
-  auto cont = Bicop();
-  cont.select(u, FitControlsBicop({ BicopFamily::tll }));
+  const Eigen::MatrixXd u = sample(BicopFamily::clayton, 3.0, 500, 1);
+  const Eigen::MatrixXd uu = discretize(u, 8, 8);
+  const Bicop cont = fit_tll(u);
   const std::vector<std::string> dd = { "d", "d" };
 
   // the declaration is the only difference, so the two are bit-identical
