@@ -595,70 +595,69 @@ TEST(test_bicop_kernel_golden, golden_fits)
   };
   std::vector<GoldenCase> cases(3);
   cases[0].method = "constant";
-  cases[0].npars = 37.932274163313103;
-  cases[0].loglik = 84.049381329475381;
+  cases[0].npars = 33.646302178176597;
+  cases[0].loglik = 81.051627643486043;
   cases[0].pdf = Eigen::VectorXd(6);
-  cases[0].pdf << 1.8976374239049991, 0.70851340067649049, 1.1149282314746787,
-    0.7773348507341552, 2.2723475677979565, 0.1773545081024358;
+  cases[0].pdf << 1.8553769612696849, 0.71905394212001572, 1.1132331892502385,
+    0.78054297920988647, 2.2138469095355662, 0.17841490199757945;
   cases[0].hfunc1 = Eigen::VectorXd(6);
-  cases[0].hfunc1 << 0.21926502105260032, 0.8749383727405845,
-    0.52414063172224967, 0.13926997579710174, 0.80153932652258786,
-    0.99573038861059349;
+  cases[0].hfunc1 << 0.21597110731726962, 0.87296582169248538,
+    0.52241662276416134, 0.14050201701025292, 0.80018066794485276,
+    0.99546832764556548;
   cases[0].hinv1 = Eigen::VectorXd(6);
-  cases[0].hinv1 << 0.042860949544852756, 0.60449579129266928,
-    0.47834124178210774, 0.38356696745293889, 0.94374112929129828,
-    0.79057621708175552;
+  cases[0].hinv1 << 0.043211975341977862, 0.60662159169461649,
+    0.47985820575725441, 0.38099515672202644, 0.94532982307914282,
+    0.79422062172685381;
   cases[0].cdf = Eigen::VectorXd(6);
-  cases[0].cdf << 0.025369299340296012, 0.22766316144696541,
-    0.32487125168961639, 0.23079302906098234, 0.83112984962848968,
-    0.049805889813301113;
+  cases[0].cdf << 0.025335030849993632, 0.22730443098769512, 0.3241025271408251,
+    0.2301538967363421, 0.83085985696395981, 0.049794955901721526;
   cases[0].grid_probes = Eigen::VectorXd(5);
-  cases[0].grid_probes << 15.531904835752114, 2.3981831476998043,
-    1.1010544423084143, 2.8060569610041721, 5.1880964322490835e-05;
+  cases[0].grid_probes << 19.071577221024612, 2.3967847867826735,
+    1.1006336264863241, 2.8220613563674504, 0.00018751491907533226;
 
   cases[1].method = "linear";
-  cases[1].npars = 38.804950372447429;
-  cases[1].loglik = 82.665760944333684;
+  cases[1].npars = 35.338917876106457;
+  cases[1].loglik = 80.353138795438497;
   cases[1].pdf = Eigen::VectorXd(6);
-  cases[1].pdf << 1.9210705429724728, 0.69449714489167513, 1.1372906705073687,
-    0.75617688002106109, 2.2344347338143962, 0.15380008974480794;
+  cases[1].pdf << 1.8947710514368739, 0.70208886034128259, 1.1359923885290628,
+    0.75668809206148624, 2.1899353595944291, 0.15706279174003093;
   cases[1].hfunc1 = Eigen::VectorXd(6);
-  cases[1].hfunc1 << 0.22118679953814283, 0.8829057311264058,
-    0.52197663272202155, 0.12720412713047438, 0.79708649031341527,
-    0.99687441054169867;
+  cases[1].hfunc1 << 0.21937464394253284, 0.88168682624462924,
+    0.52067020533473329, 0.12823260084990906, 0.7946400487074099,
+    0.99659521934291107;
   cases[1].hinv1 = Eigen::VectorXd(6);
-  cases[1].hinv1 << 0.042828295677553314, 0.59166095801468099,
-    0.48066984730351409, 0.39636319570073275, 0.94668722404646832,
-    0.78545536199296795;
+  cases[1].hinv1 << 0.042910951969502037, 0.59318021314459446,
+    0.48180103071066865, 0.39471031533234885, 0.94845460800460724,
+    0.78715100116201819;
   cases[1].cdf = Eigen::VectorXd(6);
-  cases[1].cdf << 0.026752519872778949, 0.22965014436315428,
-    0.33039498512698368, 0.23280387950571549, 0.83296441443453006,
-    0.049884742804457038;
+  cases[1].cdf << 0.026835056324227967, 0.22942567563579999,
+    0.32996381701740618, 0.23227560978548162, 0.83275638602598656,
+    0.049874025004597457;
   cases[1].grid_probes = Eigen::VectorXd(5);
-  cases[1].grid_probes << 18.286637659596547, 2.4173501837351083,
-    1.1235542785819874, 2.7943139936217825, 1.876348474512863e-06;
+  cases[1].grid_probes << 23.502804798341899, 2.4332732657519305,
+    1.1242500986624777, 2.8331294024995208, 1.0815613829688912e-05;
 
   cases[2].method = "quadratic";
-  cases[2].npars = 33.589477697427526;
-  cases[2].loglik = 77.0239931232407;
+  cases[2].npars = 31.043428276102699;
+  cases[2].loglik = 75.313384723775854;
   cases[2].pdf = Eigen::VectorXd(6);
-  cases[2].pdf << 1.8254941535746334, 0.70296649040395953, 1.1450657421979467,
-    0.74624766253526498, 2.2393667201847616, 0.12961457169052309;
+  cases[2].pdf << 1.8241530235227985, 0.70680207401797246, 1.1448736334017708,
+    0.74421014266803998, 2.1989237914909254, 0.12918557768250744;
   cases[2].hfunc1 = Eigen::VectorXd(6);
-  cases[2].hfunc1 << 0.2154805025815395, 0.88701528184020417,
-    0.52431053434261132, 0.1274716974343004, 0.78184381200617559,
-    0.99738815033507044;
+  cases[2].hfunc1 << 0.21435734837302323, 0.88555302119061574,
+    0.52316485599743112, 0.12763224043316837, 0.77991937307500725,
+    0.99725177193622017;
   cases[2].hinv1 = Eigen::VectorXd(6);
-  cases[2].hinv1 << 0.042835115964432902, 0.5884715688716381,
-    0.47877165806607591, 0.39644306451015698, 0.95261330780382902,
-    0.78134573396148288;
+  cases[2].hinv1 << 0.043015071823776674, 0.58943613807336381,
+    0.47977448787460736, 0.39604440567519045, 0.95393736254219763,
+    0.77956850165947533;
   cases[2].cdf = Eigen::VectorXd(6);
-  cases[2].cdf << 0.027411166526958304, 0.23037460971843854,
-    0.33226175339933983, 0.23250567898538388, 0.83481199116883054,
-    0.049905090975119894;
+  cases[2].cdf << 0.027458525857429944, 0.23024457089224548,
+    0.33216333838264811, 0.23226222588736747, 0.83469076530775521,
+    0.049897694250765887;
   cases[2].grid_probes = Eigen::VectorXd(5);
-  cases[2].grid_probes << 26.14093243127418, 2.426003432948733,
-    1.1359111559727482, 3.1352609813094463, 3.2468201735012533e-08;
+  cases[2].grid_probes << 42.17681571174333, 2.4328295131619182,
+    1.1385564488216271, 3.1442067402924687, 4.1152602621228373e-08;
 
   for (const auto& gc : cases) {
     FitControlsBicop controls({ BicopFamily::tll });
@@ -686,6 +685,7 @@ class TllLocalLikelihood : public TllBicop
 public:
   using TllBicop::fit_local_likelihood;
   using TllBicop::select_bandwidth;
+  using TllBicop::set_var_types;
 };
 
 //! The local likelihood fit at `x` by Newton's method, with the integral of
@@ -1023,8 +1023,11 @@ TEST(test_bicop_kernel, fit_without_observations_is_an_error)
     tll.set_var_types({ type, type });
     Eigen::MatrixXd data = (type == "c") ? u : discrete;
     for (const auto& weights : { Eigen::VectorXd::Zero(20).eval(), infinite }) {
-      controls.set_weights(weights);
-      EXPECT_THROW(tll.fit(data, controls), std::runtime_error) << type;
+      const auto fit = [&] {
+        controls.set_weights(weights);
+        tll.fit(data, controls);
+      };
+      EXPECT_THROW(fit(), std::runtime_error) << type;
     }
     controls.set_weights(Eigen::VectorXd());
     data.setConstant(std::numeric_limits<double>::quiet_NaN());
@@ -1130,8 +1133,7 @@ TEST(test_bicop_kernel, local_likelihood_maximizes_the_local_likelihood)
   }
 }
 
-// Dependence without a trend: the bandwidth must neither vanish with the
-// correlation nor hinge on how close to zero that comes.
+// Dependence without a trend: a correlation of zero is as good as any.
 TEST(test_bicop_kernel, fits_an_uncorrelated_sample)
 {
   for (const Eigen::Index n : { 8, 100, 1000 }) {
@@ -1166,35 +1168,191 @@ TEST(test_bicop_kernel, fits_an_uncorrelated_sample)
   }
 }
 
-// Without a trend, a quarter of the standard error of a correlation of zero
-// takes the place of the correlation. The weights enter that standard error.
-TEST(test_bicop_kernel, bandwidth_without_a_trend)
+namespace {
+
+//! What the bandwidth rule multiplies the variances of a constant fit by, next
+//! to the power of the sample size, for the normal scores `z` of
+//! `observations`.
+double
+bandwidth_factor(const Eigen::MatrixXd& z,
+                 const Eigen::MatrixXd& observations,
+                 const Eigen::VectorXd& weights = Eigen::VectorXd(),
+                 const std::vector<std::string>& var_types = { "c", "c" },
+                 const Eigen::VectorXi& order = Eigen::VectorXi())
+{
+  TllLocalLikelihood tll;
+  tll.set_var_types(var_types);
+  const Eigen::Matrix2d B =
+    tll.select_bandwidth(z, "constant", weights, observations, order);
+  EXPECT_NEAR(B(0, 0), B(1, 1), 1e-15);
+  return B(0, 0) * std::cbrt(static_cast<double>(z.rows()));
+}
+
+} // namespace
+
+// The largest bandwidth is that of a Gaussian density, and the more a density
+// is curved, the smaller the bandwidth gets.
+TEST(test_bicop_kernel, bandwidth_follows_the_curvature)
+{
+  const size_t n = 2000;
+  const Eigen::VectorXd weights = Eigen::VectorXd::Constant(n, 1.0 / n);
+  Eigen::MatrixXd x = tools_stats::simulate_uniform(n, 2, false, { 7 });
+  const Eigen::ArrayXd noise = tools_stats::qnorm(x).col(1).array();
+  const auto factor = [&] {
+    const Eigen::MatrixXd u = tools_stats::to_pseudo_obs(x);
+    const Eigen::MatrixXd z = tools_stats::qnorm(u);
+    const double curvature = tools_stats::relative_curvature(
+      z, wdm::wdm(z, "cor")(0, 1), weights, 1.0 / n);
+    const double res = bandwidth_factor(z, u);
+    EXPECT_NEAR(
+      res, 1.15 * std::pow(std::max(1.0, curvature), -1.0 / 3.0), 1e-12);
+    return res;
+  };
+  EXPECT_NEAR(factor(), 1.15, 0.05); // independence
+
+  double previous = 1.15;
+  for (double sd : { 0.1, 0.03, 0.01 }) { // parabolas
+    x.col(1) = (x.col(0).array() - 0.5).square() + sd * noise;
+    const double current = factor();
+    EXPECT_LT(current, 0.8 * previous) << "sd = " << sd;
+    previous = current;
+  }
+}
+
+// Rows that repeat each other are one draw with their total weight. Taken for
+// several, they would look like clusters.
+TEST(test_bicop_kernel, repeated_rows_do_not_collapse_the_bandwidth)
+{
+  const Eigen::Index n = 300;
+  const Eigen::MatrixXd u =
+    Bicop(BicopFamily::gaussian, 0, Eigen::MatrixXd::Constant(1, 1, 0.5))
+      .simulate(static_cast<size_t>(n), false, { 3 });
+  const Eigen::MatrixXd z = tools_stats::qnorm(u);
+
+  // the weights of a bootstrap sample, and rows as often as these say
+  Eigen::VectorXd counts(n);
+  for (Eigen::Index i = 0; i < n; ++i) {
+    counts(i) = static_cast<double>((i * i) % 5);
+  }
+  Eigen::MatrixXd u_repeated(static_cast<Eigen::Index>(counts.sum()), 2);
+  for (Eigen::Index i = 0, row = 0; i < n; ++i) {
+    for (int copy = 0; copy < counts(i); ++copy) {
+      u_repeated.row(row++) = u.row(i);
+    }
+  }
+  const Eigen::MatrixXd z_repeated = tools_stats::qnorm(u_repeated);
+  const double weighted = bandwidth_factor(z, u, counts);
+  EXPECT_NEAR(bandwidth_factor(z_repeated, u_repeated), weighted, 1e-12);
+  EXPECT_GT(weighted, 0.9);
+  // they also are one draw next to a discrete variable, but if both variables
+  // are discrete, ties are natural
+  EXPECT_NEAR(bandwidth_factor(z_repeated, u_repeated, {}, { "d", "c" }),
+              weighted,
+              1e-12);
+  EXPECT_LT(bandwidth_factor(z_repeated, u_repeated, {}, { "d", "d" }),
+            0.5 * weighted);
+
+  // a fit breaks ties, but looks for copies in the values as recorded
+  FitControlsBicop controls({ BicopFamily::tll });
+  controls.set_weights(counts);
+  controls.set_nonparametric_mult(std::cbrt(n / counts.sum()));
+  Bicop fit_weighted(BicopFamily::tll);
+  fit_weighted.fit(u, controls);
+  Bicop fit_repeated(BicopFamily::tll);
+  fit_repeated.fit(u_repeated);
+  const Eigen::MatrixXd probe =
+    tools_stats::simulate_uniform(1000, 2, false, { 1 });
+  const Eigen::VectorXd diff =
+    fit_repeated.pdf(probe) - fit_weighted.pdf(probe);
+  EXPECT_LT(diff.cwiseAbs().mean(), 0.05);
+
+  // one row that makes up a twentieth of the sample
+  Eigen::VectorXd weights = Eigen::VectorXd::Ones(n);
+  weights(5) = static_cast<double>(n) / 19.0;
+  EXPECT_GT(bandwidth_factor(z, u, weights), 1.0);
+}
+
+// Copies that move apart become draws of their own, and not at once.
+TEST(test_bicop_kernel, bandwidth_is_continuous_in_near_ties)
 {
   const Eigen::Index n = 200;
-  Eigen::MatrixXd x(n, 2);
-  Eigen::VectorXd weights(n);
-  for (Eigen::Index i = 0; i < n / 2; ++i) {
-    const double z = 0.02 * (static_cast<double>(i) + 0.5);
-    x.row(i) << z, z * z;
-    x.row(n / 2 + i) << -z, z * z;
-    weights(i) = weights(n / 2 + i) = (i % 2 == 0) ? 1.0 : 9.0;
-  }
+  const Eigen::MatrixXd half =
+    Bicop(BicopFamily::clayton, 0, Eigen::MatrixXd::Constant(1, 1, 3.0))
+      .simulate(static_cast<size_t>(n / 2), false, { 4 });
+  Eigen::MatrixXd u(n, 2);
+  u << half, half;
+  const Eigen::MatrixXd z = tools_stats::qnorm(u);
+  const auto factor = [&](double distance) {
+    Eigen::MatrixXd apart = u;
+    apart.bottomRows(n / 2).array() += distance;
+    return bandwidth_factor(z, apart);
+  };
 
-  TllLocalLikelihood tll;
-  for (const auto& w : { Eigen::VectorXd(), weights }) {
-    const Eigen::MatrixXd psobs = tools_stats::to_pseudo_obs(x, "average", w);
+  // where the bandwidth changes most, down to a tiny change of the distance
+  double near = 0.0;
+  double far = 10.0 * tools_stats::default_soft_scale();
+  EXPECT_NEAR(factor(far), factor(1e-3), 1e-12);
+  EXPECT_GT(factor(near), 2.0 * factor(far));
+  for (int k = 0; k < 16; ++k) {
+    const double middle = 0.5 * (near + far);
+    const double at_middle = factor(middle);
+    EXPECT_LE(at_middle, factor(near) + 1e-12);
+    EXPECT_GE(at_middle, factor(far) - 1e-12);
+    if (factor(near) - at_middle > at_middle - factor(far)) {
+      far = middle;
+    } else {
+      near = middle;
+    }
+  }
+  EXPECT_LT(factor(near) - factor(far), 0.02);
+}
+
+// A known order of the first variable only saves time, and may be a wrong one.
+TEST(test_bicop_kernel, bandwidth_does_not_depend_on_the_known_order)
+{
+  const Eigen::Index n = 500;
+  const Eigen::MatrixXd raw =
+    tools_stats::simulate_uniform(static_cast<size_t>(n), 2, false, { 6 });
+  Eigen::MatrixXd tied = raw;
+  tied.col(0) = (20.0 * raw.col(0)).array().ceil() / 21.0;
+  Eigen::MatrixXd close = raw;
+  close.bottomRows(n / 2) = raw.topRows(n / 2).array() + 1e-8;
+  Eigen::MatrixXd copied = raw;
+  copied.bottomRows(n / 2) = raw.topRows(n / 2);
+  for (const auto& u : { raw, tied, close, copied }) {
+    const Eigen::MatrixXd psobs = tools_stats::pair_soft_pseudo_obs(u, {}, 0.0);
     const Eigen::MatrixXd z = tools_stats::qnorm(psobs);
-    const double mcor = tools_stats::pseudo_obs_mcor(psobs, w);
-    ASSERT_GT(mcor, 0.9);
-    // 200 observations, or 100 of weight one and 100 of weight nine
-    const double standard_error =
-      (w.size() == 0) ? std::sqrt(1.0 / 200.0) : std::sqrt(8200.0) / 1000.0;
-    ASSERT_LT(std::fabs(wdm::wdm(z, "cor", w)(0, 1)), 0.25 * standard_error);
-    const double expected = std::pow(200.0, -1.0 / 3.0) *
-                            std::pow(0.25 * standard_error / mcor, 0.5 * mcor);
-    EXPECT_NEAR(tll.select_bandwidth(psobs, z, "constant", w)(0, 0) / expected,
-                1.0,
-                1e-12);
+    const Eigen::VectorXi order = tools_stats::order_from_ranks(psobs.col(0));
+    ASSERT_EQ(order.size(), n);
+    const double factor = bandwidth_factor(z, u);
+    EXPECT_EQ(bandwidth_factor(z, u, {}, { "c", "c" }, order), factor);
+    EXPECT_EQ(bandwidth_factor(z, u, {}, { "c", "c" }, order.reverse()),
+              factor);
+  }
+}
+
+TEST(test_bicop_kernel, bandwidth_of_small_samples_is_positive)
+{
+  for (int n = 2; n <= 12; ++n) {
+    for (int seed = 1; seed <= 10; ++seed) {
+      const Eigen::MatrixXd raw =
+        tools_stats::simulate_uniform(n, 2, false, { seed });
+      const Eigen::VectorXd weights =
+        tools_stats::simulate_uniform(n, 1, false, { seed, 1 });
+      for (double levels : { 1.0, 2.0, 5.0, 1e9 }) { // the fewer, the more ties
+        const Eigen::MatrixXd u = (levels * raw).array().ceil() / (levels + 1);
+        for (const auto& w : { Eigen::VectorXd(), weights }) {
+          const Eigen::MatrixXd z =
+            tools_stats::qnorm(tools_stats::pair_soft_pseudo_obs(u, w, 0.0));
+          for (const std::string type : { "c", "d" }) {
+            const double factor = bandwidth_factor(z, u, w, { type, type });
+            EXPECT_GT(factor, 0.0) << n << ", " << seed << ", " << levels;
+            EXPECT_LE(factor, 1.15 + 1e-12)
+              << n << ", " << seed << ", " << levels;
+          }
+        }
+      }
+    }
   }
 }
 

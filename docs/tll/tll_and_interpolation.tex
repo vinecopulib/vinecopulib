@@ -182,80 +182,69 @@ $\tilde f \to 0$. A line of the grid made of such nodes becomes uniform
 \label{sec:bandwidth}
 
 The bandwidth matrix (\code{TllBicop::select\_bandwidth}) is
-\[
-  B = \kappa\, h_n\,
-      \Bigl(\frac{\max(|\hat\rho|, s / 4)}{\hat\rho_{\max}}\Bigr)^{\hat\rho_{\max}/2}
+\begin{equation}
+  B = 1.15\, \kappa\, h_n \max(1, \hat R)^{-1/3}
       \begin{pmatrix} 1 & \hat\rho \\ \hat\rho & 1 \end{pmatrix},
   \qquad
   h_n = \begin{cases}
     n^{-1/3} & p = 0, \\
     1.5\, n^{-1/(2p + 1)} & p = 1, 2,
   \end{cases}
-\]
+  \label{eq:bandwidth}
+\end{equation}
 where $\kappa$ is \code{nonparametric\_mult}, $\hat\rho$ is the (weighted)
-Pearson correlation of the $Z_i$, clamped to $[-0.95, 0.95]$,
-$s = (\sum_i \omega_i^2)^{1/2} / \sum_i \omega_i$ is the standard error of a
-correlation of zero ($n^{-1/2}$ without weights), and $\hat\rho_{\max}$ is the
-maximal correlation of the $Z_i$. The last factor shrinks the bandwidth when the
-dependence is far from Gaussian, that is when $\hat\rho_{\max}$ exceeds
-$|\hat\rho|$. Under dependence without a trend, such as a U shape, $\hat\rho$
-is noise around zero. The bound $s / 4$ keeps the bandwidth from vanishing with
-it.
+Pearson correlation of the $Z_i$, clamped to $[-0.95, 0.95]$, and $\hat R$
+estimates the curvature of the density of the uncorrelated variables
+\[
+  S = \frac{Z_1 + Z_2}{\sqrt{2 (1 + \hat\rho)}}, \qquad
+  D = \frac{Z_1 - Z_2}{\sqrt{2 (1 - \hat\rho)}}
+\]
+relative to that of a standard normal density.
 
-The maximal correlation is the correlation of the transforms $\varphi_1(U_1)$
-and $\varphi_2(U_2)$ that alternating conditional expectations lead to
-(\code{tools\_stats::ace}, \code{pairwise\_mcor}). The transforms are sums of
-cosines of the ranks,
+\paragraph{Why the curvature.} In the coordinates $(S, D)$, the bandwidth matrix
+is $h^2 I$. The integrated squared error of a kernel estimate of a density $g$
+is asymptotically
 \[
-  \varphi_j(u) = \sum_{k=1}^5 a_{jk} \cos(k \pi u),
+  \frac{h^4}{4} \int (\Delta g)^2 + \frac{1}{4 \pi n h^2}, \qquad
+  \text{smallest at} \quad
+  h^2 = (n R)^{-1/3}, \quad R = 2 \pi \int (\Delta g)^2 .
 \]
-up to a constant, where $U_{ij}$ is the share of the weight of the observations
-below the $i$th one in variable $j$, plus half of the share tied with it.
-Without weights and ties, $U_{ij}$ is the rank minus one half, divided by $n$.
-A fit reads $U_{ij}$ off its pseudo-observations (\code{pseudo\_obs\_mcor}),
-which are soft ranks on a discrete edge.
-Each conditional expectation is a ridge regression of one transform on the
-cosines of the other variable, with the penalty of a smoothing spline: with
-$C_{jl}$ the covariance matrix of the cosines of variables $j$ and $l$ and
-$\Lambda = 0.01\, \diag(1^4, \dots, 5^4)$,
-\[
-  a_1 \leftarrow (C_{11} + \Lambda)^{-1} C_{12}\, a_2, \qquad
-  a_2 \leftarrow (C_{22} + \Lambda)^{-1} C_{21}\, a_1 .
-\]
-If the ranks are uniform, $C_{jj} = I / 2$ and the regression shrinks the $k$th
-coefficient by $1 / (1 + 0.02\, k^4)$, that is by $0.98$, $0.76$, $0.38$, $0.16$
-and $0.07$. These factors add up to $2.4$, the degrees of freedom of a transform.
-A moving average over 40\% of the ranks has as many: its factors
-$\sin(k \pi / 5) / (k \pi / 5)$ are $0.94$, $0.76$, $0.50$, $0.23$ and $0$. The
-penalty favors smooth transforms, so $\hat\rho_{\max}$ underestimates the
-maximal correlation of dependence that oscillates quickly. Both regressions
-are self-adjoint and positive semi-definite in the inner product given by the
-weights. Alternating them is therefore a power iteration on a matrix whose
-eigenvalues are real and not negative: it converges, to the solution
-$(a_1, a_2)$ with the largest $\sigma$ of
-\[
-  \begin{pmatrix} 0 & C_{12} \\ C_{21} & 0 \end{pmatrix}
-  \begin{pmatrix} a_1 \\ a_2 \end{pmatrix}
-  = \sigma
-  \begin{pmatrix} C_{11} + \Lambda & 0 \\ 0 & C_{22} + \Lambda \end{pmatrix}
-  \begin{pmatrix} a_1 \\ a_2 \end{pmatrix},
-\]
-which is computed directly. A sample that looks the same after a quarter turn
-has two such solutions. If the two largest $\sigma$ are closer than $10^{-8}$,
-the code enlarges the penalty of one variable by a factor of $1 + 10^{-8}$,
-which settles on one of them, whatever the rounding. Then
-\[
-  \hat\rho_{\max} = \frac{a_1^\top C_{12}\, a_2}
-    {\sqrt{a_1^\top C_{11}\, a_1}\, \sqrt{a_2^\top C_{22}\, a_2}} \ge 0,
-\]
-since $a_1^\top C_{12}\, a_2 = \sigma\, a_1^\top (C_{11} + \Lambda)\, a_1$. If a
-variable is constant, $\hat\rho_{\max}$ is zero and the last factor of the
-bandwidth is one, its limit as $\hat\rho_{\max} \to 0$.
+A standard normal $g$ has $R = 1$. $R$ grows as the mass concentrates on ridges
+or clusters: along a ridge of width $w$ it is of order $w^{-5}$. The factor
+$1.15$ and the bound of $\hat R$ from below were chosen by simulation, with one
+rule for all $p$.
 
-Unlike $\sigma$, $\hat\rho_{\max}$ is not continuous in the data. Where the two
-largest $\sigma$ cross, say those of a trend and of a U shape, it jumps from the
-correlation of one pair of transforms to that of the other, and the bandwidth
-jumps with it.
+\paragraph{Estimate.} With $\varphi$ the characteristic function of $(S, D)$,
+\[
+  R = \frac{1}{2 \pi} \int \|t\|^4\, |\varphi(t)|^2\, dt .
+\]
+The code (\code{tools\_stats::relative\_curvature}) replaces the integral by a
+sum over the integer frequencies $(j, k)$ and $\varphi$ by the empirical
+$\hat\varphi(j, k) = \sum_i w_i\, e^{\mathrm{i} (j S_i + k D_i)}$, with weights
+$w_i = \omega_i / \sum_l \omega_l$. Sampling adds noise $q$ to $|\hat\varphi|^2$,
+which $\|t\|^4$ amplifies. As in Chiu's plug-in rule for univariate densities
+(Annals of Statistics 19, 1991), the frequencies at which noise prevails are
+left out. Twice the noise is subtracted, so that the partial sums
+\[
+  T(Q) = \sum_{j^2 + k^2 \le Q} (j^2 + k^2)^2\,
+    \bigl( |\hat\varphi(j, k)|^2 - 2 q \bigr)
+\]
+decrease from there on, and
+\[
+  \hat R = \frac{1}{2 \pi} \max\Bigl(0, \max_{Q \le 100} T(Q)\Bigr) .
+\]
+The sums over $i$ are the entries of $E_S^\top E_D$, with the sines and cosines
+of $j S_i$ and $k D_i$ in the rows of two matrices.
+
+\paragraph{Noise.} For independent observations, $q = \sum_i w_i^2$, or $1/n$
+without weights. An observation that is recorded several times, as in a bootstrap
+sample, is one draw with the weight of all its copies. Taken for several draws,
+the copies would look like clusters, and the bandwidth would collapse. The code
+therefore uses $q = \sum_i w_i m_i$, where
+$m_i = \sum_l w_l \exp(-\lVert u_i - u_l \rVert^2 / (2 s^2))$ is the weight
+recorded at $u_i$, with $s$ as in Section~\ref{sec:discrete} and the midpoint of
+its atom for a discrete variable. If both variables are discrete, ties are
+natural and $q = \sum_i w_i^2$.
 
 \section{Effective degrees of freedom and log-likelihood}
 \label{sec:edf}
@@ -505,7 +494,7 @@ $m_i = \sum_j \exp(-\lVert \bar u_i - \bar u_j \rVert^2 / (2 s^2))$
 A pair's own order puts first the column that is smaller at the first row
 where the two differ, comparing the left limits where the values agree
 (\code{swaps\_pair}). The fit runs in that order and transposes the grid back;
-the maximal correlation and the latent draw also run in it; and the
+the latent draw also runs in it; and the
 normalization and every mass treat the two arguments alike. A pair and its
 flip are therefore the same fit, and evaluate alike, bit for bit.
 

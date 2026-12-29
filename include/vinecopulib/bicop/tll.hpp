@@ -24,10 +24,12 @@ public:
   TllBicop();
 
 protected:
-  Eigen::Matrix2d select_bandwidth(const Eigen::MatrixXd& psobs,
-                                   const Eigen::MatrixXd& x,
-                                   const std::string& method,
-                                   const Eigen::VectorXd& weights);
+  Eigen::Matrix2d select_bandwidth(
+    const Eigen::MatrixXd& x,
+    const std::string& method,
+    const Eigen::VectorXd& weights,
+    const Eigen::MatrixXd& observations,
+    const Eigen::VectorXi& order = Eigen::VectorXi());
 
   Eigen::MatrixXd fit_local_likelihood(const Eigen::VectorXd& nodes,
                                        const Eigen::MatrixXd& x_data,
@@ -38,7 +40,11 @@ protected:
 private:
   static double regularization();
 
-  static Eigen::VectorXd multiplicity(const Eigen::MatrixXd& x, double scale);
+  static Eigen::VectorXd multiplicity(
+    const Eigen::MatrixXd& x,
+    double scale,
+    const Eigen::VectorXd& weights,
+    Eigen::VectorXi order = Eigen::VectorXi());
 
   //! The kernel-weighted moments of the observations around the grid points,
   //! in whitened differences from them. Each array has one row per node in the

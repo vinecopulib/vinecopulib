@@ -188,11 +188,17 @@ default_soft_scale();
 bool
 swaps_pair(const Eigen::MatrixXd& u);
 
+Eigen::VectorXi
+order_from_ranks(const Eigen::Ref<const Eigen::VectorXd>& x);
+
 Eigen::MatrixXd
 pair_soft_pseudo_obs(const Eigen::MatrixXd& data,
                      const Eigen::VectorXd& weights = Eigen::VectorXd(),
                      double scale = default_soft_scale(),
                      const std::vector<int>& seeds = { 5 });
+
+Eigen::VectorXd
+normalize_weights(Eigen::Index n, const Eigen::VectorXd& weights);
 
 Eigen::MatrixXd
 ace(const Eigen::MatrixXd& data,
@@ -209,6 +215,12 @@ pseudo_obs_mcor(const Eigen::MatrixXd& psobs,
 double
 pairwise_cxi(const Eigen::MatrixXd& x,
              const Eigen::VectorXd& weights = Eigen::VectorXd());
+
+double
+relative_curvature(const Eigen::MatrixXd& x,
+                   double cor,
+                   const Eigen::VectorXd& weights,
+                   double noise);
 
 Eigen::MatrixXd
 ghalton(const size_t& n,

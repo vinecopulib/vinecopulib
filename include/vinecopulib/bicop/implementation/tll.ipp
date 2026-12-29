@@ -8,7 +8,6 @@
 #include <cmath>
 #include <limits>
 #include <map>
-#include <numeric>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -34,18 +33,20 @@ TllBicop::regularization()
   return std::sqrt(std::numeric_limits<double>::epsilon());
 }
 
-//! selects the bandwidth matrix for local líkelihood estimator (covariance
+//! selects the bandwidth matrix for local likelihood estimator (covariance
 //! times appropriate factor).
 //!
-//! @param psobs Pseudo-observations.
 //! @param x The pseudo-observations on the standard normal scale.
 //! @param method Order of local polynomial approximation.
 //! @param weights Vector of weights for the observations.
+//! @param observations The observations as recorded, to find repeated ones.
+//! @param order Their order in the first variable, if known.
 inline Eigen::Matrix2d
-TllBicop::select_bandwidth(const Eigen::MatrixXd& psobs,
-                           const Eigen::MatrixXd& x,
+TllBicop::select_bandwidth(const Eigen::MatrixXd& x,
                            const std::string& method,
-                           const Eigen::VectorXd& weights)
+                           const Eigen::VectorXd& weights,
+                           const Eigen::MatrixXd& observations,
+                           const Eigen::VectorXi& order)
 {
   size_t n = x.rows();
   double cor = wdm::wdm(x, "cor", weights)(0, 1);
@@ -66,15 +67,18 @@ TllBicop::select_bandwidth(const Eigen::MatrixXd& psobs,
     }
     mult = 1.5 * std::pow(n, -1.0 / (2.0 * degree + 1.0));
   }
-  double mcor = tools_stats::pseudo_obs_mcor(psobs, weights);
-  // a correlation within a quarter of its standard error of zero counts as that
-  // quarter: under dependence without a trend, the bandwidth would vanish
-  // with it
-  const double inv_n = (weights.size() > 0)
-                         ? weights.squaredNorm() / std::pow(weights.sum(), 2)
-                         : 1.0 / static_cast<double>(n);
-  const double abs_cor = std::max(std::fabs(cor), 0.25 * std::sqrt(inv_n));
-  double scale = std::pow(abs_cor / mcor, 0.5 * mcor);
+  const Eigen::VectorXd w = tools_stats::normalize_weights(x.rows(), weights);
+  // rows that repeat each other are one draw, unless both variables are
+  // discrete: ties are natural then
+  const bool discrete = (var_types_[0] == "d") && (var_types_[1] == "d");
+  const double noise = w.dot(
+    discrete ? w
+             : multiplicity(
+                 observations, tools_stats::default_soft_scale(), w, order));
+  // the squared bandwidth that minimizes the integrated squared error is
+  // proportional to the curvature to the power of -1/3
+  const double curvature = tools_stats::relative_curvature(x, cor, w, noise);
+  const double scale = 1.15 * std::pow(std::max(1.0, curvature), -1.0 / 3.0);
 
   return mult * cov * scale;
 }
@@ -352,19 +356,24 @@ TllBicop::fit_local_likelihood(const Eigen::VectorXd& nodes,
   return res;
 }
 
-//! The number of points close to each point, counted continuously:
-//! \f$ m_i = \sum_j e^{-\|x_i - x_j\|^2 / (2 s^2)} \f$.
+//! The weight of the points close to each point, counted continuously:
+//! \f$ m_i = \sum_j w_j e^{-\|x_i - x_j\|^2 / (2 s^2)} \f$.
 //!
 //! @param x Points, one per row.
 //! @param scale The distance \f$ s \f$.
-//! @return The counts, each at least one.
+//! @param weights Weights of the points.
+//! @param order The order of the points in the first coordinate, if known.
 inline Eigen::VectorXd
-TllBicop::multiplicity(const Eigen::MatrixXd& x, double scale)
+TllBicop::multiplicity(const Eigen::MatrixXd& x,
+                       double scale,
+                       const Eigen::VectorXd& weights,
+                       Eigen::VectorXi order)
 {
   const Eigen::Index n = x.rows();
-  std::vector<Eigen::Index> order(static_cast<size_t>(n));
-  std::iota(order.begin(), order.end(), 0);
-  std::sort(order.begin(), order.end(), [&](Eigen::Index a, Eigen::Index b) {
+  if (order.size() == 0) {
+    order.setLinSpaced(n, 0, static_cast<int>(n) - 1);
+  }
+  const auto before = [&](int a, int b) {
     if (x(a, 0) != x(b, 0)) {
       return x(a, 0) < x(b, 0);
     }
@@ -372,8 +381,11 @@ TllBicop::multiplicity(const Eigen::MatrixXd& x, double scale)
       return x(a, 1) < x(b, 1);
     }
     return a < b;
-  });
-  // the distinct points in that order, and how often each occurs
+  };
+  if (!std::is_sorted(order.begin(), order.end(), before)) {
+    std::sort(order.begin(), order.end(), before);
+  }
+  // the distinct points in that order, and the weight of each
   std::vector<Eigen::Index> point;
   std::vector<double> copies;
   std::vector<size_t> distinct(static_cast<size_t>(n));
@@ -383,7 +395,7 @@ TllBicop::multiplicity(const Eigen::MatrixXd& x, double scale)
       point.push_back(i);
       copies.push_back(0.0);
     }
-    copies.back() += 1.0;
+    copies.back() += weights(i);
     distinct[static_cast<size_t>(i)] = point.size() - 1;
   }
   // where the run of distinct points sharing a first coordinate ends
@@ -471,8 +483,16 @@ TllBicop::fit(const Eigen::MatrixXd& data,
     data, weights, discrete ? tools_stats::default_soft_scale() : 0.0);
   Eigen::MatrixXd z_data = tools_stats::qnorm(psobs);
 
+  // the observations as recorded, at mid ranks if discrete
+  Eigen::MatrixXd observations = data.leftCols(2);
+  if (discrete) {
+    observations = 0.5 * (observations + data.rightCols(2));
+  }
+
   // find bandwidth matrix
-  Eigen::Matrix2d B = select_bandwidth(psobs, z_data, method, weights);
+  const auto order = tools_stats::order_from_ranks(psobs.col(0));
+  Eigen::Matrix2d B =
+    select_bandwidth(z_data, method, weights, observations, order);
   B *= mult;
 
   // find latent sample in case observations are discrete
@@ -515,11 +535,11 @@ TllBicop::fit(const Eigen::MatrixXd& data,
     // for discrete, use mid ranks to compute EDF and log-likelihood
     // (this is closer to "observations" than jittered or "upper" pseudo data);
     // an observation counts once however often it is repeated
-    psobs = 0.5 * (data.leftCols(2) + data.rightCols(2)).array();
-    npars_ =
-      infl_grid.interpolate(psobs)
-        .cwiseQuotient(multiplicity(psobs, tools_stats::default_soft_scale()))
-        .sum();
+    const Eigen::VectorXd ones = Eigen::VectorXd::Ones(data.rows());
+    npars_ = infl_grid.interpolate(observations)
+               .cwiseQuotient(multiplicity(
+                 observations, tools_stats::default_soft_scale(), ones))
+               .sum();
     npars_ = std::max(npars_, 1.0);
   } else {
     npars_ = std::max(infl_grid.interpolate(data).sum(), 1.0);

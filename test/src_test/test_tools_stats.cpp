@@ -434,6 +434,98 @@ TEST(test_tools_stats, ace_handles_small_and_constant_samples)
   EXPECT_GT(tools_stats::pairwise_mcor(x, weights), 0.0);
 }
 
+namespace {
+
+//! Normal scores of a sample, and the curvature of its density for equal
+//! weights without repeated rows.
+double
+curvature_of(const Eigen::MatrixXd& x)
+{
+  const Eigen::MatrixXd z = tools_stats::qnorm(tools_stats::to_pseudo_obs(x));
+  const Eigen::Index n = z.rows();
+  const double share = 1.0 / static_cast<double>(n);
+  return tools_stats::relative_curvature(
+    z, wdm::wdm(z, "cor")(0, 1), Eigen::VectorXd::Constant(n, share), share);
+}
+
+} // namespace
+
+// The definition: `|t|^4 (|phi(t)|^2 - 2 noise)` summed over the integer
+// frequencies `t` in a disk, for the radius up to 10 with the largest sum.
+TEST(test_tools_stats, relative_curvature_is_the_sum_over_the_frequencies)
+{
+  const double rho = 0.6;
+  for (Eigen::Index n : { 5, 300 }) {
+    const Eigen::MatrixXd x = tools_stats::qnorm(
+      Bicop(BicopFamily::clayton, 90, Eigen::MatrixXd::Constant(1, 1, 3.0))
+        .simulate(static_cast<size_t>(n), false, { 2 }));
+    Eigen::VectorXd w = Eigen::VectorXd::LinSpaced(n, 0.0, 1.0);
+    w /= w.sum();
+    const Eigen::ArrayXd s = (x.col(0) + x.col(1)) / std::sqrt(2.0 + 2.0 * rho);
+    const Eigen::ArrayXd d = (x.col(0) - x.col(1)) / std::sqrt(2.0 - 2.0 * rho);
+    for (double noise : { 0.0, w.squaredNorm(), 1.0 }) {
+      double largest = 0.0;
+      for (int radius2 = 0; radius2 <= 100; ++radius2) {
+        double sum = 0.0;
+        for (int j = -10; j <= 10; ++j) {
+          for (int k = -10; k <= 10; ++k) {
+            const int t2 = j * j + k * k;
+            if (t2 <= radius2) {
+              const Eigen::ArrayXd angle = j * s + k * d;
+              const double power = std::pow(w.dot(angle.cos().matrix()), 2) +
+                                   std::pow(w.dot(angle.sin().matrix()), 2);
+              sum += t2 * t2 * (power - 2.0 * noise);
+            }
+          }
+        }
+        largest = std::max(largest, sum);
+      }
+      const double expected = largest / (2.0 * 3.141592653589793);
+      EXPECT_NEAR(tools_stats::relative_curvature(x, rho, w, noise),
+                  expected,
+                  1e-10 * (1.0 + expected))
+        << "n = " << n << ", noise = " << noise;
+    }
+  }
+}
+
+TEST(test_tools_stats, relative_curvature_tells_ridges_from_a_gaussian)
+{
+  const size_t n = 10000;
+  for (double rho : { 0.0, 0.5, -0.9 }) {
+    const Bicop cop(
+      BicopFamily::gaussian, 0, Eigen::MatrixXd::Constant(1, 1, rho));
+    EXPECT_NEAR(curvature_of(cop.simulate(n, false, { 7 })), 1.0, 0.1) << rho;
+  }
+
+  // a cross of two Gaussian copulas and a parabola with noise
+  Eigen::MatrixXd cross =
+    Bicop(BicopFamily::gaussian, 0, Eigen::MatrixXd::Constant(1, 1, 0.95))
+      .simulate(n, false, { 8 });
+  cross.col(1).head(n / 2) = 1.0 - cross.col(1).head(n / 2).array();
+  EXPECT_GT(curvature_of(cross), 5.0);
+  Eigen::MatrixXd parabola = tools_stats::simulate_uniform(n, 2, false, { 7 });
+  parabola.col(1) = (parabola.col(0).array() - 0.5).square() +
+                    0.02 * tools_stats::qnorm(parabola).col(1).array();
+  EXPECT_GT(curvature_of(parabola), 5.0);
+}
+
+TEST(test_tools_stats, relative_curvature_is_symmetric)
+{
+  const Eigen::MatrixXd u =
+    Bicop(BicopFamily::clayton, 0, Eigen::MatrixXd::Constant(1, 1, 4.0))
+      .simulate(1000, false, { 5 });
+  const double curvature = curvature_of(u);
+  EXPECT_NEAR(
+    curvature_of(u.colwise().reverse()), curvature, 1e-12 * curvature);
+  EXPECT_NEAR(
+    curvature_of(u.rowwise().reverse()), curvature, 1e-12 * curvature);
+  // and so is the density mirrored in one variable
+  Eigen::MatrixXd mirrored = u;
+  mirrored.col(1) = 1.0 - u.col(1).array();
+  EXPECT_NEAR(curvature_of(mirrored), curvature, 1e-9 * curvature);
+}
+
 TEST(test_tools_stats, cxi_works)
 {
   std::vector<int> seeds = { 1, 2, 3, 4, 5 };

@@ -753,6 +753,83 @@ pairwise_cxi(const Eigen::MatrixXd& x, const Eigen::VectorXd& weights)
 }
 //! @}
 
+//! How strongly the density of two variables is curved: the integral of its
+//! squared Laplacian relative to that of a normal density, after a linear map
+//! to uncorrelated variables. It is one for a Gaussian, and grows as the mass
+//! concentrates on ridges or clusters.
+//!
+//! The integral is that of `|t|^4 |phi(t)|^2`, with `phi` the characteristic
+//! function. A sum over the integer frequencies up to the one where it peaks
+//! estimates it, with twice the noise subtracted from `|phi|^2`; see
+//! `docs/tll/tll_and_interpolation.tex`.
+//!
+//! @param x Two variables with mean zero and variance one.
+//! @param cor Their correlation, between -1 and 1, exclusive.
+//! @param weights Weights of the observations, summing to one.
+//! @param noise What sampling adds to `|phi|^2`: the sum of the squared
+//!   weights, where observations that repeat each other count as one.
+//! @return The ratio, zero if nothing stands out from the noise.
+inline double
+relative_curvature(const Eigen::MatrixXd& x,
+                   double cor,
+                   const Eigen::VectorXd& weights,
+                   double noise)
+{
+  constexpr int max_freq = 10;
+  constexpr int dim = max_freq + 1;
+  using Waves = Eigen::Array<double, Eigen::Dynamic, 2 * dim>;
+  // cos(k t) for k = 0, ..., max_freq, then sin(k t)
+  const auto waves = [](const Eigen::ArrayXd& t) {
+    Waves f(t.size(), 2 * dim);
+    f.col(0).setOnes();
+    f.col(1) = t.cos();
+    f.col(dim).setZero();
+    f.col(dim + 1) = t.sin();
+    for (int k = 2; k < dim; ++k) {
+      for (int j : { k, dim + k }) {
+        f.col(j) = 2.0 * f.col(1) * f.col(j - 1) - f.col(j - 2);
+      }
+    }
+    return f;
+  };
+
+  const Eigen::ArrayXd sum =
+    (x.col(0) + x.col(1)).array() / std::sqrt(2.0 * (1.0 + cor));
+  const Eigen::ArrayXd diff =
+    (x.col(0) - x.col(1)).array() / std::sqrt(2.0 * (1.0 - cor));
+  Eigen::Matrix<double, 2 * dim, 2 * dim> phi;
+  phi.setZero();
+  // batches that fit in cache
+  const Eigen::Index batch_size = 256;
+  for (Eigen::Index i = 0; i < x.rows(); i += batch_size) {
+    const Eigen::Index m = std::min(batch_size, x.rows() - i);
+    const Eigen::MatrixXd weighted =
+      weights.segment(i, m).asDiagonal() * waves(diff.segment(i, m)).matrix();
+    phi.noalias() += waves(sum.segment(i, m)).matrix().transpose() * weighted;
+  }
+  phi = phi.cwiseAbs2().eval();
+
+  // |phi|^2 over all integer frequencies, less twice its expectation under
+  // noise, by the squared length of the frequency
+  std::vector<double> terms(max_freq * max_freq + 1, 0.0);
+  for (int j = 0; j < dim; ++j) {
+    for (int k = 0; j * j + k * k <= max_freq * max_freq; ++k) {
+      const double count = (j > 0 ? 2.0 : 1.0) * (k > 0 ? 2.0 : 1.0);
+      const double power =
+        phi(j, k) + phi(j, dim + k) + phi(dim + j, k) + phi(dim + j, dim + k);
+      terms[j * j + k * k] += count * (power - 2.0 * noise);
+    }
+  }
+  double partial = 0.0;
+  double largest = 0.0;
+  for (size_t q = 0; q < terms.size(); ++q) {
+    partial += static_cast<double>(q * q) * terms[q];
+    largest = std::max(largest, partial);
+  }
+  // the integral is 2 pi for a standard normal density
+  return largest / (2.0 * constant::pi);
+}
+
 //! @brief Simulates from the multivariate Generalized Halton Sequence.
 //!
 //! For more information on Generalized Halton Sequence, see
