@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <array>
+#include <utility>
 #include <vinecopulib/bicop/kernel.hpp>
 
 namespace vinecopulib {
@@ -30,11 +32,12 @@ protected:
                                    const Eigen::MatrixXd& observations,
                                    const std::vector<size_t>& order = {});
 
-  Eigen::MatrixXd fit_local_likelihood(const Eigen::VectorXd& nodes,
-                                       const Eigen::MatrixXd& x_data,
-                                       const Eigen::Matrix2d& B,
-                                       const std::string& method,
-                                       const Eigen::VectorXd& weights);
+  std::pair<Eigen::MatrixXd, Eigen::MatrixXd> fit_local_likelihood(
+    const Eigen::VectorXd& nodes,
+    const Eigen::MatrixXd& x_data,
+    const Eigen::Matrix2d& B,
+    const std::string& method,
+    const Eigen::VectorXd& weights);
 
 private:
   static double regularization();
@@ -43,15 +46,12 @@ private:
                                       const Eigen::VectorXd& weights,
                                       const std::vector<size_t>& order = {});
 
-  //! The kernel-weighted moments of the observations around the grid points,
-  //! in whitened differences from them. Each array has one row per node in the
-  //! second coordinate and one column per node in the first.
   struct LocalMoments
   {
-    Eigen::ArrayXXd kernel; //!< sums of the kernel
-    Eigen::ArrayXXd weight; //!< sums of the kernel times the weights
-    Eigen::ArrayXXd mean1, mean2;
-    Eigen::ArrayXXd scatter11, scatter12, scatter22; //!< about the means
+    //! for `p` and `q`, the sums of `weight * kernel * d1^p * d2^q` over the
+    //! observations, with `d1` and `d2` their differences from a node
+    std::array<std::array<Eigen::MatrixXd, 3>, 3> sums;
+    Eigen::MatrixXd kernel; //!< sums of the kernel
   };
 
   static LocalMoments local_moments(const Eigen::VectorXd& nodes,

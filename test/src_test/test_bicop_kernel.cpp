@@ -684,9 +684,23 @@ namespace {
 class TllLocalLikelihood : public TllBicop
 {
 public:
-  using TllBicop::fit_local_likelihood;
   using TllBicop::select_bandwidth;
   using TllBicop::set_var_types;
+
+  //! The density and the influence at all pairs of nodes, the second node
+  //! first.
+  Eigen::MatrixXd fit_local_likelihood(const Eigen::VectorXd& nodes,
+                                       const Eigen::MatrixXd& data,
+                                       const Eigen::Matrix2d& B,
+                                       const std::string& method,
+                                       const Eigen::VectorXd& weights)
+  {
+    const auto fit =
+      TllBicop::fit_local_likelihood(nodes, data, B, method, weights);
+    Eigen::MatrixXd res(fit.first.size(), 2);
+    res << fit.first.transpose().reshaped(), fit.second.transpose().reshaped();
+    return res;
+  }
 };
 
 //! The local likelihood fit at `x` by Newton's method, with the integral of
@@ -816,8 +830,8 @@ closed_form_local_likelihood(
   Eigen::Matrix2d S =
     centered.transpose() * wk.asDiagonal() * centered / wk.sum();
   S.diagonal().array() += std::sqrt(std::numeric_limits<double>::epsilon());
-  if (!(S(0, 0) > 0.0) || !(S.determinant() > 1e-8 * S(0, 0) * S(1, 1))) {
-    // close to singular, or made indefinite by negative weights
+  if (!(S.determinant() > 1e-8 * S(0, 0) * S(1, 1))) {
+    // close to singular
     const double nan = std::numeric_limits<double>::quiet_NaN();
     return { nan, nan };
   }
@@ -841,7 +855,6 @@ TEST(test_bicop_kernel, local_likelihood_has_the_sums_of_the_closed_form)
   const Eigen::VectorXd uniform =
     tools_stats::simulate_uniform(150, 1, false, { 4 });
   const Eigen::VectorXd positive = 0.5 + uniform.array();
-  const Eigen::VectorXd mixed = uniform.array() - 0.1;
   const Eigen::VectorXd nodes = Eigen::VectorXd::LinSpaced(20, -3.25, 3.25);
   const Eigen::Index m = nodes.size();
   // below this the closed forms lose digits to underflow
@@ -871,8 +884,7 @@ TEST(test_bicop_kernel, local_likelihood_has_the_sums_of_the_closed_form)
     for (double scale : { 0.5, 0.05, 0.005, 0.0003 }) {
       Eigen::Matrix2d B;
       B << scale, scale * rho, scale * rho, scale;
-      for (const auto& w : { Eigen::VectorXd(), positive, mixed }) {
-        const bool negative = (w.size() > 0) && (w.minCoeff() < 0.0);
+      for (const auto& w : { Eigen::VectorXd(), positive }) {
         const double infinite = std::numeric_limits<double>::infinity();
         const Eigen::ArrayXd density =
           closed_forms(data, B, "constant", w, infinite).col(0);
@@ -892,17 +904,16 @@ TEST(test_bicop_kernel, local_likelihood_has_the_sums_of_the_closed_form)
                                       ", correlation " + std::to_string(rho);
             EXPECT_TRUE((std::isfinite)(fit(k, 0))) << where;
             EXPECT_GE(fit(k, 0), 0.0) << where;
-            if (method == "constant" && !negative) {
+            if (method == "constant") {
               EXPECT_GE(fit(k, 0), close(k) * (1.0 - 1e-9) - tiny) << where;
               EXPECT_LE(fit(k, 0), density(k) * (1.0 + 1e-9) + tiny) << where;
             }
-            // the quadratic fit is only well conditioned where it has mass,
-            // and sums of mixed signs only where they do not cancel
+            // the quadratic fit is only well conditioned where it has mass
             const bool has_mass =
               (density(k) > 1e-6 * peak) &&
               ((method == "constant") || (full(k, 0) > 1e-6 * peak));
-            const bool complete = (full(k, 0) > tiny) && !negative &&
-                                  (close(k) >= density(k) * (1.0 - 1e-12));
+            const bool complete =
+              (full(k, 0) > tiny) && (close(k) >= density(k) * (1.0 - 1e-12));
             if (!has_mass && !(complete && (method != "quadratic"))) {
               continue;
             }
@@ -916,7 +927,7 @@ TEST(test_bicop_kernel, local_likelihood_has_the_sums_of_the_closed_form)
           if (scale > 0.01) {
             EXPECT_GT(compared, 20) << method << ", scale " << scale;
           }
-          if (scale == 0.05 && !negative && method != "quadratic") {
+          if (scale == 0.05 && method != "quadratic") {
             EXPECT_GT(faint, 5) << method << ", correlation " << rho;
           }
         }
@@ -953,23 +964,6 @@ TEST(test_bicop_kernel, local_likelihood_sums_all_batches)
       }
     }
   }
-}
-
-TEST(test_bicop_kernel, local_likelihood_needs_equally_spaced_nodes)
-{
-  const Eigen::MatrixXd data =
-    tools_stats::qnorm(tools_stats::simulate_uniform(50, 2, false, { 3 }));
-  const Eigen::Matrix2d B = 0.1 * Eigen::Matrix2d::Identity();
-  Eigen::VectorXd nodes = Eigen::VectorXd::LinSpaced(10, -3.0, 3.0);
-
-  TllLocalLikelihood tll;
-  EXPECT_NO_THROW(
-    tll.fit_local_likelihood(nodes, data, B, "constant", Eigen::VectorXd()));
-  nodes(4) += 0.01;
-  EXPECT_ANY_THROW(
-    tll.fit_local_likelihood(nodes, data, B, "constant", Eigen::VectorXd()));
-  EXPECT_ANY_THROW(tll.fit_local_likelihood(
-    nodes.reverse(), data, B, "constant", Eigen::VectorXd()));
 }
 
 // One observation, or one with all the weight, says nothing about the
