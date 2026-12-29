@@ -679,8 +679,8 @@ relative_curvature(const Eigen::MatrixXd& x,
                    const Eigen::VectorXd& weights,
                    double noise)
 {
-  constexpr int max_freq = 10;
-  constexpr int dim = max_freq + 1;
+  static constexpr int max_freq = 10;
+  static constexpr int dim = max_freq + 1;
   using Waves = Eigen::Array<double, Eigen::Dynamic, 2 * dim>;
   // cos(k t) for k = 0, ..., max_freq, then sin(k t)
   const auto waves = [](const Eigen::ArrayXd& t) {
