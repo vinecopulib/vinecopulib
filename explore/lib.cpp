@@ -1,0 +1,28 @@
+// compile with -DAPI=L_x -Dvinecopulib=lib_x -DVARIANT=0 (main), 1 (#823), 2 (new)
+#include "lib.hpp"
+#include <vinecopulib.hpp>
+using namespace vinecopulib;
+namespace API {
+Eigen::Matrix2d band(const Eigen::MatrixXd& ps, const Eigen::VectorXd& w) { const Eigen::MatrixXd z = tools_stats::qnorm(ps);
+#if VARIANT == 0
+  return TllBicop().select_bandwidth(z, "constant", w);
+#else
+  return TllBicop().select_bandwidth(ps, z, "constant", w);
+#endif
+}
+double factor(const Eigen::MatrixXd& ps, const Eigen::VectorXd& w) { return band(ps, w)(0, 0) * std::pow((double)ps.rows(), 1. / 3); }
+double statistic(const Eigen::MatrixXd& ps, const Eigen::VectorXd& w) {
+#if VARIANT == 0
+  return tools_stats::pairwise_mcor(ps, w);
+#elif VARIANT == 1
+  return tools_stats::pseudo_obs_mcor(ps, w);
+#else
+  return tools_stats::pseudo_obs_phi2(ps, w);
+#endif
+}
+LibFit fit(const Eigen::MatrixXd& u, const std::string& types, const std::string& method, const Eigen::VectorXd& w, const Eigen::MatrixXd& g, const Eigen::MatrixXd& t) {
+  FitControlsBicop c({ BicopFamily::tll }); c.set_nonparametric_method(method); if (w.size()) c.set_weights(w);
+  Bicop b(BicopFamily::tll); b.set_var_types({ types.substr(0, 1), types.substr(1, 1) }); b.fit(u, c); LibFit o; o.ll = b.get_loglik(); o.npars = b.get_npars(); if (t.rows()) o.t = b.pdf(t);
+  const bool d = types != "cc"; const Eigen::MatrixXd ps = tools_stats::pair_soft_pseudo_obs(u, w, d ? tools_stats::default_soft_scale() : 0.0); o.factor = factor(ps, w);
+  b.set_var_types({ "c", "c" }); if (g.rows()) o.g = b.pdf(g); return o; }
+}

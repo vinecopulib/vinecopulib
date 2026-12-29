@@ -203,7 +203,7 @@ pairwise_mcor(const Eigen::MatrixXd& x,
               const Eigen::VectorXd& weights = Eigen::VectorXd());
 
 double
-pseudo_obs_mcor(const Eigen::MatrixXd& psobs,
+pseudo_obs_phi2(const Eigen::MatrixXd& psobs,
                 const Eigen::VectorXd& weights = Eigen::VectorXd());
 
 double

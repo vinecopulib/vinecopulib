@@ -67,15 +67,13 @@ TllBicop::select_bandwidth(const Eigen::MatrixXd& psobs,
     }
     mult = 1.5 * std::pow(n, -1.0 / (2.0 * degree + 1.0));
   }
-  double mcor = tools_stats::pseudo_obs_mcor(psobs, weights);
-  // a correlation within a quarter of its standard error of zero counts as that
-  // quarter: under dependence without a trend, the bandwidth would vanish
-  // with it
-  const double inv_n = (weights.size() > 0)
-                         ? weights.squaredNorm() / std::pow(weights.sum(), 2)
-                         : 1.0 / static_cast<double>(n);
-  const double abs_cor = std::max(std::fabs(cor), 0.25 * std::sqrt(inv_n));
-  double scale = std::pow(abs_cor / mcor, 0.5 * mcor);
+  // mult * cov suits a Gaussian copula, for which (1 + phi2) * (1 - cor^2) is
+  // one. A copula has a larger phi2 if its mass lies on ridges narrower than
+  // that, by this ratio; the optimal bandwidth is proportional to the width of
+  // a ridge to the power 5/3.
+  const double phi2 = tools_stats::pseudo_obs_phi2(psobs, weights);
+  const double ratio = std::max((1.0 + phi2) * (1.0 - cor * cor), 1.0);
+  const double scale = std::pow(ratio, -5.0 / 3.0);
 
   return mult * cov * scale;
 }

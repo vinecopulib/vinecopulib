@@ -665,16 +665,36 @@ pairwise_mcor(const Eigen::MatrixXd& x, const Eigen::VectorXd& weights)
   return ace_transforms(std::move(ranks), w).cor;
 }
 
-//! the `pairwise_mcor()` of `pair_soft_pseudo_obs()`, whose ranks are used as
-//! they are, so that soft ranks enter it.
+//! Pearson's mean square contingency `phi^2` of a pair, the integral of the
+//! squared copula density minus one, as far as five cosines of each rank see
+//! it: the sum of the squared Fourier coefficients of the density.
+//!
+//! It is zero under independence and `rho^2 / (1 - rho^2)` for a Gaussian
+//! copula. Every coefficient has the variance `sum(w^2)` under independence;
+//! this is subtracted, so the estimate can be negative.
+//!
+//! @param psobs Pseudo-observations as `pair_soft_pseudo_obs()` gives them.
+//! @param weights Weights of the observations; empty for equal ones.
 inline double
-pseudo_obs_mcor(const Eigen::MatrixXd& psobs, const Eigen::VectorXd& weights)
+pseudo_obs_phi2(const Eigen::MatrixXd& psobs, const Eigen::VectorXd& weights)
 {
   const Eigen::VectorXd w = normalize_weights(psobs.rows(), weights);
   // a pseudo-observation is the share of the weight up to and including the
   // observation, times n / (n + 1)
   const double scale = 1.0 + 1.0 / static_cast<double>(psobs.rows());
-  return ace_transforms((scale * psobs).colwise() - 0.5 * w, w).cor;
+  const auto cov = cosine_covariance((scale * psobs).colwise() - 0.5 * w, w);
+  const auto cov1 = cov.topLeftCorner<ace_dim, ace_dim>();
+  const auto cov2 = cov.bottomRightCorner<ace_dim, ace_dim>();
+  const double cross = cov.topRightCorner<ace_dim, ace_dim>().squaredNorm();
+  // `trace / squaredNorm` stands for the inverse of a covariance: exact if it
+  // is a multiple of a projection, such as 1/2 times the identity for ranks
+  // without ties
+  const double norm = cov1.squaredNorm() * cov2.squaredNorm();
+  if (!(norm > 1e-24)) {
+    return 0.0; // a constant variable
+  }
+  const double trace = cov1.trace() * cov2.trace();
+  return trace / norm * (cross - trace * w.squaredNorm());
 }
 
 //! @brief calculates the pairwise symmetrized Chatterjee's xi.
