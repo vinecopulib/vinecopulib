@@ -371,6 +371,14 @@ TEST(test_tools_stats, relative_curvature_is_the_sum_over_the_frequencies)
     w /= w.sum();
     const Eigen::ArrayXd s = (x.col(0) + x.col(1)) / std::sqrt(2.0 + 2.0 * rho);
     const Eigen::ArrayXd d = (x.col(0) - x.col(1)) / std::sqrt(2.0 - 2.0 * rho);
+    Eigen::MatrixXd power(21, 21); // |phi(j, k)|^2 for j, k = -10, ..., 10
+    for (int j = -10; j <= 10; ++j) {
+      for (int k = -10; k <= 10; ++k) {
+        const Eigen::ArrayXd angle = j * s + k * d;
+        power(j + 10, k + 10) = std::pow(w.dot(angle.cos().matrix()), 2) +
+                                std::pow(w.dot(angle.sin().matrix()), 2);
+      }
+    }
     for (double noise : { 0.0, w.squaredNorm(), 1.0 }) {
       double largest = 0.0;
       for (int radius2 = 0; radius2 <= 100; ++radius2) {
@@ -379,10 +387,7 @@ TEST(test_tools_stats, relative_curvature_is_the_sum_over_the_frequencies)
           for (int k = -10; k <= 10; ++k) {
             const int t2 = j * j + k * k;
             if (t2 <= radius2) {
-              const Eigen::ArrayXd angle = j * s + k * d;
-              const double power = std::pow(w.dot(angle.cos().matrix()), 2) +
-                                   std::pow(w.dot(angle.sin().matrix()), 2);
-              sum += t2 * t2 * (power - 2.0 * noise);
+              sum += t2 * t2 * (power(j + 10, k + 10) - 2.0 * noise);
             }
           }
         }
