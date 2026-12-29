@@ -437,16 +437,16 @@ find_latent_sample(const Eigen::MatrixXd& u, double b, size_t niter)
 //! @param x The sample.
 //! @param weights Weights of the observations, summing to one.
 inline Eigen::VectorXd
-mid_ranks(const Eigen::Ref<const Eigen::VectorXd>& x,
-          const Eigen::VectorXd& weights)
+mid_ranks(const std::vector<double>& x, const Eigen::VectorXd& weights)
 {
-  const auto order = tools_stl::get_order(wdm::utils::convert_vec(x));
+  const auto order = tools_stl::get_order(x);
   const auto at = [&](size_t i) { return static_cast<Eigen::Index>(order[i]); };
-  Eigen::VectorXd ranks(x.size());
+  Eigen::VectorXd ranks(weights.size());
   double below = 0.0;
   for (size_t i = 0, end = 0; i < order.size(); i = end) {
     double tied = weights(at(i));
-    for (end = i + 1; (end < order.size()) && (x(at(end)) == x(at(i))); ++end) {
+    for (end = i + 1; (end < order.size()) && (x[order[end]] == x[order[i]]);
+         ++end) {
       tied += weights(at(end));
     }
     for (size_t k = i; k < end; ++k) {
@@ -579,7 +579,8 @@ ace_transforms(Eigen::MatrixXd ranks, const Eigen::VectorXd& weights)
   return res;
 }
 
-//! weights of `n` observations that sum to one, equal ones if none are given
+//! weights of `n` observations that sum to one, equal ones if none are given;
+//! throws if they are not finite and nonnegative with a positive sum
 inline Eigen::VectorXd
 normalize_weights(Eigen::Index n, const Eigen::VectorXd& weights)
 {
@@ -590,6 +591,7 @@ normalize_weights(Eigen::Index n, const Eigen::VectorXd& weights)
     throw std::runtime_error("weights should have a length equal to "
                              "the number of rows in data");
   }
+  wdm::utils::validate_weights(wdm::utils::convert_vec(weights));
   return weights / weights.sum();
 }
 
@@ -615,7 +617,8 @@ ace(const Eigen::MatrixXd& data, const Eigen::VectorXd& weights)
 {
   const Eigen::VectorXd w = normalize_weights(data.rows(), weights);
   Eigen::MatrixXd ranks(data.rows(), 2);
-  ranks << mid_ranks(data.col(0), w), mid_ranks(data.col(1), w);
+  ranks << mid_ranks(wdm::utils::convert_vec(data.col(0)), w),
+    mid_ranks(wdm::utils::convert_vec(data.col(1)), w);
   auto coef = ace_transforms(ranks, w).coef;
   // the first transform increases with the ranks, as far as it is monotone
   Eigen::Index k = 0;
@@ -638,12 +641,27 @@ ace(const Eigen::MatrixXd& data, const Eigen::VectorXd& weights)
 //! definition. Zero if one of them is constant. As the transforms are smooth,
 //! it favors smooth dependence, and underestimates the maximal correlation if
 //! the dependence oscillates quickly.
+//!
+//! Observations with a missing value or weight are dropped. The result is NaN
+//! if fewer than two are left.
 inline double
 pairwise_mcor(const Eigen::MatrixXd& x, const Eigen::VectorXd& weights)
 {
-  const Eigen::VectorXd w = normalize_weights(x.rows(), weights);
-  Eigen::MatrixXd ranks(x.rows(), 2);
-  ranks << mid_ranks(x.col(0), w), mid_ranks(x.col(1), w);
+  // the checks of the other dependence measures
+  auto x1 = wdm::utils::convert_vec(x.col(0));
+  auto x2 = wdm::utils::convert_vec(x.col(1));
+  auto wvec = wdm::utils::convert_vec(weights);
+  wdm::utils::check_sizes(x1, x2, wvec);
+  if (wdm::utils::preproc(x1, x2, wvec, "pearson", true) == "return_nan") {
+    return std::numeric_limits<double>::quiet_NaN();
+  }
+  const auto size = [](const std::vector<double>& v) {
+    return static_cast<Eigen::Index>(v.size());
+  };
+  const Eigen::VectorXd w = normalize_weights(
+    size(x1), Eigen::Map<Eigen::VectorXd>(wvec.data(), size(wvec)));
+  Eigen::MatrixXd ranks(size(x1), 2);
+  ranks << mid_ranks(x1, w), mid_ranks(x2, w);
   return ace_transforms(std::move(ranks), w).cor;
 }
 

@@ -275,6 +275,40 @@ TEST(test_tools_stats, mcor_finds_dependence_beside_a_trend)
   EXPECT_GT(tools_stats::pairwise_mcor(saw), 0.75);
 }
 
+TEST(test_tools_stats, dependence_measures_check_the_weights)
+{
+  const Eigen::MatrixXd u = tools_stats::simulate_uniform(50, 2, false, { 1 });
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const double infinite = std::numeric_limits<double>::infinity();
+  Eigen::VectorXd weights = Eigen::VectorXd::Ones(50);
+  for (double weight : { -0.5, infinite }) {
+    weights(3) = weight;
+    EXPECT_ANY_THROW(tools_stats::pairwise_mcor(u, weights)) << weight;
+    EXPECT_ANY_THROW(tools_stats::pairwise_cxi(u, weights)) << weight;
+    EXPECT_ANY_THROW(tools_stats::ace(u, weights)) << weight;
+  }
+  weights.setZero();
+  EXPECT_ANY_THROW(tools_stats::pairwise_mcor(u, weights));
+  EXPECT_ANY_THROW(tools_stats::pairwise_cxi(u, weights));
+  EXPECT_ANY_THROW(tools_stats::ace(u, weights));
+  EXPECT_ANY_THROW(tools_stats::pairwise_mcor(u, weights.head(49)));
+
+  // observations with a missing value or weight are dropped
+  weights.setOnes();
+  weights(49) = nan;
+  Eigen::MatrixXd incomplete = u;
+  incomplete(48, 0) = nan;
+  EXPECT_NEAR(tools_stats::pairwise_mcor(incomplete, weights),
+              tools_stats::pairwise_mcor(u.topRows(48)),
+              1e-14);
+  EXPECT_NEAR(tools_stats::pairwise_cxi(incomplete, weights),
+              tools_stats::pairwise_cxi(u.topRows(48)),
+              1e-14);
+  EXPECT_ANY_THROW(tools_stats::ace(u, weights));
+
+  EXPECT_TRUE((std::isnan)(tools_stats::pairwise_mcor(u.topRows(1))));
+}
+
 TEST(test_tools_stats, ace_weights_count_observations)
 {
   const Bicop cop(BicopFamily::gumbel, 0, Eigen::MatrixXd::Constant(1, 1, 1.5));
@@ -364,7 +398,7 @@ TEST(test_tools_stats, mcor_of_symmetric_samples_is_not_rounding)
 
 TEST(test_tools_stats, ace_handles_small_and_constant_samples)
 {
-  for (Eigen::Index n = 1; n <= 16; ++n) {
+  for (Eigen::Index n = 2; n <= 16; ++n) {
     const Eigen::VectorXd weights = Eigen::VectorXd::LinSpaced(n, 0.5, 1.5);
     for (int seed = 1; seed <= 20; ++seed) {
       const Eigen::MatrixXd u = tools_stats::simulate_uniform(

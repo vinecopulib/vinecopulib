@@ -26,6 +26,10 @@
   rare cases by 30%. Computing the correlation takes a tenth of the time or less
   (#817, #823)
 
+* `tools_stats::pairwise_mcor()` treats weights and missing values like the
+  other dependence measures: infinite weights and weights that are all zero are
+  an error instead of NaN, and incomplete observations are dropped (#823)
+
 ### BUG FIXES
 
 * Selecting the truncation level or the threshold (`select_trunc_lvl`,
