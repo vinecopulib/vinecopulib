@@ -16,11 +16,11 @@
   change, by up to 0.02 for most copulas in large samples, and with them the
   bandwidth of every `tll` fit: typically by less than 1%, and by more under
   weak or non-monotone dependence. Computing it takes a tenth of the time or
-  less (#817, #NNN)
+  less (#817, #823)
 
 * `tools_stats::ace()` has no window, tolerance or iteration arguments anymore
   and standardizes with the weights. `cef()`, `win()`, `next_power_of_two()` and
-  `SmoothingWorkspace` are gone (#817, #NNN)
+  `SmoothingWorkspace` are gone (#817, #823)
 
 ### BUG FIXES
 
@@ -74,25 +74,25 @@
   margins, and gave perfectly dependent data a log-likelihood below that of
   independence. Regions without observations nearby now fall back to
   independence, and the density is positive everywhere. Other fits change by
-  about 1e-8, except for the log-likelihood of observations that had a density
-  of nearly zero (#818, #NNN)
+  about 1e-8 on top of the new bandwidth, except for the log-likelihood of
+  observations that had a density of nearly zero (#818, #823)
 
 * `Bicop::get_npars()` of quadratic `tll` fits is accurate where observations
-  lie close to a line, which changes AIC and BIC there (#818, #NNN)
+  lie close to a line, which changes AIC and BIC there (#818, #823)
 
 * The bandwidth of a `tll` fit no longer vanishes with the correlation of the
   normal scores in a sample without a trend, such as a U-shaped or ring-shaped
   one. A correlation of zero gave NaN. One below a quarter of its standard error
   now counts as that quarter, which also changes the bandwidth for about a fifth
-  of the samples from independent variables (#NNN)
+  of the samples from independent variables (#823)
 
 * The maximal correlation of a small or gridded sample is not rounding noise
   anymore: `tools_stats::pairwise_mcor()` could scale noise up to a correlation,
-  0.57 for the independent points of a 3 x 3 grid (#817, #NNN)
+  0.57 for the independent points of a 3 x 3 grid (#817, #823)
 
 * `tools_stats::dnorm()` underflows to zero in the far tails. With Eigen 3 it
   returned 2.2e-309 beyond |x| = 37.7, except for the last elements of an
-  array (#819, #NNN)
+  array (#819, #823)
 
 ### BUILD SYSTEM AND DEPENDENCIES
 
