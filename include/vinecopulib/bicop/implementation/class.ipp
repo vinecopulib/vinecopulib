@@ -2148,6 +2148,10 @@ Bicop::fit(const Eigen::MatrixXd& u, const FitControlsBicop& controls)
   if (get_family() != BicopFamily::indep) {
     check_any_observation(u_no_nan);
   }
+  if ((w.size() > 0) && (u_no_nan.rows() < u.rows())) {
+    // the weights of the discarded observations no longer count
+    w = w / w.sum() * w.size();
+  }
 
   bicop_->fit(prep_for_abstract(u_no_nan),
               method,

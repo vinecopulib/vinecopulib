@@ -86,6 +86,76 @@ TEST(test_weights, a_missing_weight_discards_its_observation_in_a_vine)
   }
 }
 
+TEST(test_weights, fit_and_select_agree_without_the_discarded_observations)
+{
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const Bicop cop(BicopFamily::clayton, 0, Eigen::VectorXd::Constant(1, 2.0));
+  const Eigen::MatrixXd u = cop.simulate(100, false, { 1 });
+  const Eigen::VectorXd w = Eigen::VectorXd::LinSpaced(100, 0.2, 1.8);
+  Eigen::MatrixXd u_missing = u;
+  u_missing.col(0).tail(15).setConstant(nan);
+  u_missing.col(1).segment(70, 15).setConstant(nan);
+  Eigen::VectorXd w_missing = w, w_zero = w;
+  w_missing.tail(30).setConstant(nan);
+  w_zero.tail(30).setZero();
+  const std::vector<std::pair<Eigen::MatrixXd, Eigen::VectorXd>> samples = {
+    { u_missing, w }, { u, w_missing }, { u, w_zero }
+  };
+
+  for (auto family :
+       { BicopFamily::clayton, BicopFamily::bb1, BicopFamily::tll }) {
+    FitControlsBicop controls({ family });
+    controls.set_preselect_families(false);
+    controls.set_allow_rotations(false);
+    controls.set_weights(w.head(70));
+    Bicop left(family);
+    left.fit(u.topRows(70), controls);
+    for (const auto& sample : samples) {
+      controls.set_weights(sample.second);
+      Bicop fit(family), select;
+      fit.fit(sample.first, controls);
+      select.select(sample.first, controls);
+      EXPECT_NEAR(fit.get_loglik(), left.get_loglik(), 1e-8)
+        << get_family_name(family);
+      EXPECT_NEAR(select.get_loglik(), left.get_loglik(), 1e-8)
+        << get_family_name(family);
+      EXPECT_TRUE(fit.get_parameters().isApprox(left.get_parameters(), 1e-5))
+        << get_family_name(family);
+    }
+  }
+}
+
+TEST(test_weights, fit_and_select_agree_on_a_vine_with_missing_values)
+{
+  // a pair is weighted by the observations it has, in every way to fit it
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const Bicop cop(BicopFamily::clayton, 0, Eigen::VectorXd::Constant(1, 1.0));
+  auto pcs = Vinecop::make_pair_copula_store(4);
+  for (auto& tree : pcs) {
+    std::fill(tree.begin(), tree.end(), cop);
+  }
+  const DVineStructure structure({ 1, 2, 3, 4 });
+  Eigen::MatrixXd u = Vinecop(structure, pcs).simulate(200, false, 1, { 1 });
+  u.col(3).segment(50, 40).setConstant(nan);
+  u.col(0).tail(30).setConstant(nan);
+
+  for (auto family : { BicopFamily::clayton, BicopFamily::tll }) {
+    FitControlsVinecop controls({ family });
+    controls.set_preselect_families(false);
+    controls.set_allow_rotations(false);
+    controls.set_weights(Eigen::VectorXd::LinSpaced(200, 0.2, 1.8));
+    Vinecop select(structure);
+    select.select(u, controls);
+    Vinecop fit = select, refit = select;
+    fit.fit(u, controls.get_fit_controls_bicop());
+    controls.set_select_families(false);
+    refit.select(u, controls);
+    EXPECT_NEAR(fit.get_loglik(), select.get_loglik(), 1e-8);
+    EXPECT_NEAR(refit.get_loglik(), select.get_loglik(), 1e-8);
+    EXPECT_NEAR(fit.get_bic(), select.get_bic(), 1e-8);
+  }
+}
+
 TEST(test_weights, rejects_unusable_weights)
 {
   const double inf = std::numeric_limits<double>::infinity();

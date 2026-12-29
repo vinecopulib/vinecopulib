@@ -9,6 +9,13 @@
   Fitting a family to data without a complete observation is an error, and so
   are `Bicop::bic()` and `mbic()` of such data (#824)
 
+* `Bicop::fit()` scales the weights to sum to the number of observations it
+  uses, after discarding incomplete ones and those with weight zero, as
+  `Bicop::select()` does. For such data, the log-likelihood, AIC, BIC and mBICv
+  of `Bicop::fit()`, `Vinecop::fit()`, and `Vinecop::select()` with
+  `select_families = false` change and agree with those of a selection. The
+  parameters stay the same (#824)
+
 * Selecting the truncation level (`select_trunc_lvl`) keeps the trees up to the
   level of smallest mBICv, as `Vinecop::get_mbicv()` reports it, among the trees
   fitted. Each tree is weighed against the independence copulas it replaces and
