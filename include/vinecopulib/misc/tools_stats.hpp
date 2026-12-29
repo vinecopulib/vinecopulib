@@ -200,17 +200,9 @@ pair_soft_pseudo_obs(const Eigen::MatrixXd& data,
 Eigen::VectorXd
 normalize_weights(Eigen::Index n, const Eigen::VectorXd& weights);
 
-Eigen::MatrixXd
-ace(const Eigen::MatrixXd& data,
-    const Eigen::VectorXd& weights = Eigen::VectorXd());
-
 double
 pairwise_mcor(const Eigen::MatrixXd& x,
               const Eigen::VectorXd& weights = Eigen::VectorXd());
-
-double
-pseudo_obs_mcor(const Eigen::MatrixXd& psobs,
-                const Eigen::VectorXd& weights = Eigen::VectorXd());
 
 double
 pairwise_cxi(const Eigen::MatrixXd& x,

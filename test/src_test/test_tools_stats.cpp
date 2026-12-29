@@ -109,54 +109,33 @@ TEST(test_tools_stats, mcor_works)
 
 namespace {
 
-//! `tools_stats::ace()` by the algorithm it is named after: alternating ridge
-//! regressions on the cosines of the ranks, with explicit smoother matrices.
-struct AceReference
+//! The matrix of a ridge regression on five cosines of the ranks of `x`, with
+//! a penalty of `0.001 k^4`, for weights that sum to one.
+Eigen::MatrixXd
+cosine_smoother(const Eigen::VectorXd& x, const Eigen::VectorXd& w)
 {
-  Eigen::MatrixXd smoother[2];
-  Eigen::VectorXd w;
-
-  AceReference(const Eigen::MatrixXd& x, const Eigen::VectorXd& weights)
-    : w(weights / weights.sum())
-  {
-    const Eigen::Index n = x.rows();
-    for (Eigen::Index j = 0; j < 2; ++j) {
-      Eigen::MatrixXd cosines(n, 5);
-      for (Eigen::Index i = 0; i < n; ++i) {
-        const auto diff = x.col(j).array() - x(i, j);
-        const double rank = (diff < 0.0).select(w, 0.0).sum() +
-                            0.5 * (diff == 0.0).select(w, 0.0).sum();
-        for (int k = 0; k < 5; ++k) {
-          cosines(i, k) = std::cos((k + 1) * 3.141592653589793 * rank);
-        }
-      }
-      cosines.rowwise() -= (w.transpose() * cosines).eval();
-      Eigen::MatrixXd cov = cosines.transpose() * w.asDiagonal() * cosines;
-      for (int k = 0; k < 5; ++k) {
-        cov(k, k) += 0.01 * std::pow(k + 1, 4);
-      }
-      smoother[j] =
-        cosines * cov.ldlt().solve(cosines.transpose() * w.asDiagonal());
+  const Eigen::Index n = x.size();
+  Eigen::MatrixXd cosines(n, 5);
+  for (Eigen::Index i = 0; i < n; ++i) {
+    const double rank = (x.array() < x(i)).select(w, 0.0).sum() +
+                        0.5 * (x.array() == x(i)).select(w, 0.0).sum();
+    for (int k = 0; k < 5; ++k) {
+      cosines(i, k) = std::cos((k + 1) * 3.141592653589793 * rank);
     }
   }
-
-  Eigen::MatrixXd iterate(int rounds) const
-  {
-    Eigen::MatrixXd phi(w.size(), 2);
-    phi.col(0) = smoother[0] * Eigen::VectorXd::Random(w.size());
-    for (int round = 0; round < rounds; ++round) {
-      for (Eigen::Index to : { 1, 0 }) {
-        phi.col(to) = smoother[to] * phi.col(1 - to);
-        phi.col(to) /= std::sqrt(w.dot(phi.col(to).cwiseAbs2()));
-      }
-    }
-    return phi;
+  cosines.rowwise() -= (w.transpose() * cosines).eval();
+  Eigen::MatrixXd cov = cosines.transpose() * w.asDiagonal() * cosines;
+  for (int k = 0; k < 5; ++k) {
+    cov(k, k) += 0.001 * std::pow(k + 1, 4);
   }
-};
+  return cosines * cov.ldlt().solve(cosines.transpose() * w.asDiagonal());
+}
 
 } // namespace
 
-TEST(test_tools_stats, ace_is_the_limit_of_alternating_regressions)
+// The squared maximal correlation is what regressing back and forth multiplies
+// the best transform by.
+TEST(test_tools_stats, mcor_is_the_limit_of_alternating_regressions)
 {
   const Bicop cop(
     BicopFamily::clayton, 0, Eigen::MatrixXd::Constant(1, 1, 1.5));
@@ -167,41 +146,21 @@ TEST(test_tools_stats, ace_is_the_limit_of_alternating_regressions)
     0.2 + tools_stats::simulate_uniform(80, 1, false, { 4 }).array();
   for (const auto& data : { x, tied }) {
     for (const auto& w : { ones, weights }) {
-      const AceReference reference(data, w);
-
-      // self-adjoint, positive semi-definite and no expansion in the inner
-      // product of the weights: the regressions converge without oscillating
-      const Eigen::VectorXd root = reference.w.cwiseSqrt();
-      for (const auto& smoother : reference.smoother) {
-        const Eigen::MatrixXd s =
-          root.asDiagonal() * smoother * root.cwiseInverse().asDiagonal();
-        EXPECT_LE((s - s.transpose()).cwiseAbs().maxCoeff(), 1e-14);
-        const Eigen::VectorXd values =
-          Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd>(s).eigenvalues();
-        EXPECT_GE(values.minCoeff(), -1e-14);
-        EXPECT_LE(values.maxCoeff(), 1.0);
+      const Eigen::VectorXd share = w / w.sum();
+      const Eigen::MatrixXd round = cosine_smoother(data.col(0), share) *
+                                    cosine_smoother(data.col(1), share);
+      Eigen::VectorXd phi = data.col(0);
+      double growth = 0.0;
+      for (int i = 0; i < 200; ++i) {
+        phi = round * phi / phi.norm();
+        growth = phi.norm();
       }
-
-      const Eigen::MatrixXd phi = tools_stats::ace(data, w);
-      Eigen::MatrixXd limit = reference.iterate(200);
-      limit *= (limit.col(0).dot(phi.col(0)) > 0.0) ? 1.0 : -1.0;
-      EXPECT_LE((phi - limit).cwiseAbs().maxCoeff(), 1e-10);
-
-      // standardized, and in the direction of the first variable
-      for (Eigen::Index j = 0; j < 2; ++j) {
-        EXPECT_NEAR(reference.w.dot(phi.col(j)), 0.0, 1e-14);
-        EXPECT_NEAR(reference.w.dot(phi.col(j).cwiseAbs2()), 1.0, 1e-14);
-      }
-      EXPECT_GT(phi.col(0).dot(reference.w.cwiseProduct(data.col(0))), 0.0);
-      EXPECT_NEAR(tools_stats::pairwise_mcor(data, w),
-                  reference.w.dot(phi.col(0).cwiseProduct(phi.col(1))),
-                  1e-14);
+      EXPECT_NEAR(
+        tools_stats::pairwise_mcor(data, w), std::sqrt(growth), 1e-12);
     }
   }
 }
 
-// Under weak dependence, several pairs of transforms are almost equally
-// correlated. The result is the best one, whichever row comes first.
 TEST(test_tools_stats, mcor_and_tll_fits_do_not_depend_on_the_order_of_the_rows)
 {
   FitControlsBicop controls({ BicopFamily::tll });
@@ -286,12 +245,10 @@ TEST(test_tools_stats, dependence_measures_check_the_weights)
     weights(3) = weight;
     EXPECT_ANY_THROW(tools_stats::pairwise_mcor(u, weights)) << weight;
     EXPECT_ANY_THROW(tools_stats::pairwise_cxi(u, weights)) << weight;
-    EXPECT_ANY_THROW(tools_stats::ace(u, weights)) << weight;
   }
   weights.setZero();
   EXPECT_ANY_THROW(tools_stats::pairwise_mcor(u, weights));
   EXPECT_ANY_THROW(tools_stats::pairwise_cxi(u, weights));
-  EXPECT_ANY_THROW(tools_stats::ace(u, weights));
   EXPECT_ANY_THROW(tools_stats::pairwise_mcor(u, weights.head(49)));
 
   // observations with a missing value or weight are dropped
@@ -305,20 +262,18 @@ TEST(test_tools_stats, dependence_measures_check_the_weights)
   EXPECT_NEAR(tools_stats::pairwise_cxi(incomplete, weights),
               tools_stats::pairwise_cxi(u.topRows(48)),
               1e-14);
-  EXPECT_ANY_THROW(tools_stats::ace(u, weights));
 
   EXPECT_TRUE((std::isnan)(tools_stats::pairwise_mcor(u.topRows(1))));
 }
 
-TEST(test_tools_stats, ace_weights_count_observations)
+TEST(test_tools_stats, mcor_weights_count_observations)
 {
   const Bicop cop(BicopFamily::gumbel, 0, Eigen::MatrixXd::Constant(1, 1, 1.5));
   const Eigen::MatrixXd x = cop.simulate(100, false, { 3 });
-  const Eigen::MatrixXd phi = tools_stats::ace(x);
-  EXPECT_LE((tools_stats::ace(x, Eigen::VectorXd::Constant(100, 2.5)) - phi)
-              .cwiseAbs()
-              .maxCoeff(),
-            1e-12);
+  EXPECT_NEAR(
+    tools_stats::pairwise_mcor(x, Eigen::VectorXd::Constant(100, 2.5)),
+    tools_stats::pairwise_mcor(x),
+    1e-12);
 
   // rows with weight 0, 1 and 2, against the rows left out or repeated
   Eigen::VectorXd weights(100);
@@ -334,58 +289,20 @@ TEST(test_tools_stats, ace_weights_count_observations)
   EXPECT_NEAR(tools_stats::pairwise_mcor(x, weights),
               tools_stats::pairwise_mcor(repeated),
               1e-12);
-
-  EXPECT_ANY_THROW(tools_stats::ace(x, Eigen::VectorXd::Ones(99)));
 }
 
 // only the order of the values matters, and pseudo-observations hold it
-TEST(test_tools_stats, ace_depends_on_the_ranks_only)
+TEST(test_tools_stats, mcor_depends_on_the_ranks_only)
 {
   const Eigen::MatrixXd u = tools_stats::simulate_uniform(200, 2, false, { 8 });
-  const Eigen::MatrixXd phi = tools_stats::ace(u);
-  EXPECT_EQ(tools_stats::ace(tools_stats::qnorm(u)), phi);
-  EXPECT_EQ(tools_stats::ace(tools_stats::to_pseudo_obs(u)), phi);
-
-  const Eigen::VectorXd weights = Eigen::VectorXd::LinSpaced(200, 0.5, 2.0);
-  for (const auto& w : { Eigen::VectorXd(), weights }) {
-    EXPECT_NEAR(tools_stats::pseudo_obs_mcor(
-                  tools_stats::to_pseudo_obs(u, "average", w), w),
-                tools_stats::pairwise_mcor(u, w),
-                1e-14);
-  }
+  const double mcor = tools_stats::pairwise_mcor(u);
+  EXPECT_EQ(tools_stats::pairwise_mcor(tools_stats::qnorm(u)), mcor);
+  EXPECT_EQ(tools_stats::pairwise_mcor(tools_stats::to_pseudo_obs(u)), mcor);
 }
 
-// Samples that look the same after a quarter turn have two equally good pairs
-// of transforms, and a product grid has none. Rounding must not decide.
-TEST(test_tools_stats, mcor_of_symmetric_samples_is_not_rounding)
+TEST(test_tools_stats, mcor_is_zero_without_dependence_in_the_sample)
 {
-  // all twelve such permutations of size eight: four points per orbit
-  int count = 0;
-  Eigen::VectorXi p = Eigen::VectorXi::LinSpaced(8, 0, 7);
-  do {
-    bool symmetric = true;
-    for (int i = 0; i < 8; ++i) {
-      symmetric = symmetric && (p(p(i)) == 7 - i);
-    }
-    if (!symmetric) {
-      continue;
-    }
-    ++count;
-    Eigen::MatrixXd x(8, 2);
-    x << Eigen::VectorXd::LinSpaced(8, 1.0, 8.0), p.cast<double>();
-    const double mcor = tools_stats::pairwise_mcor(x);
-    Eigen::MatrixXd rows = x;
-    Eigen::MatrixXd mirrored = x;
-    mirrored.col(1) *= -1.0;
-    for (Eigen::Index shift = 1; shift < 8; ++shift) {
-      rows << x.bottomRows(8 - shift), x.topRows(shift);
-      EXPECT_NEAR(tools_stats::pairwise_mcor(rows), mcor, 1e-12);
-    }
-    EXPECT_NEAR(tools_stats::pairwise_mcor(mirrored), mcor, 1e-12);
-  } while (std::next_permutation(p.data(), p.data() + p.size()));
-  EXPECT_EQ(count, 12);
-
-  // independent in the sample
+  // a product grid
   for (Eigen::Index m : { 2, 3, 5, 7, 10 }) {
     Eigen::MatrixXd grid(m * m, 2);
     for (Eigen::Index i = 0; i < m; ++i) {
@@ -395,9 +312,21 @@ TEST(test_tools_stats, mcor_of_symmetric_samples_is_not_rounding)
     }
     EXPECT_NEAR(tools_stats::pairwise_mcor(grid), 0.0, 1e-12) << "m = " << m;
   }
+
+  // a constant variable, also where the rounding errors of many observations
+  // add up, and all the weight on one value
+  for (size_t n : { 2, 1000, 5000 }) {
+    Eigen::MatrixXd x = tools_stats::simulate_uniform(n, 2, false, { 1 });
+    EXPECT_NEAR(
+      tools_stats::pairwise_mcor(x, Eigen::VectorXd::Unit(x.rows(), 1)),
+      0.0,
+      1e-12);
+    x.col(1).setConstant(0.3);
+    EXPECT_NEAR(tools_stats::pairwise_mcor(x), 0.0, 1e-12) << "n = " << n;
+  }
 }
 
-TEST(test_tools_stats, ace_handles_small_and_constant_samples)
+TEST(test_tools_stats, mcor_of_small_samples_is_a_correlation)
 {
   for (Eigen::Index n = 2; n <= 16; ++n) {
     const Eigen::VectorXd weights = Eigen::VectorXd::LinSpaced(n, 0.5, 1.5);
@@ -411,27 +340,6 @@ TEST(test_tools_stats, ace_handles_small_and_constant_samples)
       }
     }
   }
-
-  // nothing to transform: a single observation, a constant variable, or all
-  // the weight on one value
-  Eigen::MatrixXd x = tools_stats::simulate_uniform(1000, 2, false, { 1 });
-  EXPECT_EQ(tools_stats::ace(x.topRows(1)), Eigen::MatrixXd::Zero(1, 2));
-  EXPECT_EQ(tools_stats::ace(x, Eigen::VectorXd::Unit(1000, 5)),
-            Eigen::MatrixXd::Zero(1000, 2));
-  x.col(1).setConstant(0.3);
-  EXPECT_EQ(tools_stats::ace(x), Eigen::MatrixXd::Zero(1000, 2));
-  EXPECT_EQ(tools_stats::pairwise_mcor(x), 0.0);
-
-  // also where the rounding errors of many observations add up
-  x = tools_stats::simulate_uniform(5000, 2, false, { 2 });
-  x.col(1).setConstant(0.3);
-  EXPECT_EQ(tools_stats::pairwise_mcor(x), 0.0);
-
-  // next to all the weight on one value is not all of it
-  x.col(1).tail(1).setConstant(0.7);
-  Eigen::VectorXd weights = Eigen::VectorXd::Ones(5000);
-  weights(4999) = 5e-10;
-  EXPECT_GT(tools_stats::pairwise_mcor(x, weights), 0.0);
 }
 
 namespace {

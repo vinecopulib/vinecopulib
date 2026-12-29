@@ -837,17 +837,10 @@ EXCLUDE_PATTERNS       = */tools_stats_sobol.hpp */tools_stats_ghalton.hpp \
 
 # A friend declaration reaches the XML even with EXTRACT_PRIVATE = NO, and the
 # m.css site build cannot parse one; BicopView is internal in any case.
-# The last three are qualified rather than substrings: `*ace*` matched
-# `get_show_trace` / `set_show_trace`, dropping two public accessors from the
-# site and their doc comments from the check, and `*win*` is one rename away
-# from swallowing `winsorize_tau`. They name the TLL fit's smoothing helpers.
 EXCLUDE_SYMBOLS        = *BicopView* \
                          *relabel_one* \
                          *relabel_elements* \
-                         *BicopPtr* \
-                         vinecopulib::tools_stats::ace \
-                         vinecopulib::tools_stats::cef \
-                         vinecopulib::tools_stats::win
+                         *BicopPtr*
 
 # The EXAMPLE_PATH tag can be used to specify one or more files or directories
 # that contain example code fragments that are included (see the \include
