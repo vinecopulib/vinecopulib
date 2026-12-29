@@ -39,12 +39,12 @@ protected:
     const std::string& method,
     const Eigen::VectorXd& weights);
 
-private:
-  static double regularization();
-
   static Eigen::VectorXd multiplicity(const Eigen::MatrixXd& x,
                                       const Eigen::VectorXd& weights,
                                       const std::vector<size_t>& order = {});
+
+private:
+  static double regularization();
 
   struct LocalMoments
   {
