@@ -197,6 +197,30 @@ swaps_pair(const Eigen::MatrixXd& u)
   return false;
 }
 
+//! the order of a sample that holds its own ranks: the index of its smallest
+//! value, of the next one, and so on.
+//!
+//! `(n + 1) * x` rounds to the ranks if `x` holds pseudo-observations. If it
+//! rounds to every integer from 1 to `n`, these are the ranks whatever `x` is.
+//!
+//! @param x The sample.
+//! @return The order, or an empty vector if the values do not tell it.
+inline Eigen::VectorXi
+order_from_ranks(const Eigen::Ref<const Eigen::VectorXd>& x)
+{
+  Eigen::VectorXi order = Eigen::VectorXi::Constant(x.size(), -1);
+  const auto n = static_cast<double>(x.size());
+  for (Eigen::Index i = 0; i < x.size(); ++i) {
+    const double rank = std::floor((n + 1.0) * x(i) + 0.5);
+    if (!(rank >= 1.0) || !(rank <= n) ||
+        (order(static_cast<Eigen::Index>(rank) - 1) >= 0)) {
+      return Eigen::VectorXi();
+    }
+    order(static_cast<Eigen::Index>(rank) - 1) = static_cast<int>(i);
+  }
+  return order;
+}
+
 //! @brief Pseudo-observations of a pair, as a kernel pair copula ranks it.
 //!
 //! `to_pseudo_obs(pair, "random", weights, seeds, scale)` of the first two
@@ -213,6 +237,24 @@ pair_soft_pseudo_obs(const Eigen::MatrixXd& data,
                      double scale,
                      const std::vector<int>& seeds)
 {
+  if ((weights.size() == 0) && (scale == 0.0)) {
+    // pseudo-observations need no sorting
+    const Eigen::Index n = data.rows();
+    const std::array<Eigen::VectorXi, 2> order = {
+      order_from_ranks(data.col(0)), order_from_ranks(data.col(1))
+    };
+    if ((order[0].size() > 0) && (order[1].size() > 0)) {
+      Eigen::MatrixXd psobs(n, 2);
+      for (size_t j : { 0, 1 }) {
+        for (Eigen::Index k = 0; k < n; ++k) {
+          psobs(order[j](k), static_cast<Eigen::Index>(j)) =
+            static_cast<double>(k + 1) / static_cast<double>(n + 1);
+        }
+      }
+      return psobs;
+    }
+  }
+
   const bool swapped = swaps_pair(data);
   Eigen::MatrixXd pair = data.leftCols(2);
   if (swapped) {
@@ -445,18 +487,24 @@ find_latent_sample(const Eigen::MatrixXd& u, double b, size_t niter)
 inline Eigen::VectorXd
 mid_ranks(const std::vector<double>& x, const Eigen::VectorXd& weights)
 {
-  const auto order = tools_stl::get_order(x);
-  const auto at = [&](size_t i) { return static_cast<Eigen::Index>(order[i]); };
-  Eigen::VectorXd ranks(weights.size());
+  const Eigen::Map<const Eigen::VectorXd> values(x.data(), weights.size());
+  Eigen::VectorXi order = order_from_ranks(values);
+  if (order.size() == 0) {
+    const auto sorted = tools_stl::get_order(x);
+    order.resize(values.size());
+    std::copy(sorted.begin(), sorted.end(), order.data());
+  }
+  Eigen::VectorXd ranks(values.size());
   double below = 0.0;
-  for (size_t i = 0, end = 0; i < order.size(); i = end) {
-    double tied = weights(at(i));
-    for (end = i + 1; (end < order.size()) && (x[order[end]] == x[order[i]]);
+  for (Eigen::Index i = 0, end = 0; i < values.size(); i = end) {
+    double tied = weights(order(i));
+    for (end = i + 1;
+         (end < values.size()) && (values(order(end)) == values(order(i)));
          ++end) {
-      tied += weights(at(end));
+      tied += weights(order(end));
     }
-    for (size_t k = i; k < end; ++k) {
-      ranks(at(k)) = below + 0.5 * tied;
+    for (Eigen::Index k = i; k < end; ++k) {
+      ranks(order(k)) = below + 0.5 * tied;
     }
     below += tied;
   }

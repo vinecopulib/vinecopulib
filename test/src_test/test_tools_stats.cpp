@@ -513,6 +513,44 @@ TEST(test_tools_stats, degenerate_dimensions_throw)
   EXPECT_ANY_THROW(tools_stats::simulate_uniform(0, 2, true));
 }
 
+// Ranking pseudo-observations again gives them back, with their order read off
+// their values or found by sorting.
+TEST(test_tools_stats, pseudo_obs_of_a_pair_keep_their_ranks)
+{
+  // weighted ranks are not the ranks, so they are never read off the values
+  const Eigen::VectorXd weights =
+    0.5 + tools_stats::simulate_uniform(500, 1, false, { 4 }).array();
+  const Eigen::MatrixXd unweighted = tools_stats::to_pseudo_obs(
+    tools_stats::simulate_uniform(500, 2, false, { 7 }));
+  EXPECT_EQ(tools_stats::pair_soft_pseudo_obs(unweighted, weights, 0.0, { 5 }),
+            tools_stats::to_pseudo_obs(unweighted, "random", weights, { 5 }));
+  // the maximal correlation reads the order off, and weighs it
+  const Eigen::MatrixXd halved = 0.5 * unweighted;
+  EXPECT_EQ(tools_stats::pairwise_mcor(unweighted, weights),
+            tools_stats::pairwise_mcor(halved, weights));
+
+  for (int n : { 1, 2, 11, 500 }) {
+    const Eigen::MatrixXd u = tools_stats::simulate_uniform(n, 2, false, { 7 });
+    const Eigen::MatrixXd ranked = tools_stats::to_pseudo_obs(u);
+    // ranks up to a small error, and in one column only
+    const Eigen::MatrixXd close =
+      ranked.array() + (u.array() - 0.5) * 0.9 / (n + 1.0);
+    Eigen::MatrixXd mixed = ranked;
+    mixed.col(1) = u.col(1);
+    for (const auto& x : { ranked, u, close, mixed }) {
+      EXPECT_EQ(tools_stats::pair_soft_pseudo_obs(x, Eigen::VectorXd(), 0.0),
+                ranked)
+        << "n = " << n;
+    }
+    EXPECT_LE((tools_stats::pair_soft_pseudo_obs(
+                 1.0 - ranked.array(), Eigen::VectorXd(), 0.0) -
+               (1.0 - ranked.array()).matrix())
+                .cwiseAbs()
+                .maxCoeff(),
+              1e-15);
+  }
+}
+
 TEST(test_tools_stats, dpqnorm_work)
 {
   auto dnorm_boost = [](const Eigen::MatrixXd& x) {

@@ -36,9 +36,9 @@
 ### PERFORMANCE
 
 * Speed up `tll` fits: the sums over the observations at the grid points are
-  products of small matrices. They leave out observations more than ten
-  bandwidths away from a grid point. Fitted grids change in the last digits
-  (#816)
+  products of small matrices, and data that are pseudo-observations already
+  are not sorted again. The sums leave out observations more than ten bandwidths
+  away from a grid point. Fitted grids change in the last digits (#816)
 
 * Speed up `tll` fits to discrete data: finding the observations compatible
   with an interval-censored one takes less time, with the same result (#816)
