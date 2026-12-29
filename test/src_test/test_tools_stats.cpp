@@ -503,7 +503,7 @@ TEST(test_tools_stats, box_covering_finds_the_samples_between_the_bounds)
   };
   const Eigen::MatrixXd moved = tenths(2, 2).cwiseMax(0.0).cwiseMin(1.0);
   const Eigen::MatrixXd corners = tenths(4, 3);
-  for (uint16_t n_boxes : { 1, 2, 7, 10, 40 }) {
+  for (uint16_t n_boxes : std::vector<uint16_t>{ 1, 2, 7, 10, 40 }) {
     Eigen::MatrixXd u = tools_stats::simulate_uniform(n, 2, false, { 1 });
     tools_stats::BoxCovering covering(u, n_boxes);
     for (Eigen::Index i = 0; i < n; ++i) {
