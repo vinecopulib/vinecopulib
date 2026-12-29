@@ -320,17 +320,22 @@ other, bit for bit.
 
 \paragraph{Newton's method.} Under strong dependence the passes converge
 slowly, and after 25 of them Newton's method on the log scalings finishes
-(\code{newton\_margins}). Scaling $v_{kl}$ by $e^{a_k + b_l}$ moves the log
-margins, to first order, by
+(\code{newton\_margins}). Scaling $v_{kl}$ by $e^{a_k + b_l}$ makes both margins
+uniform where $(a, b)$ minimizes the convex function
+\begin{equation}
+  F(a, b) = \sum_{kl} w_k v_{kl} w_l\, e^{a_k + b_l} - w^\top (a + b),
+  \label{eq:dual}
+\end{equation}
+whose gradient at zero is $(w (r - \one), w (c - \one))$. The Newton step solves
 \[
-  \log r \leftarrow \log r + a + P b, \qquad
-  \log c \leftarrow \log c + b + Q a, \qquad
+  a + P b = -g_r, \qquad b + Q a = -g_c, \qquad
   P = \diag(r)^{-1} V D, \quad Q = \diag(c)^{-1} V^\top D,
 \]
-with $D = \diag(w)$. Setting both to zero and eliminating either unknown gives
+with $D = \diag(w)$, $g_r = \one - 1 / r$ and $g_c = \one - 1 / c$. Eliminating
+either unknown gives
 \begin{align*}
-  (I - PQ + \Pi_r)\, a &= P \log c - \log r, & b &= -\log c - Q a, \\
-  (I - QP + \Pi_c)\, b &= Q \log r - \log c, & a &= -\log r - P b,
+  (I - PQ + \Pi_r)\, a &= P g_c - g_r, & b &= -g_c - Q a, \\
+  (I - QP + \Pi_c)\, b &= Q g_r - g_c, & a &= -g_r - P b,
 \end{align*}
 and a step averages the two solutions, so that it commutes with transposition
 as a pass does. $P$ and $Q$ are row stochastic, so $I - PQ$ and $I - QP$ are
@@ -339,14 +344,16 @@ down leaves the grid unchanged. The pins $\Pi_r$ and $\Pi_c$ remove that
 direction, once per block: $(\Pi_r)_{kk'} = 1 / |\mathcal B|$ for rows $k, k'$
 of the same block $\mathcal B$, and likewise for columns; on a connected
 support, which every fit has because its grid is positive, both are the
-rank-one $\one\one^\top / m$. A step
-is halved until it lowers the residual, at most 30 times
-(Appendix~\ref{app:newton}).
+rank-one $\one\one^\top / m$. A step is halved until $F$ falls by at least a
+tenth of what its slope predicts, or no entry grows by more than a factor $e$,
+which implies it. The method converges from every positive grid
+(Appendix~\ref{app:newton}). The residual itself is no guide: along a step to
+the minimum it can rise first.
 
 \paragraph{Stopping.} Normalization stops once
 $\varepsilon \leq 8\,\epsilon_{\text{mach}}$, or once $\varepsilon < 10^{-12}$
-stops decreasing. Newton's method runs at most 50 steps; if it stalls before
-converging, the passes resume. A fit allows 2000 passes; setting a grid as
+stops decreasing. Newton's method runs at most 50 steps, after which the passes
+resume. A fit allows 2000 passes; setting a grid as
 parameters does not normalize it.
 
 \section{Evaluation}
@@ -577,16 +584,14 @@ Both have total mass one, so at most a mass of $\delta / 2$ changes place.
 \section{Newton's method for the margins}
 \label{app:newton}
 
-\paragraph{Linearization.} After scaling, the row margins are
-$\sum_l v_{kl} e^{a_k + b_l} w_l$, so
+\paragraph{The step.} The Hessian of $F$ at zero is
 \[
-  \log r_k(a, b) = a_k + \log \sum_l v_{kl} w_l e^{b_l}
-  = \log r_k + a_k + \sum_l P_{kl} b_l + O(\lVert b \rVert^2),
+  \begin{pmatrix} \diag(w r) & DVD \\ (DVD)^\top & \diag(w c) \end{pmatrix},
 \]
-with $P_{kl} = v_{kl} w_l / r_k$, and likewise for the columns with $Q$. The
-step solves $a + Pb = -\log r$ and $Qa + b = -\log c$.
+and dividing the rows of the Newton equations by $w r$ and $w c$ gives those of
+Section~\ref{sec:normalization}.
 
-\paragraph{Elimination and symmetry.} Substituting $a = -\log r - Pb$ into the
+\paragraph{Elimination and symmetry.} Substituting $a = -g_r - Pb$ into the
 second equation gives the system for $b$, and the other substitution the
 system for $a$. Transposing the grid swaps $r \leftrightarrow c$,
 $P \leftrightarrow Q$ and $a \leftrightarrow b$, so it swaps the two
@@ -605,10 +610,36 @@ Entries of $P$ and $Q$ below $10^{-150}$ are dropped, so products of two stay
 normal numbers. The blocks are found by a search over that graph, at every
 step.
 
-\paragraph{Line search.} The averaged step is applied in full and halved until
-the residual decreases. A step with non-finite margins counts as no decrease.
-When no halving decreases the residual, Newton's method stops, and the
-normalization reports convergence only if the residual is already below
-$10^{-12}$.
+\paragraph{Line search.} Let $(a, b)$ be the Newton step, $x_{kl} = a_k + b_l$,
+$m_{kl} = w_k v_{kl} w_l$, and $\lambda^2 = \sum_{kl} m_{kl} x_{kl}^2$, which is
+the quadratic form of the Hessian and minus the slope of $F$ along the step. With
+$\varphi(y) = e^y - 1 - y$,
+\[
+  F(ta, tb) = F(0, 0) - t \lambda^2 + \sum_{kl} m_{kl}\, \varphi(t x_{kl}) .
+\]
+As $\varphi(y) / y^2$ increases in $y$, $\varphi(y) \leq (e - 2) y^2$ for $y \leq
+1$. If $t \max_{kl} x_{kl} \leq 1$, that is, if no entry grows by more than a
+factor $e$, then
+\[
+  F(ta, tb) \leq F(0, 0) - t \bigl(1 - (e - 2) t\bigr) \lambda^2
+  \leq F(0, 0) - 0.28\, t \lambda^2 .
+\]
+The step is halved until this condition holds or $F$ has fallen by $0.1\, t
+\lambda^2$. The first case needs no value of $F$, whose rounding errors would
+hide the decrease close to the minimum. The change of $F$ in the second is that
+of the total mass, less $t\, w^\top (a + b)$.
+
+\paragraph{Convergence.} The weights sum to one, so
+\[
+  F(a, b) = \sum_{kl} m_{kl} e^{a_k + b_l} - w_k w_l (a_k + b_l),
+\]
+and for a positive grid every term grows without bound as $|a_k + b_l| \to
+\infty$. The sums $a_k + b_l$ thus stay in a compact set while $F$ decreases.
+As functions of these sums, $F$ is strictly convex, and on that set the steps are
+bounded and $t$ is bounded away from zero. $F$ falls by at least $0.1\, t
+\lambda^2$ in every step and is bounded below, so $\lambda \to 0$, and the grids
+converge to the one with uniform margins, in the end quadratically with $t = 1$.
+In floating point, the mass that links two parts of the grid must not vanish
+against the rounding errors of the margins, which the regularization ensures.
 
 \end{document}
