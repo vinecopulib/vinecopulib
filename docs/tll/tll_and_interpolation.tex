@@ -370,17 +370,13 @@ whose gradient at zero is $(w (r - \one), w (c - \one))$. The Newton step solves
 with $D = \diag(w)$, $g_r = \one - 1 / r$ and $g_c = \one - 1 / c$. Eliminating
 either unknown gives
 \begin{align*}
-  (I - PQ + \Pi_r)\, a &= P g_c - g_r, & b &= -g_c - Q a, \\
-  (I - QP + \Pi_c)\, b &= Q g_r - g_c, & a &= -g_r - P b,
+  (I - PQ + \Pi)\, a &= P g_c - g_r, & b &= -g_c - Q a, \\
+  (I - QP + \Pi)\, b &= Q g_r - g_c, & a &= -g_r - P b,
 \end{align*}
 and a step averages the two solutions, so that it commutes with transposition
 as a pass does. $P$ and $Q$ are row stochastic, so $I - PQ$ and $I - QP$ are
-singular: scaling the rows of a block of the grid's support up and its columns
-down leaves the grid unchanged. The pins $\Pi_r$ and $\Pi_c$ remove that
-direction, once per block: $(\Pi_r)_{kk'} = 1 / |\mathcal B|$ for rows $k, k'$
-of the same block $\mathcal B$, and likewise for columns; on a connected
-support, which every fit has because its grid is positive, both are the
-rank-one $\one\one^\top / m$. A step is halved until $F$ falls by at least a
+singular: scaling all rows up and all columns down leaves the grid unchanged.
+The pin $\Pi = \one\one^\top / m$ removes that direction. A step is halved until $F$ falls by at least a
 tenth of what its slope predicts, or no entry grows by more than a factor $e$,
 which implies it. In exact arithmetic, the method converges from every positive
 grid (Appendix~\ref{app:newton}). The residual itself is no guide: along a step to
@@ -636,17 +632,14 @@ $P \leftrightarrow Q$ and $a \leftrightarrow b$, so it swaps the two
 eliminations, and their average is unchanged: a grid and its transpose take
 transposed steps.
 
-\paragraph{Pins.} $P \one = \one$ and $Q \one = \one$, so $QP$ is row
-stochastic and $(I - QP)\one_{\mathcal B} = 0$ for the column indicator
-$\one_{\mathcal B}$ of every block $\mathcal B$ of the bipartite graph linking
-row $k$ and column $l$ when $v_{kl} > 0$: scaling a block's rows by $e^t$ and
-its columns by $e^{-t}$ leaves the grid unchanged. For an irreducible
-stochastic matrix $T$ and any $z$ with $z^\top \one \neq 0$, $I - T +
-\one z^\top$ is nonsingular; applied block by block with $z = \one /
-|\mathcal B|$, this makes $I - QP + \Pi_c$ and $I - PQ + \Pi_r$ nonsingular.
-Entries of $P$ and $Q$ below $10^{-150}$ are dropped, so products of two stay
-normal numbers. The blocks are found by a search over that graph, at every
-step.
+\paragraph{The pin.} $P \one = \one$ and $Q \one = \one$, so $QP$ is row
+stochastic and $(I - QP)\one = 0$: scaling the rows by $e^t$ and the columns by
+$e^{-t}$ leaves the grid unchanged. For an irreducible stochastic matrix $T$ and
+any $z$ with $z^\top \one \neq 0$, $I - T + \one z^\top$ is nonsingular; with $z =
+\one / m$, so are $I - QP + \Pi$ and $I - PQ + \Pi$ for a positive grid. If zeros
+divide a grid into blocks, there is one such direction per block. A ridge of
+$10^{-14}$ keeps the systems regular then, and what it adds to $a$ in a block it
+takes from $b$.
 
 \paragraph{Line search.} Let $(a, b)$ be the Newton step, $x_{kl} = a_k + b_l$,
 $m_{kl} = w_k v_{kl} w_l$, and $\lambda^2 = \sum_{kl} m_{kl} x_{kl}^2$, which is
@@ -679,8 +672,6 @@ bounded and $t$ is bounded away from zero. $F$ falls by at least $0.1\, t
 converge to the one with uniform margins, in the end quadratically with $t = 1$.
 In floating point, the mass that links two parts of the grid must not vanish
 against the rounding errors of the margins, which the regularization ensures for
-a fit. A grid set as parameters can violate it: of random grids with entries that
-span a factor of $10^{20}$ or less, none of 63,000 missed uniform margins, but 2
-of 9,000 did at $10^{30}$ and 2\% at $10^{60}$.
+a fit.
 
 \end{document}

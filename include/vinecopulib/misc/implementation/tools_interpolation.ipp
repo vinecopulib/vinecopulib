@@ -194,15 +194,16 @@ InterpolationGrid::normalize_margins(int max_iter)
   const double min_mass = 1e-20; // prevent 0/0
   double previous = std::numeric_limits<double>::infinity();
   const Eigen::VectorXd& w = weights_;
-  // the transpose is kept rather than left as an expression, so that both
-  // margins are the same product on a column-major matrix and transposing the
-  // grid swaps them bit for bit
-  Eigen::MatrixXd vt = values_.transpose();
+  Eigen::MatrixXd vt(m, m);
 
   const int newton_after = 25;
   const int newton_steps = 50;
 
   for (int k = 0; k < max_iter; ++k) {
+    // the transpose is materialized rather than left as an expression, so
+    // that both margins are the same product on a column-major matrix and
+    // transposing the grid swaps them bit for bit
+    vt = values_.transpose();
     const Eigen::VectorXd r = (values_ * w).cwiseMax(min_mass);
     const Eigen::VectorXd c = (vt * w).cwiseMax(min_mass);
     const double err = std::max((r.array() - 1.0).abs().maxCoeff(),
@@ -217,7 +218,6 @@ InterpolationGrid::normalize_margins(int max_iter)
       }
       // the passes resume from wherever the steps left the grid
       previous = std::numeric_limits<double>::infinity();
-      vt = values_.transpose();
       continue;
     }
 
@@ -237,9 +237,6 @@ InterpolationGrid::normalize_margins(int max_iter)
       for (ptrdiff_t i = 0; i < m; ++i) {
         values_(i, j) *= sr(i) * sc(j);
       }
-      for (ptrdiff_t i = 0; i < m; ++i) {
-        vt(i, j) *= sr(j) * sc(i);
-      }
     }
   }
 }
@@ -252,11 +249,9 @@ InterpolationGrid::normalize_margins(int max_iter)
 //! function \f$ \sum_{ij} w_i v_{ij} w_j e^{a_i + b_j} - w^\top (a + b) \f$.
 //! With \f$ P = \mathrm{diag}(1 / r) V W \f$ and
 //! \f$ Q = \mathrm{diag}(1 / c) V^\top W \f$, a step solves
-//! \f$ a + P b = 1 / r - 1 \f$ and \f$ b + Q a = 1 / c - 1 \f$. Both
-//! eliminations are solved, each pinned once per block of the support, and
-//! averaged. Every step decreases the function, so the margins of a positive
-//! grid converge, up to rounding: entries that span a factor of 1e30 or more
-//! can stall it.
+//! \f$ a + P b = 1 / r - 1 \f$ and \f$ b + Q a = 1 / c - 1 \f$; eliminating
+//! `a` and eliminating `b` are averaged, so that transposing the grid swaps
+//! them. Every step decreases the function.
 //!
 //! @param max_steps Maximum number of steps.
 //! @return Whether the margins converged.
@@ -268,71 +263,16 @@ InterpolationGrid::newton_margins(int max_steps)
   const double rounding = 1e-12;
   const double min_mass = 1e-20;
   const Eigen::VectorXd& w = weights_;
-  const Eigen::MatrixXd eye = Eigen::MatrixXd::Identity(m, m);
+  // Moving a constant from `a` to `b` changes nothing, and one pin settles it.
+  // The ridge does so for each block of a grid that zeros divide into several.
+  Eigen::MatrixXd pin =
+    Eigen::MatrixXd::Constant(m, m, 1.0 / static_cast<double>(m));
+  pin.diagonal().array() += 1.0 + 1e-14;
 
   // both margins as the same product on a column-major matrix, as in a pass
   Eigen::MatrixXd vt = values_.transpose();
   Eigen::VectorXd r = (values_ * w).cwiseMax(min_mass);
   Eigen::VectorXd c = (vt * w).cwiseMax(min_mass);
-  // `diag(1 / margin) v W`, without entries whose products would be subnormal
-  auto stochastic = [&](const Eigen::VectorXd& margin,
-                        const Eigen::MatrixXd& v) {
-    const Eigen::MatrixXd s =
-      margin.cwiseInverse().asDiagonal() * v * w.asDiagonal();
-    return Eigen::MatrixXd((s.array() < 1e-150).select(0.0, s));
-  };
-  // one pin `1 / |B|` per block `B` of the support; `1 / m` on a connected grid
-  const Eigen::MatrixXd pin =
-    Eigen::MatrixXd::Constant(m, m, 1.0 / static_cast<double>(m));
-  Eigen::MatrixXd pin_rows(m, m), pin_cols(m, m);
-  Eigen::Array<bool, Eigen::Dynamic, Eigen::Dynamic> linked(m, m);
-  std::vector<ptrdiff_t> block(2 * m), rows, cols, todo;
-  // whether the grid is connected; if not, sets `pin_rows` and `pin_cols`
-  auto connected = [&](const Eigen::MatrixXd& p, const Eigen::MatrixXd& q) {
-    linked = (p.array() > 0.0) || (q.transpose().array() > 0.0);
-    // nodes `0, ..., m - 1` are the rows and `m, ..., 2m - 1` the columns
-    std::fill(block.begin(), block.end(), -1);
-    rows.clear();
-    cols.clear();
-    for (ptrdiff_t start = 0; start < 2 * m; ++start) {
-      if (block[start] >= 0) {
-        continue;
-      }
-      const auto label = static_cast<ptrdiff_t>(rows.size());
-      rows.push_back(0);
-      cols.push_back(0);
-      block[start] = label;
-      todo.push_back(start);
-      while (!todo.empty()) {
-        const ptrdiff_t node = todo.back();
-        todo.pop_back();
-        const bool is_row = node < m;
-        ++(is_row ? rows : cols)[label];
-        for (ptrdiff_t k = 0; k < m; ++k) {
-          const ptrdiff_t other = is_row ? m + k : k;
-          if ((block[other] < 0) &&
-              (is_row ? linked(node, k) : linked(k, node - m))) {
-            block[other] = label;
-            todo.push_back(other);
-          }
-        }
-      }
-    }
-    if (rows.size() == 1) {
-      return true;
-    }
-    for (ptrdiff_t j = 0; j < m; ++j) {
-      for (ptrdiff_t i = 0; i < m; ++i) {
-        pin_rows(i, j) = (block[i] == block[j])
-                           ? 1.0 / static_cast<double>(rows[block[i]])
-                           : 0.0;
-        pin_cols(i, j) = (block[m + i] == block[m + j])
-                           ? 1.0 / static_cast<double>(cols[block[m + i]])
-                           : 0.0;
-      }
-    }
-    return false;
-  };
 
   double previous = std::numeric_limits<double>::infinity();
   Eigen::MatrixXd trial(m, m), trial_t(m, m);
@@ -347,18 +287,15 @@ InterpolationGrid::newton_margins(int max_steps)
     previous = err;
     const Eigen::VectorXd gr = dr.cwiseQuotient(r);
     const Eigen::VectorXd gc = dc.cwiseQuotient(c);
-    const Eigen::MatrixXd p = stochastic(r, values_);
-    const Eigen::MatrixXd q = stochastic(c, vt);
-    const bool whole = connected(p, q);
+    const Eigen::MatrixXd p =
+      r.cwiseInverse().asDiagonal() * values_ * w.asDiagonal();
+    const Eigen::MatrixXd q =
+      c.cwiseInverse().asDiagonal() * vt * w.asDiagonal();
     const Eigen::VectorXd b1 =
-      Eigen::MatrixXd(eye - q * p + (whole ? pin : pin_cols))
-        .partialPivLu()
-        .solve(q * gr - gc);
+      Eigen::MatrixXd(pin - q * p).partialPivLu().solve(q * gr - gc);
     const Eigen::VectorXd a1 = -gr - p * b1;
     const Eigen::VectorXd a2 =
-      Eigen::MatrixXd(eye - p * q + (whole ? pin : pin_rows))
-        .partialPivLu()
-        .solve(p * gc - gr);
+      Eigen::MatrixXd(pin - p * q).partialPivLu().solve(p * gc - gr);
     const Eigen::VectorXd b2 = -gc - q * a2;
     const Eigen::VectorXd a = (a1 + a2) / 2.0;
     const Eigen::VectorXd b = (b1 + b2) / 2.0;
