@@ -971,6 +971,67 @@ TEST(test_bicop_kernel, local_likelihood_needs_equally_spaced_nodes)
     nodes.reverse(), data, B, "constant", Eigen::VectorXd()));
 }
 
+// One observation, or one with all the weight, says nothing about the
+// dependence. The fit is independence then, and has mass in every sample.
+TEST(test_bicop_kernel, fits_to_few_observations_have_mass)
+{
+  const Eigen::MatrixXd center = Eigen::MatrixXd::Constant(1, 2, 0.5);
+  for (int n : { 1, 2, 3, 5, 8 }) {
+    const Eigen::MatrixXd u = tools_stats::simulate_uniform(n, 2, false, { 3 });
+    Eigen::MatrixXd discrete(n, 4);
+    discrete << (4.0 * u).array().ceil() / 4.0, (4.0 * u).array().floor() / 4.0;
+    Eigen::VectorXd one = Eigen::VectorXd::Zero(n);
+    one(n / 2) = 1.0;
+
+    for (const std::string method : { "constant", "linear", "quadratic" }) {
+      for (const std::string type : { "c", "d" }) {
+        for (const auto& weights : { Eigen::VectorXd(), one }) {
+          SCOPED_TRACE(testing::Message()
+                       << method << ", " << type << ", " << n
+                       << " observations, " << weights.size() << " weights");
+          FitControlsBicop controls({ BicopFamily::tll });
+          controls.set_nonparametric_method(method);
+          controls.set_weights(weights);
+          Bicop tll(BicopFamily::tll);
+          tll.set_var_types({ type, type });
+          tll.fit((type == "c") ? u : discrete, controls);
+          EXPECT_TRUE((std::isfinite)(tll.get_npars()));
+          EXPECT_TRUE((std::isfinite)(tll.get_loglik()));
+          EXPECT_TRUE((std::isfinite)(tll.get_tau()));
+
+          tll.set_var_types({ "c", "c" });
+          const bool single = (n == 1) || (weights.size() > 0);
+          EXPECT_NEAR(tll.hfunc1(center)(0), 0.5, single ? 0.01 : 0.49);
+        }
+      }
+    }
+  }
+}
+
+// Rows with a missing value or weight are dropped, and an infinite weight or a
+// sum of zero leaves none.
+TEST(test_bicop_kernel, fit_without_observations_is_an_error)
+{
+  const Eigen::MatrixXd u = tools_stats::simulate_uniform(20, 2, false, { 3 });
+  Eigen::MatrixXd discrete(20, 4);
+  discrete << (4.0 * u).array().ceil() / 4.0, (4.0 * u).array().floor() / 4.0;
+  Eigen::VectorXd infinite = Eigen::VectorXd::Ones(20);
+  infinite(4) = std::numeric_limits<double>::infinity();
+  FitControlsBicop controls({ BicopFamily::tll });
+  for (const std::string type : { "c", "d" }) {
+    Bicop tll(BicopFamily::tll);
+    tll.set_var_types({ type, type });
+    Eigen::MatrixXd data = (type == "c") ? u : discrete;
+    for (const auto& weights : { Eigen::VectorXd::Zero(20).eval(), infinite }) {
+      controls.set_weights(weights);
+      EXPECT_THROW(tll.fit(data, controls), std::runtime_error) << type;
+    }
+    controls.set_weights(Eigen::VectorXd());
+    data.setConstant(std::numeric_limits<double>::quiet_NaN());
+    EXPECT_THROW(tll.fit(data, controls), std::runtime_error) << type;
+  }
+}
+
 // With `K_i` the kernel at observation `i`, scaled to one at zero, the
 // influence of the constant fit is `1 / sum_i K_i`. The quadratic fit has six
 // coefficients where the constant one has one, and its influence is larger.
