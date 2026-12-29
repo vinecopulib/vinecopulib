@@ -48,13 +48,15 @@ TllBicop::select_bandwidth(const Eigen::MatrixXd& x,
                            const Eigen::MatrixXd& observations,
                            const Eigen::VectorXi& order)
 {
-  size_t n = x.rows();
   double cor = wdm::wdm(x, "cor", weights)(0, 1);
   cor = std::min(std::max(cor, -0.95), 0.95);
   Eigen::Matrix2d cov = Eigen::MatrixXd::Identity(2, 2);
   cov(0, 1) = cor;
   cov(1, 0) = cor;
 
+  const Eigen::VectorXd w = tools_stats::normalize_weights(x.rows(), weights);
+  // the effective sample size: with weights, fewer than there are rows
+  const double n = 1.0 / w.squaredNorm();
   double mult;
   if (method == "constant") {
     mult = std::pow(n, -1.0 / 3.0);
@@ -67,7 +69,6 @@ TllBicop::select_bandwidth(const Eigen::MatrixXd& x,
     }
     mult = 1.5 * std::pow(n, -1.0 / (2.0 * degree + 1.0));
   }
-  const Eigen::VectorXd w = tools_stats::normalize_weights(x.rows(), weights);
   // rows that repeat each other are one draw, unless both variables are
   // discrete: ties are natural then
   const bool discrete = (var_types_[0] == "d") && (var_types_[1] == "d");

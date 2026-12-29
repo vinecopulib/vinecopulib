@@ -187,12 +187,14 @@ The bandwidth matrix (\code{TllBicop::select\_bandwidth}) is
       \begin{pmatrix} 1 & \hat\rho \\ \hat\rho & 1 \end{pmatrix},
   \qquad
   h_n = \begin{cases}
-    n^{-1/3} & p = 0, \\
-    1.5\, n^{-1/(2p + 1)} & p = 1, 2,
+    n_e^{-1/3} & p = 0, \\
+    1.5\, n_e^{-1/(2p + 1)} & p = 1, 2,
   \end{cases}
   \label{eq:bandwidth}
 \end{equation}
-where $\kappa$ is \code{nonparametric\_mult}, $\hat\rho$ is the (weighted)
+where $\kappa$ is \code{nonparametric\_mult},
+$n_e = (\sum_i \omega_i)^2 / \sum_i \omega_i^2$ is the effective sample size
+($n$ without weights), $\hat\rho$ is the (weighted)
 Pearson correlation of the $Z_i$, clamped to $[-0.95, 0.95]$, and $\hat R$
 estimates the curvature of the density of the uncorrelated variables
 \[

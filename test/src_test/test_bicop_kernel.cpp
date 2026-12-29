@@ -9,6 +9,7 @@
 #include "include/test_utils.hpp"
 #include <cmath>
 #include <limits>
+#include <map>
 #include <tuple>
 #include <vinecopulib/bicop/tll.hpp>
 
@@ -1170,8 +1171,14 @@ TEST(test_bicop_kernel, fits_an_uncorrelated_sample)
 
 namespace {
 
+double
+effective_size(const Eigen::VectorXd& weights)
+{
+  return std::pow(weights.sum(), 2) / weights.squaredNorm();
+}
+
 //! What the bandwidth rule multiplies the variances of a constant fit by, next
-//! to the power of the sample size, for the normal scores `z` of
+//! to the power of the effective sample size, for the normal scores `z` of
 //! `observations`.
 double
 bandwidth_factor(const Eigen::MatrixXd& z,
@@ -1185,7 +1192,9 @@ bandwidth_factor(const Eigen::MatrixXd& z,
   const Eigen::Matrix2d B =
     tll.select_bandwidth(z, "constant", weights, observations, order);
   EXPECT_NEAR(B(0, 0), B(1, 1), 1e-15);
-  return B(0, 0) * std::cbrt(static_cast<double>(z.rows()));
+  return B(0, 0) * std::cbrt((weights.size() > 0)
+                               ? effective_size(weights)
+                               : static_cast<double>(z.rows()));
 }
 
 } // namespace
@@ -1255,7 +1264,8 @@ TEST(test_bicop_kernel, repeated_rows_do_not_collapse_the_bandwidth)
   // a fit breaks ties, but looks for copies in the values as recorded
   FitControlsBicop controls({ BicopFamily::tll });
   controls.set_weights(counts);
-  controls.set_nonparametric_mult(std::cbrt(n / counts.sum()));
+  controls.set_nonparametric_mult(
+    std::cbrt(effective_size(counts) / counts.sum()));
   Bicop fit_weighted(BicopFamily::tll);
   fit_weighted.fit(u, controls);
   Bicop fit_repeated(BicopFamily::tll);
@@ -1328,6 +1338,43 @@ TEST(test_bicop_kernel, bandwidth_does_not_depend_on_the_known_order)
     EXPECT_EQ(bandwidth_factor(z, u, {}, { "c", "c" }, order), factor);
     EXPECT_EQ(bandwidth_factor(z, u, {}, { "c", "c" }, order.reverse()),
               factor);
+  }
+}
+
+// Weights leave fewer effective observations than there are rows.
+TEST(test_bicop_kernel, bandwidth_uses_the_effective_sample_size)
+{
+  const Eigen::Index n = 400;
+  const Eigen::MatrixXd u = tools_stats::simulate_uniform(n, 2, false, { 4 });
+  const Eigen::MatrixXd z = tools_stats::qnorm(u);
+  const auto variance = [&](const std::string& method,
+                            const Eigen::VectorXd& weights,
+                            Eigen::Index rows) {
+    return TllLocalLikelihood().select_bandwidth(
+      z.topRows(rows), method, weights, u.topRows(rows))(0, 0);
+  };
+
+  // rows with weight zero are no observations
+  Eigen::VectorXd weights = Eigen::VectorXd::Ones(n);
+  weights.tail(n / 2).setZero();
+  for (const std::string method : { "constant", "linear", "quadratic" }) {
+    const double without = variance(method, {}, n / 2);
+    EXPECT_NEAR(variance(method, weights, n), without, 1e-12) << method;
+  }
+
+  // the data are independent, and both curvatures below that of a Gaussian
+  weights = Eigen::VectorXd::LinSpaced(n, 0.0, 1.0).array().pow(3);
+  const double ratio = static_cast<double>(n) / effective_size(weights);
+  ASSERT_GT(ratio, 2.0);
+  const std::map<std::string, double> powers = { { "constant", 1.0 / 3.0 },
+                                                 { "linear", 1.0 / 3.0 },
+                                                 { "quadratic", 0.2 } };
+  for (const auto& power : powers) {
+    EXPECT_NEAR(variance(power.first, weights, n) /
+                  variance(power.first, {}, n),
+                std::pow(ratio, power.second),
+                1e-12)
+      << power.first;
   }
 }
 
