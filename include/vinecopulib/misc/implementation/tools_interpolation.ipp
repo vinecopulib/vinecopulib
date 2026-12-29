@@ -197,7 +197,6 @@ InterpolationGrid::normalize_margins(int max_iter)
   Eigen::MatrixXd vt(m, m);
 
   const int newton_after = 25;
-  const int newton_steps = 50;
 
   for (int k = 0; k < max_iter; ++k) {
     // the transpose is materialized rather than left as an expression, so
@@ -213,12 +212,8 @@ InterpolationGrid::normalize_margins(int max_iter)
     }
     previous = err;
     if (k == newton_after) {
-      if (newton_margins(newton_steps)) {
-        break;
-      }
-      // the passes resume from wherever the steps left the grid
-      previous = std::numeric_limits<double>::infinity();
-      continue;
+      newton_margins();
+      break;
     }
 
     // Both orders are rank-one rescalings of the same values, so the second
@@ -252,11 +247,8 @@ InterpolationGrid::normalize_margins(int max_iter)
 //! \f$ a + P b = 1 / r - 1 \f$ and \f$ b + Q a = 1 / c - 1 \f$; eliminating
 //! `a` and eliminating `b` are averaged, so that transposing the grid swaps
 //! them. Every step decreases the function.
-//!
-//! @param max_steps Maximum number of steps.
-//! @return Whether the margins converged.
-inline bool
-InterpolationGrid::newton_margins(int max_steps)
+inline void
+InterpolationGrid::newton_margins()
 {
   const ptrdiff_t m = grid_points_.size();
   const double exact = 8 * std::numeric_limits<double>::epsilon();
@@ -276,13 +268,13 @@ InterpolationGrid::newton_margins(int max_steps)
 
   double previous = std::numeric_limits<double>::infinity();
   Eigen::MatrixXd trial(m, m), trial_t(m, m);
-  for (int step = 0; step < max_steps; ++step) {
+  for (int step = 0; step < 50; ++step) {
     const Eigen::VectorXd dr = r.array() - 1.0;
     const Eigen::VectorXd dc = c.array() - 1.0;
     const double err =
       std::max(dr.cwiseAbs().maxCoeff(), dc.cwiseAbs().maxCoeff());
     if ((err <= exact) || ((err < rounding) && (err >= previous))) {
-      return true;
+      return;
     }
     previous = err;
     const Eigen::VectorXd gr = dr.cwiseQuotient(r);
@@ -300,7 +292,7 @@ InterpolationGrid::newton_margins(int max_steps)
     const Eigen::VectorXd a = (a1 + a2) / 2.0;
     const Eigen::VectorXd b = (b1 + b2) / 2.0;
     if (!a.allFinite() || !b.allFinite()) {
-      return false;
+      return; // a line of zeros has no uniform margin
     }
 
     // Halve the step until the function falls by a tenth of what its slope
@@ -331,7 +323,6 @@ InterpolationGrid::newton_margins(int max_steps)
       }
     }
   }
-  return false;
 }
 
 //! @brief Bilinear interpolation in two dimensions.
@@ -413,8 +404,7 @@ InterpolationGrid::cond_quantile(double u_cond, double p, size_t cond_var) const
 {
   const CondLine line = cond_line(u_cond, cond_var);
   const ptrdiff_t last = grid_points_.size() - 1;
-  const double target = std::min(std::max(p, 1e-10), 1 - 1e-10) *
-                        std::max(cond_mass(line, last), 1e-20);
+  const double target = p * cond_mass(line, last);
 
   // the first cell whose right end reaches the target
   ptrdiff_t k = 0;

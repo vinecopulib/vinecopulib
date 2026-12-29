@@ -133,9 +133,8 @@ TEST(tools_interpolation, normalization_converges_where_rounding_hides_progress)
   }
 }
 
-// With almost no mass in a corner that covers more than half of each margin,
-// the Newton steps move the grid and then give up, and the passes take over.
-TEST(tools_interpolation, normalization_converges_after_failed_newton_steps)
+// Almost no mass in a corner that covers more than half of each margin.
+TEST(tools_interpolation, normalization_converges_with_an_empty_corner)
 {
   const auto [g, w] = grid_and_weights(30);
   for (double concentration : { 1.0, 5.0, 40.0 }) {
