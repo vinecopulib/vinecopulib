@@ -328,8 +328,10 @@ TEST(test_tools_stats, mcor_of_symmetric_samples_is_not_rounding)
   // independent in the sample
   for (Eigen::Index m : { 2, 3, 5, 7, 10 }) {
     Eigen::MatrixXd grid(m * m, 2);
-    for (Eigen::Index i = 0; i < m * m; ++i) {
-      grid.row(i) << static_cast<double>(i / m), static_cast<double>(i % m);
+    for (Eigen::Index i = 0; i < m; ++i) {
+      for (Eigen::Index j = 0; j < m; ++j) {
+        grid.row(i * m + j) << static_cast<double>(i), static_cast<double>(j);
+      }
     }
     EXPECT_NEAR(tools_stats::pairwise_mcor(grid), 0.0, 1e-12) << "m = " << m;
   }
