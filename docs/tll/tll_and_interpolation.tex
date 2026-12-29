@@ -355,8 +355,8 @@ of the same block $\mathcal B$, and likewise for columns; on a connected
 support, which every fit has because its grid is positive, both are the
 rank-one $\one\one^\top / m$. A step is halved until $F$ falls by at least a
 tenth of what its slope predicts, or no entry grows by more than a factor $e$,
-which implies it. The method converges from every positive grid
-(Appendix~\ref{app:newton}). The residual itself is no guide: along a step to
+which implies it. In exact arithmetic, the method converges from every positive
+grid (Appendix~\ref{app:newton}). The residual itself is no guide: along a step to
 the minimum it can rise first.
 
 \paragraph{Stopping.} Normalization stops once
@@ -649,6 +649,9 @@ bounded and $t$ is bounded away from zero. $F$ falls by at least $0.1\, t
 \lambda^2$ in every step and is bounded below, so $\lambda \to 0$, and the grids
 converge to the one with uniform margins, in the end quadratically with $t = 1$.
 In floating point, the mass that links two parts of the grid must not vanish
-against the rounding errors of the margins, which the regularization ensures.
+against the rounding errors of the margins, which the regularization ensures for
+a fit. A grid set as parameters can violate it: of random grids with entries that
+span a factor of $10^{20}$ or less, none of 63,000 missed uniform margins, but 2
+of 9,000 did at $10^{30}$ and 2\% at $10^{60}$.
 
 \end{document}

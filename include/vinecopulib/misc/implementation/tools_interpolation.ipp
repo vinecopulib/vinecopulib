@@ -246,7 +246,8 @@ InterpolationGrid::normalize_margins(int max_iter)
 //! \f$ a + P b = 1 / r - 1 \f$ and \f$ b + Q a = 1 / c - 1 \f$. Both
 //! eliminations are solved, each pinned once per block of the support, and
 //! averaged. Every step decreases the function, so the margins of a positive
-//! grid converge.
+//! grid converge, up to rounding: entries that span a factor of 1e30 or more
+//! can stall it.
 //!
 //! @param max_steps Maximum number of steps.
 //! @return Whether the margins converged.

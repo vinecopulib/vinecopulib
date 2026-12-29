@@ -683,6 +683,7 @@ class TllLocalLikelihood : public TllBicop
 {
 public:
   using TllBicop::fit_local_likelihood;
+  using TllBicop::select_bandwidth;
 };
 
 //! The local likelihood fit at `x` by Newton's method, with the integral of
@@ -836,6 +837,38 @@ TEST(test_bicop_kernel, fits_an_uncorrelated_sample)
         all_close(almost.get_parameters(), tll.get_parameters(), 1e-6, 1e-6))
         << label;
     }
+  }
+}
+
+// Without a trend, a quarter of the standard error of a correlation of zero
+// takes the place of the correlation. The weights enter that standard error.
+TEST(test_bicop_kernel, bandwidth_without_a_trend)
+{
+  const Eigen::Index n = 200;
+  Eigen::MatrixXd x(n, 2);
+  Eigen::VectorXd weights(n);
+  for (Eigen::Index i = 0; i < n / 2; ++i) {
+    const double z = 0.02 * (static_cast<double>(i) + 0.5);
+    x.row(i) << z, z * z;
+    x.row(n / 2 + i) << -z, z * z;
+    weights(i) = weights(n / 2 + i) = (i % 2 == 0) ? 1.0 : 9.0;
+  }
+
+  TllLocalLikelihood tll;
+  for (const auto& w : { Eigen::VectorXd(), weights }) {
+    const Eigen::MatrixXd psobs = tools_stats::to_pseudo_obs(x, "average", w);
+    const Eigen::MatrixXd z = tools_stats::qnorm(psobs);
+    const double mcor = tools_stats::pseudo_obs_mcor(psobs, w);
+    ASSERT_GT(mcor, 0.9);
+    // 200 observations, or 100 of weight one and 100 of weight nine
+    const double standard_error =
+      (w.size() == 0) ? std::sqrt(1.0 / 200.0) : std::sqrt(8200.0) / 1000.0;
+    ASSERT_LT(std::fabs(wdm::wdm(z, "cor", w)(0, 1)), 0.25 * standard_error);
+    const double expected = std::pow(200.0, -1.0 / 3.0) *
+                            std::pow(0.25 * standard_error / mcor, 0.5 * mcor);
+    EXPECT_NEAR(tll.select_bandwidth(psobs, z, "constant", w)(0, 0) / expected,
+                1.0,
+                1e-12);
   }
 }
 

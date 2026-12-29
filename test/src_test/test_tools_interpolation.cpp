@@ -118,6 +118,21 @@ TEST(tools_interpolation, normalization_converges_on_a_disconnected_surface)
   }
 }
 
+// Entries that differ by a factor of 1e30 or more: rounding hides the progress
+// of the Newton steps, and they have to go on.
+TEST(tools_interpolation, normalization_converges_where_rounding_hides_progress)
+{
+  const auto [g, w] = grid_and_weights(10);
+  Eigen::MatrixXd u = tools_stats::simulate_uniform(100, 1, false, { 180 });
+  u.resize(10, 10);
+  for (double low : { 1e-30, 1e-40 }) {
+    const Eigen::MatrixXd v = (u.array() < 0.3)
+                                .select(Eigen::MatrixXd::Ones(10, 10),
+                                        Eigen::MatrixXd::Constant(10, 10, low));
+    expect_normalized_and_equivariant(g, w, v, std::to_string(std::log10(low)));
+  }
+}
+
 // the masses over a partition of the first argument add up to the strip's
 TEST(tools_interpolation, rect_mass_telescopes_in_the_first_argument)
 {
