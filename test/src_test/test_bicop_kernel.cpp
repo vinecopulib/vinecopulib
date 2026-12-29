@@ -530,8 +530,10 @@ TEST(tll, local_likelihood_is_the_closed_form)
                                (w.size() > 0) ? w : Eigen::VectorXd::Ones(1500),
                                B,
                                method);
-          // where the sums are complete, and the covariance is resolved
-          if ((fit.kernel > 1e-10) && (fit.covariance > 1e-3)) {
+          // where the sums are complete, the covariance is resolved, and the
+          // exponent does not multiply rounding errors
+          if ((fit.kernel > 1e-10) && (fit.covariance > 1e-3) &&
+              (fit.density > 1e-20)) {
             EXPECT_NEAR(density(k), fit.density, 1e-9 * fit.density) << x;
             EXPECT_NEAR(influence(k), fit.influence, 1e-9 * fit.influence) << x;
             ++compared;
@@ -667,7 +669,7 @@ TEST(tll, repeated_rows_do_not_collapse_the_bandwidth)
     counts(i) = static_cast<double>((i * i) % 5);
     rows.insert(rows.end(), static_cast<size_t>(counts(i)), i);
   }
-  const Eigen::MatrixXd repeated = u(rows, Eigen::all);
+  const Eigen::MatrixXd repeated = u(rows, { 0, 1 });
   const auto n = static_cast<double>(rows.size());
   const double factor = std::cbrt(effective_size(counts));
   const double weighted = factor * bandwidth(u, counts);

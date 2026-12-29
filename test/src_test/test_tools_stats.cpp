@@ -171,7 +171,7 @@ TEST(test_tools_stats, mcor_depends_on_the_weighted_ranks_only)
     EXPECT_GT(std::fabs(weighted - mcor(u, {})), 1e-3);
     EXPECT_EQ(mcor(swap_pair(u), weights), weighted);
     EXPECT_EQ(mcor(u.array().exp(), weights), weighted);
-    EXPECT_NEAR(mcor(u(rows, Eigen::all), {}), weighted, 1e-12);
+    EXPECT_NEAR(mcor(u(rows, { 0, 1 }), {}), weighted, 1e-12);
     EXPECT_NEAR(mcor(u, 2.5 * weights), weighted, 1e-12);
     EXPECT_NEAR(
       mcor(u.colwise().reverse(), weights.reverse()), weighted, 1e-12);
