@@ -46,6 +46,7 @@ protected:
 private:
   static double regularization();
 
+  //! The kernel-weighted moments of the observations around the nodes.
   struct LocalMoments
   {
     //! for `p` and `q`, the sums of `weight * kernel * d1^p * d2^q` over the
