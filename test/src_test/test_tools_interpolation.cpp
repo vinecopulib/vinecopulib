@@ -4,319 +4,181 @@
 // the MIT license. For a copy, see the LICENSE file in the root directory of
 // vinecopulib or https://vinecopulib.github.io/vinecopulib/.
 
+#include "include/tll_test.hpp"
 #include "gtest/gtest.h"
+#include <cmath>
 #include <string>
 #include <utility>
-#include <vinecopulib.hpp>
+#include <vector>
 #include <vinecopulib/misc/tools_interpolation.hpp>
 
 namespace test_tools_interpolation {
-using namespace vinecopulib;
+using namespace test_tll;
 using tools_interpolation::InterpolationGrid;
 
 namespace {
 
-//! A grid whose margins are deliberately *not* exactly uniform, since it is
-//! the per-grid-line rescaling of a non-uniform margin that the rectangle
-//! probabilities have to reproduce.
-InterpolationGrid
-skewed_grid(int m)
-{
-  Eigen::VectorXd g(m);
-  for (int i = 0; i < m; ++i) {
-    g(i) = static_cast<double>(i) / (m - 1);
-  }
-  // a smooth positive surface, unequal spacing in the values
-  Eigen::MatrixXd v(m, m);
-  for (int i = 0; i < m; ++i) {
-    for (int j = 0; j < m; ++j) {
-      v(i, j) = 0.5 + std::exp(-3.0 * std::abs(g(i) - g(j))) + 0.2 * g(i);
-    }
-  }
-  return InterpolationGrid(g, v, 0);
-}
-
-//! An equally spaced grid on [0, 1] and its trapezoid weights.
-std::pair<Eigen::VectorXd, Eigen::VectorXd>
-grid_and_weights(int m)
-{
-  Eigen::VectorXd g(m);
-  for (int i = 0; i < m; ++i) {
-    g(i) = static_cast<double>(i) / (m - 1);
-  }
-  Eigen::VectorXd w(m);
-  w(0) = (g(1) - g(0)) / 2;
-  w(m - 1) = (g(m - 1) - g(m - 2)) / 2;
-  for (int i = 1; i < m - 1; ++i) {
-    w(i) = (g(i + 1) - g(i - 1)) / 2;
-  }
-  return { g, w };
-}
-
 //! `exp(-concentration * |g_i - g_j|)`, tilted off uniform margins.
 Eigen::MatrixXd
-concentrated_surface(const Eigen::VectorXd& g, double concentration)
+concentrated_surface(const Eigen::VectorXd& g,
+                     double concentration,
+                     double tilt)
 {
-  const auto m = g.size();
-  Eigen::MatrixXd v(m, m);
-  for (ptrdiff_t i = 0; i < m; ++i) {
-    for (ptrdiff_t j = 0; j < m; ++j) {
-      v(i, j) = std::exp(-concentration * std::abs(g(i) - g(j))) + 1e-3 * g(i);
-    }
-  }
-  return v;
+  return Eigen::MatrixXd::NullaryExpr(
+    g.size(), g.size(), [&](Eigen::Index i, Eigen::Index j) {
+      return std::exp(-concentration * std::abs(g(i) - g(j))) + tilt * g(i);
+    });
 }
 
-//! Both margins of the normalized `v` are uniform, and `v` and its transpose
-//! normalize to transposes of each other, bit for bit.
-void
-expect_normalized_and_equivariant(const Eigen::VectorXd& g,
-                                  const Eigen::VectorXd& w,
-                                  const Eigen::MatrixXd& v,
-                                  const std::string& label)
+//! A grid whose margins are deliberately not uniform: the integrals may not
+//! rely on it.
+InterpolationGrid
+skewed_grid(int m = 30)
 {
-  const Eigen::MatrixXd normalized = InterpolationGrid(g, v).get_values();
-  const double rows = ((normalized * w).array() - 1.0).abs().maxCoeff();
-  const double cols =
-    ((normalized.transpose() * w).array() - 1.0).abs().maxCoeff();
-  EXPECT_LT(std::max(rows, cols), 1e-13) << label;
-  const Eigen::MatrixXd flipped =
-    InterpolationGrid(g, Eigen::MatrixXd(v.transpose())).get_values();
-  EXPECT_TRUE((flipped.transpose().array() == normalized.array()).all())
-    << label;
+  const Eigen::VectorXd g = Eigen::VectorXd::LinSpaced(m, 0.0, 1.0);
+  return InterpolationGrid(
+    g, concentrated_surface(g, 3.0, 0.2).array() + 0.5, 0);
 }
 
 } // namespace
 
-// margins converge on concentrated surfaces, and transposes normalize alike
-TEST(tools_interpolation, normalization_converges_on_a_concentrated_surface)
+// Both margins of a normalized grid are uniform, and a grid and its transpose
+// normalize to transposes of each other, bit for bit.
+TEST(tools_interpolation, normalized_margins_are_uniform)
 {
-  const auto [g, w] = grid_and_weights(30);
-  for (double concentration : { 40.0, 200.0, 400.0 }) {
-    expect_normalized_and_equivariant(g,
-                                      w,
-                                      concentrated_surface(g, concentration),
-                                      std::to_string(concentration));
+  std::vector<Eigen::MatrixXd> grids;
+  for (int m : { 10, 30 }) {
+    const Eigen::VectorXd g = Eigen::VectorXd::LinSpaced(m, 0.0, 1.0);
+    for (double concentration : { 1.0, 5.0, 40.0, 200.0, 400.0 }) {
+      const Eigen::MatrixXd v = concentrated_surface(g, concentration, 0.3);
+      grids.push_back(v);
+      // almost no mass in a corner that covers more than half of each margin
+      grids.push_back(v);
+      grids.back().bottomRightCorner(m / 2 + 1, m / 2 + 1) *= 1e-30;
+      // zeros divide the grid into two blocks
+      for (int size : { 1, m / 2 }) {
+        grids.push_back(v);
+        grids.back().topRightCorner(size, m - size).setZero();
+        grids.back().bottomLeftCorner(m - size, size).setZero();
+      }
+    }
   }
-}
-
-// a support in two blocks, or with a corner of its own, converges too
-TEST(tools_interpolation, normalization_converges_on_a_disconnected_surface)
-{
-  const auto [g, w] = grid_and_weights(30);
-  for (double concentration : { 40.0, 200.0, 400.0 }) {
-    Eigen::MatrixXd halves = concentrated_surface(g, concentration);
-    halves.topRightCorner(15, 15).setZero();
-    halves.bottomLeftCorner(15, 15).setZero();
-    expect_normalized_and_equivariant(
-      g, w, halves, "halves, " + std::to_string(concentration));
-    Eigen::MatrixXd corner = concentrated_surface(g, concentration);
-    corner.row(0).tail(29).setZero();
-    corner.col(0).tail(29).setZero();
-    expect_normalized_and_equivariant(
-      g, w, corner, "corner, " + std::to_string(concentration));
-  }
-}
-
-// Entries that differ by a factor of 1e30 or more: rounding hides the progress
-// of the Newton steps, and they have to go on.
-TEST(tools_interpolation, normalization_converges_where_rounding_hides_progress)
-{
-  const auto [g, w] = grid_and_weights(10);
+  // entries that differ by a factor of 1e30 or more
   Eigen::MatrixXd u = tools_stats::simulate_uniform(100, 1, false, { 180 });
   u.resize(10, 10);
   for (double low : { 1e-30, 1e-40 }) {
-    const Eigen::MatrixXd v = (u.array() < 0.3)
-                                .select(Eigen::MatrixXd::Ones(10, 10),
-                                        Eigen::MatrixXd::Constant(10, 10, low));
-    expect_normalized_and_equivariant(g, w, v, std::to_string(std::log10(low)));
+    grids.push_back((u.array() < 0.3).select(1.0, u * 0.0).array() + low);
   }
-}
-
-// Almost no mass in a corner that covers more than half of each margin.
-TEST(tools_interpolation, normalization_converges_with_an_empty_corner)
-{
-  const auto [g, w] = grid_and_weights(30);
-  for (double concentration : { 1.0, 5.0, 40.0 }) {
-    Eigen::MatrixXd v = concentrated_surface(g, concentration);
-    v.bottomRightCorner(16, 16) *= 1e-30;
-    expect_normalized_and_equivariant(g, w, v, std::to_string(concentration));
+  for (size_t k = 0; k < grids.size(); ++k) {
+    const Eigen::VectorXd points =
+      Eigen::VectorXd::LinSpaced(grids[k].rows(), 0.0, 1.0);
+    const Eigen::MatrixXd values =
+      InterpolationGrid(points, grids[k]).get_values();
+    EXPECT_LT(margin_error(points, values), 1e-13) << k;
+    EXPECT_EQ(
+      InterpolationGrid(points, grids[k].transpose()).get_values().transpose(),
+      values)
+      << k;
   }
-}
-
-// the masses over a partition of the first argument add up to the strip's
-TEST(tools_interpolation, rect_mass_telescopes_in_the_first_argument)
-{
-  auto grid = skewed_grid(30);
-  for (int k : { 1, 2, 5, 16, 128, 1000 }) {
-    for (double b2 : { 0.125, 0.5, 0.875, 1.0 }) {
-      for (double width : { 1.0 / 8, 1.0 / 512 }) {
-        const double a2 = std::max(b2 - width, 0.0);
-        const double whole = grid.rect_mass(0.0, 1.0, a2, b2);
-        double total = 0.0;
-        for (int i = 0; i < k; ++i) {
-          total += grid.rect_mass(
-            static_cast<double>(i) / k, static_cast<double>(i + 1) / k, a2, b2);
-        }
-        EXPECT_NEAR(total, whole, 1e-14 * whole)
-          << "k = " << k << ", (a2, b2) = (" << a2 << ", " << b2 << ")";
-      }
-    }
-  }
-}
-
-// a grid and its transpose give the same masses and cdf, bit for bit
-TEST(tools_interpolation, mass_and_cdf_commute_with_transposition)
-{
-  const int m = 30;
-  auto grid = skewed_grid(m);
-  Eigen::VectorXd g(m);
-  for (int i = 0; i < m; ++i) {
-    g(i) = static_cast<double>(i) / (m - 1);
-  }
-  auto flipped =
-    InterpolationGrid(g, Eigen::MatrixXd(grid.get_values().transpose()), 0);
-  for (double a1 : { 0.0, 0.1, 0.4 }) {
-    for (double a2 : { 0.0, 0.15, 0.55 }) {
-      for (double width : { 0.3, 1.0 / 512 }) {
-        const double b1 = std::min(a1 + width, 1.0);
-        const double b2 = std::min(a2 + 2.0 * width, 1.0);
-        EXPECT_EQ(grid.rect_mass(a1, b1, a2, b2),
-                  flipped.rect_mass(a2, b2, a1, b1))
-          << "(a1, a2) = (" << a1 << ", " << a2 << "), width " << width;
-      }
-    }
-  }
-  Eigen::MatrixXd u(4, 2);
-  u << 0.3, 0.7, 0.05, 0.95, 1.0, 0.4, 0.5, 0.5;
-  const Eigen::MatrixXd swapped = u.rowwise().reverse();
+  // a line of zeros has no uniform margin, and the others stay finite
+  grids[0].row(3).setZero();
   EXPECT_TRUE(
-    (grid.integrate_2d(u).array() == flipped.integrate_2d(swapped).array())
-      .all());
+    InterpolationGrid(Eigen::VectorXd::LinSpaced(10, 0.0, 1.0), grids[0])
+      .get_values()
+      .allFinite());
 }
 
-// And summing over a partition of the second argument that starts at zero must
-// give the same answer as the single rectangle spanning it.
-TEST(tools_interpolation, rect_mass_telescopes_in_the_second_argument)
+// The masses of a partition add up to that of the whole, however fine it is.
+TEST(tools_interpolation, masses_add_up_over_a_partition)
 {
-  auto grid = skewed_grid(30);
-  for (double x0 : { 0.0, 0.25 }) {
-    for (double x1 : { 0.3, 1.0 }) {
-      const double y = 0.75;
-      const double whole = grid.rect_mass(x0, x1, 0.0, y);
-      for (int k : { 3, 17, 256 }) {
-        double total = 0.0;
+  const auto grid = skewed_grid();
+  for (int k : { 1, 5, 16, 128, 1000 }) {
+    const auto at = [k](int i) { return static_cast<double>(i) / k; };
+    for (double b : { 0.125, 0.875, 1.0 }) {
+      for (double a : { b - 1.0 / 8, b - 1.0 / 512 }) {
+        double rows = 0.0, cols = 0.0;
         for (int i = 0; i < k; ++i) {
-          total += grid.rect_mass(x0, x1, y * i / k, y * (i + 1) / k);
+          rows += grid.rect_mass(at(i), at(i + 1), a, b);
+          cols += grid.rect_mass(a, b, at(i), at(i + 1));
         }
-        EXPECT_NEAR(total, whole, 1e-14)
-          << "k = " << k << ", (x0, x1) = (" << x0 << ", " << x1 << ")";
+        EXPECT_NEAR(rows / grid.rect_mass(0.0, 1.0, a, b), 1.0, 1e-14) << k;
+        EXPECT_NEAR(cols / grid.rect_mass(a, b, 0.0, 1.0), 1.0, 1e-14) << k;
       }
     }
-  }
-}
-
-// A conditional distribution reaches 1, so a partition of the free argument
-// sums to exactly 1 -- both the numerator and the denominator are sums of
-// nonnegative terms, and the numerators partition the denominator.
-TEST(tools_interpolation, cond_interval_mass_partitions_to_one)
-{
-  auto grid = skewed_grid(30);
-  for (size_t cond_var : { 1u, 2u }) {
-    for (double u_cond : { 0.02, 0.3, 0.5, 0.97 }) {
-      for (int k : { 1, 4, 33, 512 }) {
+    for (size_t cond_var : { 1u, 2u }) {
+      for (double given : { 0.02, 0.5, 0.97 }) {
         double total = 0.0;
         for (int i = 0; i < k; ++i) {
-          total += grid.cond_interval_mass(u_cond,
-                                           static_cast<double>(i) / k,
-                                           static_cast<double>(i + 1) / k,
-                                           cond_var);
+          total += grid.cond_interval_mass(given, at(i), at(i + 1), cond_var);
         }
         EXPECT_NEAR(total, 1.0, 1e-14)
-          << "cond_var = " << cond_var << ", u_cond = " << u_cond
-          << ", k = " << k;
+          << cond_var << ", " << given << ", " << k;
       }
     }
   }
 }
 
-// An empty or inverted interval carries no probability, and the bounds may
-// arrive in either order -- rotating the data swaps a left limit past its own
-// value, so the routines orient the rectangle themselves.
-TEST(tools_interpolation, rect_mass_orients_its_own_bounds)
+// The mass of a narrow interval is not a difference of integrals, so it is
+// exact within a cell and across a grid point: its halves add up to it.
+TEST(tools_interpolation, narrow_intervals_are_exact)
 {
-  auto grid = skewed_grid(30);
+  const auto grid = skewed_grid(17); // grid points at k / 16
+  for (size_t cond_var : { 1u, 2u }) {
+    const auto mass = [&](double lo, double hi) {
+      return grid.cond_interval_mass(0.4, lo, hi, cond_var);
+    };
+    for (double w : { 1e-2, 1e-5, 1e-9 }) {
+      for (double lo : { 0.51, 0.5 - w / 2 }) {
+        const double halves = mass(lo, lo + w / 2) + mass(lo + w / 2, lo + w);
+        EXPECT_GT(halves, 0.0);
+        EXPECT_NEAR(mass(lo, lo + w) / halves, 1.0, 1e-12) << w << ", " << lo;
+      }
+    }
+  }
+}
+
+// Rotating the data moves a left limit past its own value, so bounds come in
+// either order. Those outside the unit interval are clipped to it.
+TEST(tools_interpolation, masses_orient_and_clip_their_bounds)
+{
+  const auto grid = skewed_grid();
   const double p = grid.rect_mass(0.2, 0.35, 0.6, 0.9);
   EXPECT_GT(p, 0.0);
-  EXPECT_DOUBLE_EQ(grid.rect_mass(0.35, 0.2, 0.6, 0.9), p);
-  EXPECT_DOUBLE_EQ(grid.rect_mass(0.2, 0.35, 0.9, 0.6), p);
-  EXPECT_DOUBLE_EQ(grid.rect_mass(0.35, 0.2, 0.9, 0.6), p);
-  EXPECT_DOUBLE_EQ(grid.rect_mass(0.3, 0.3, 0.6, 0.9), 0.0);
-  EXPECT_DOUBLE_EQ(grid.rect_mass(0.2, 0.35, 0.7, 0.7), 0.0);
-
-  const double q = grid.cond_interval_mass(0.4, 0.2, 0.35, 1);
-  EXPECT_GT(q, 0.0);
-  EXPECT_DOUBLE_EQ(grid.cond_interval_mass(0.4, 0.35, 0.2, 1), q);
-  EXPECT_DOUBLE_EQ(grid.cond_interval_mass(0.4, 0.3, 0.3, 1), 0.0);
-}
-
-// A narrow interval is built from the overlap's own width, not from a
-// difference of cumulative integrals, so it stays exact whether it sits inside
-// one cell or straddles a grid point -- and splitting it must reproduce it.
-TEST(tools_interpolation, narrow_intervals_are_exact_within_and_across_cells)
-{
-  auto grid = skewed_grid(17); // grid points at k / 16
-  const double knot = 8.0 / 16;
+  EXPECT_EQ(grid.rect_mass(0.35, 0.2, 0.6, 0.9), p);
+  EXPECT_EQ(grid.rect_mass(0.2, 0.35, 0.9, 0.6), p);
+  EXPECT_EQ(grid.rect_mass(0.3, 0.3, 0.6, 0.9), 0.0);
+  EXPECT_EQ(grid.rect_mass(0.2, 0.35, 0.7, 0.7), 0.0);
   for (size_t cond_var : { 1u, 2u }) {
-    for (double w : { 1e-2, 1e-5, 1e-9 }) {
-      for (double lo : { knot + 1e-2, knot - w / 2 }) { // inside, straddling
-        const double m = grid.cond_interval_mass(0.4, lo, lo + w, cond_var);
-        EXPECT_GT(m, 0.0);
-        const double split =
-          grid.cond_interval_mass(0.4, lo, lo + w / 2, cond_var) +
-          grid.cond_interval_mass(0.4, lo + w / 2, lo + w, cond_var);
-        EXPECT_NEAR(m, split, 1e-12 * m)
-          << "cond_var " << cond_var << ", width " << w << ", lo " << lo;
-      }
-    }
+    const auto mass = [&](double lo, double hi) {
+      return grid.cond_interval_mass(0.4, lo, hi, cond_var);
+    };
+    EXPECT_GT(mass(0.2, 0.35), 0.0);
+    EXPECT_EQ(mass(0.35, 0.2), mass(0.2, 0.35));
+    EXPECT_EQ(mass(0.3, 0.3), 0.0);
+    EXPECT_EQ(mass(1.0, 1.0), 0.0);
+    EXPECT_EQ(mass(-0.5, 0.25), mass(0.0, 0.25));
+    EXPECT_EQ(mass(0.75, 1.5), mass(0.75, 1.0));
   }
 }
 
-// An interval mass is not a clipped probability: the whole line is exactly one,
-// an empty interval exactly zero, and bounds outside the unit interval clip to
-// it rather than contributing.
-TEST(tools_interpolation, conditional_interval_mass_handles_the_boundary)
+// The mass of a rectangle is the difference of the distribution function at its
+// corners. A grid and its transpose give the same ones, bit for bit.
+TEST(tools_interpolation, rect_mass_belongs_to_the_distribution_function)
 {
-  auto grid = skewed_grid(30);
-  for (size_t cond_var : { 1u, 2u }) {
-    EXPECT_NEAR(grid.cond_interval_mass(0.4, 0.0, 1.0, cond_var), 1.0, 1e-14);
-    EXPECT_DOUBLE_EQ(grid.cond_interval_mass(0.4, 0.3, 0.3, cond_var), 0.0);
-    EXPECT_DOUBLE_EQ(grid.cond_interval_mass(0.4, 1.0, 1.0, cond_var), 0.0);
-    EXPECT_DOUBLE_EQ(grid.cond_interval_mass(0.4, -0.5, 0.25, cond_var),
-                     grid.cond_interval_mass(0.4, 0.0, 0.25, cond_var));
-    EXPECT_DOUBLE_EQ(grid.cond_interval_mass(0.4, 0.75, 1.5, cond_var),
-                     grid.cond_interval_mass(0.4, 0.75, 1.0, cond_var));
-  }
-}
-
-// `integrate_1d` is that mass over `[0, u]`, clipped because it is consumed as
-// a probability, and `inverse_integrate_1d` inverts it.
-TEST(tools_interpolation, conditional_cdf_and_quantile_agree)
-{
-  auto grid = skewed_grid(30);
-  for (size_t cond_var : { 1u, 2u }) {
-    for (double u_cond : { 0.1, 0.5, 0.9 }) {
-      for (double u : { 0.05, 0.25, 0.5, 0.75, 0.95 }) {
-        Eigen::MatrixXd q(1, 2);
-        q << (cond_var == 1 ? u_cond : u), (cond_var == 1 ? u : u_cond);
-        const double p = grid.integrate_1d(q, cond_var)(0);
-        EXPECT_NEAR(p, grid.cond_interval_mass(u_cond, 0.0, u, cond_var), 1e-14)
-          << "cond_var " << cond_var << ", u_cond " << u_cond << ", u " << u;
-
-        Eigen::MatrixXd probe(1, 2);
-        probe << (cond_var == 1 ? u_cond : p), (cond_var == 1 ? p : u_cond);
-        EXPECT_NEAR(grid.inverse_integrate_1d(probe, cond_var)(0), u, 1e-9)
-          << "cond_var " << cond_var << ", u_cond " << u_cond << ", u " << u;
+  auto grid = skewed_grid();
+  auto flipped = grid;
+  flipped.flip();
+  for (double a1 : { 0.0, 0.1, 0.4 }) {
+    for (double a2 : { 0.0, 0.1, 0.55 }) {
+      for (double width : { 0.4, 1.0 / 512 }) {
+        const double b1 = a1 + width, b2 = a2 + width;
+        Eigen::MatrixXd corners(4, 2);
+        corners << b1, b2, a1, a2, a1, b2, b1, a2;
+        const Eigen::Vector4d c = grid.integrate_2d(corners);
+        const double mass = grid.rect_mass(a1, b1, a2, b2);
+        EXPECT_NEAR(mass, c(0) + c(1) - c(2) - c(3), 2e-10) << a1 << ", " << a2;
+        EXPECT_EQ(flipped.rect_mass(a2, b2, a1, b1), mass);
+        EXPECT_EQ(flipped.integrate_2d(corners.rowwise().reverse()), c);
       }
     }
   }
@@ -325,62 +187,47 @@ TEST(tools_interpolation, conditional_cdf_and_quantile_agree)
 // On and between the nodes of an unequally spaced grid, with a density that
 // vanishes on whole cells: the cdf is the mass over `[0, u]`, and the quantile
 // is the smallest point at which the cdf reaches the level.
-TEST(tools_interpolation, conditional_cdf_and_quantile_handle_empty_cells)
+TEST(tools_interpolation, conditional_quantiles_invert_the_cdf)
 {
-  const int m = 30;
-  const Eigen::VectorXd z = Eigen::VectorXd::LinSpaced(m, -3.25, 3.25);
-  const Eigen::VectorXd g = tools_stats::pnorm(z);
-  Eigen::MatrixXd v = concentrated_surface(g, 20.0);
-  v.topRightCorner(m / 2, m / 2).setZero();
-  v.bottomLeftCorner(m / 2, m / 2).setZero();
-  InterpolationGrid grid(g, v);
-
-  Eigen::VectorXd points(2 * m + 1);
-  points << g, 0.5 * (g.head(m - 1) + g.tail(m - 1)), 0.0, 1.0;
-  for (size_t cond_var : { 1u, 2u }) {
-    const Eigen::Index free = (cond_var == 1) ? 1 : 0;
-    for (Eigen::Index c = 0; c < points.size(); ++c) {
-      const double u_cond = points(c);
-      Eigen::MatrixXd q = Eigen::MatrixXd::Constant(points.size(), 2, u_cond);
-      q.col(free) = points;
-      const Eigen::VectorXd p = grid.integrate_1d(q, cond_var);
-      for (Eigen::Index k = 0; k < p.size(); ++k) {
-        const double mass =
-          grid.cond_interval_mass(u_cond, 0.0, points(k), cond_var);
-        EXPECT_NEAR(p(k), std::min(std::max(mass, 1e-10), 1 - 1e-10), 1e-14)
-          << "cond_var " << cond_var << ", " << u_cond << ", " << points(k);
-      }
-
-      q.col(free) = Eigen::VectorXd::LinSpaced(points.size(), 0.001, 0.999);
-      const Eigen::VectorXd level = q.col(free);
-      const Eigen::VectorXd quantile = grid.inverse_integrate_1d(q, cond_var);
-      q.col(free) = quantile;
-      const Eigen::VectorXd at = grid.integrate_1d(q, cond_var);
-      q.col(free) = quantile.array() - 1e-6;
-      const Eigen::VectorXd before = grid.integrate_1d(q, cond_var);
-      for (Eigen::Index k = 0; k < level.size(); ++k) {
-        EXPECT_NEAR(at(k), level(k), 1e-12) << u_cond << ", " << level(k);
-        EXPECT_LT(before(k), level(k)) << u_cond << ", " << level(k);
+  const Eigen::VectorXd g = grid_points(30);
+  Eigen::MatrixXd v = concentrated_surface(g, 20.0, 1e-3);
+  v.topRightCorner(15, 15).setZero();
+  v.bottomLeftCorner(15, 15).setZero();
+  Eigen::VectorXd points(59);
+  points << g, 0.5 * (g.head(29) + g.tail(29));
+  const Eigen::VectorXd levels = Eigen::VectorXd::LinSpaced(59, 0.001, 0.999);
+  for (InterpolationGrid grid : { InterpolationGrid(g, v), skewed_grid() }) {
+    for (size_t cond_var : { 1u, 2u }) {
+      for (const double given : points) {
+        Eigen::MatrixXd u = Eigen::MatrixXd::Constant(59, 2, given);
+        const auto cdf = [&](const Eigen::VectorXd& at) {
+          u.col(2 - cond_var) = at;
+          return Eigen::VectorXd(grid.integrate_1d(u, cond_var));
+        };
+        const Eigen::VectorXd p = cdf(points);
+        u.col(2 - cond_var) = levels;
+        const Eigen::VectorXd q = grid.inverse_integrate_1d(u, cond_var);
+        const Eigen::VectorXd at = cdf(q);
+        const Eigen::VectorXd before = cdf(q.array() - 1e-6);
+        for (Eigen::Index k = 0; k < 59; ++k) {
+          const double mass =
+            grid.cond_interval_mass(given, 0.0, points(k), cond_var);
+          EXPECT_NEAR(p(k), std::min(std::max(mass, 1e-10), 1 - 1e-10), 1e-14)
+            << cond_var << ", " << given << ", " << points(k);
+          EXPECT_NEAR(at(k), levels(k), 1e-12) << given << ", " << levels(k);
+          EXPECT_LT(before(k), levels(k)) << given << ", " << levels(k);
+        }
       }
     }
   }
-}
 
-// The exact route is the value the four-corner difference defines, so on a
-// rectangle wide enough for that difference to be accurate the two agree.
-TEST(tools_interpolation, rect_mass_agrees_with_a_cdf_difference)
-{
-  auto grid = skewed_grid(30);
-  for (double a1 : { 0.1, 0.4 }) {
-    for (double a2 : { 0.15, 0.55 }) {
-      const double b1 = a1 + 0.3, b2 = a2 + 0.3;
-      Eigen::MatrixXd corners(4, 2);
-      corners << b1, b2, a1, b2, b1, a2, a1, a2;
-      const Eigen::VectorXd c = grid.integrate_2d(corners);
-      const double differenced = (c(0) + c(3)) - (c(1) + c(2));
-      EXPECT_NEAR(grid.rect_mass(a1, b1, a2, b2), differenced, 1e-12)
-        << "(a1, a2) = (" << a1 << ", " << a2 << ")";
-    }
-  }
+  // on a flat part of the cdf, and on a line without any mass
+  Eigen::MatrixXd flat = Eigen::MatrixXd::Ones(9, 9);
+  flat.middleCols(3, 3).setZero();
+  flat.topRows(2).setZero();
+  InterpolationGrid grid(Eigen::VectorXd::LinSpaced(9, 0.0, 1.0), flat, 0);
+  Eigen::MatrixXd u(2, 2);
+  u << 0.6, 0.5, 0.0, 0.5;
+  EXPECT_EQ(grid.inverse_integrate_1d(u, 1), Eigen::Vector2d(0.375, 0.0));
 }
-}
+} // namespace test_tools_interpolation
