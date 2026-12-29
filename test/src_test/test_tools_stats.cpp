@@ -132,7 +132,7 @@ struct AceReference
       cosines.rowwise() -= (w.transpose() * cosines).eval();
       Eigen::MatrixXd cov = cosines.transpose() * w.asDiagonal() * cosines;
       for (int k = 0; k < 5; ++k) {
-        cov(k, k) += 0.15 * std::pow(k + 1, 4);
+        cov(k, k) += 0.01 * std::pow(k + 1, 4);
       }
       smoother[j] =
         cosines * cov.ldlt().solve(cosines.transpose() * w.asDiagonal());
@@ -250,6 +250,31 @@ TEST(test_tools_stats, mcor_is_close_to_the_maximal_correlation)
   }
 }
 
+// Dependence that has a weak trend and a strong part without one. A smoother
+// as stiff as a straight line only finds the trend.
+TEST(test_tools_stats, mcor_finds_dependence_beside_a_trend)
+{
+  const size_t n = 10000;
+  const Eigen::MatrixXd u = tools_stats::simulate_uniform(n, 2, false, { 7 });
+  const Eigen::ArrayXd noise = tools_stats::qnorm(u).col(1).array();
+
+  // correlation 0.95 for 65% of the observations and -0.95 for the others
+  Eigen::MatrixXd mixture =
+    Bicop(BicopFamily::gaussian, 0, Eigen::MatrixXd::Constant(1, 1, 0.95))
+      .simulate(n, false, { 8 });
+  mixture.col(1) = (u.col(0).array() < 0.65)
+                     .select(mixture.col(1), 1.0 - mixture.col(1).array());
+  // both the correlation of the normal scores, 0.285, and that of their
+  // squares, 0.95^2 = 0.9025, are canonical correlations
+  EXPECT_NEAR(tools_stats::pairwise_mcor(mixture), 0.9025, 0.1);
+
+  // the fractional part of 2 u, plus noise
+  Eigen::MatrixXd saw = u;
+  saw.col(1) =
+    2.0 * u.col(0).array() - (2.0 * u.col(0).array()).floor() + 0.05 * noise;
+  EXPECT_GT(tools_stats::pairwise_mcor(saw), 0.75);
+}
+
 TEST(test_tools_stats, ace_weights_count_observations)
 {
   const Bicop cop(BicopFamily::gumbel, 0, Eigen::MatrixXd::Constant(1, 1, 1.5));
@@ -361,6 +386,17 @@ TEST(test_tools_stats, ace_handles_small_and_constant_samples)
   x.col(1).setConstant(0.3);
   EXPECT_EQ(tools_stats::ace(x), Eigen::MatrixXd::Zero(1000, 2));
   EXPECT_EQ(tools_stats::pairwise_mcor(x), 0.0);
+
+  // also where the rounding errors of many observations add up
+  x = tools_stats::simulate_uniform(5000, 2, false, { 2 });
+  x.col(1).setConstant(0.3);
+  EXPECT_EQ(tools_stats::pairwise_mcor(x), 0.0);
+
+  // next to all the weight on one value is not all of it
+  x.col(1).tail(1).setConstant(0.7);
+  Eigen::VectorXd weights = Eigen::VectorXd::Ones(5000);
+  weights(4999) = 5e-10;
+  EXPECT_GT(tools_stats::pairwise_mcor(x, weights), 0.0);
 }
 
 TEST(test_tools_stats, cxi_works)

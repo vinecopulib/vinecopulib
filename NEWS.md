@@ -1,5 +1,11 @@
 ## vinecopulib 1.1.0 (unreleased)
 
+### BREAKING API CHANGES
+
+* `tools_stats::ace()` no longer iterates and has lost its window, tolerance and
+  iteration arguments. The helpers `cef()`, `win()`, `next_power_of_two()` and
+  `SmoothingWorkspace` are removed without a replacement (#817, #823)
+
 ### BEHAVIOR CHANGES
 
 * Selecting the truncation level (`select_trunc_lvl`) keeps the trees up to the
@@ -12,15 +18,13 @@
   `"mcor"`) is computed directly instead of by an iteration that never settled
   for part of the weakly dependent samples and returned whatever it had reached
   after 100 rounds. It is never negative, does not depend on the order of the
-  observations, and counts an observation with weight two as two. Values
-  change, by up to 0.02 for most copulas in large samples, and with them the
-  bandwidth of every `tll` fit: typically by less than 1%, and by more under
-  weak or non-monotone dependence. Computing it takes a tenth of the time or
-  less (#817, #823)
-
-* `tools_stats::ace()` has no window, tolerance or iteration arguments anymore
-  and standardizes with the weights. `cef()`, `win()`, `next_power_of_two()` and
-  `SmoothingWorkspace` are gone (#817, #823)
+  observations, and counts an observation with weight two as two. It favors
+  smooth dependence. For the usual parametric copulas values increase, by 0.01
+  to 0.05 in large samples, and every default `tll` bandwidth narrows by 0.5 to
+  3% with them. Both change more below about 100 observations and under
+  dependence with little or no trend, where the bandwidth moves by 5 to 20%, in
+  rare cases by 30%. Computing the correlation takes a tenth of the time or less
+  (#817, #823)
 
 ### BUG FIXES
 

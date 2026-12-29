@@ -177,20 +177,23 @@ cosines of the ranks,
 up to a constant, where $U_{ij}$ is the share of the weight of the observations
 below the $i$th one in variable $j$, plus half of the share tied with it.
 Without weights and ties, $U_{ij}$ is the rank minus one half, divided by $n$.
-A fit reads $U_{ij}$ off its pseudo-observations (\code{pseudo\_obs\_mcor}); on
-a discrete edge these are soft ranks, so the bandwidth moves continuously with
-the data.
+A fit reads $U_{ij}$ off its pseudo-observations (\code{pseudo\_obs\_mcor}),
+which are soft ranks on a discrete edge.
 Each conditional expectation is a ridge regression of one transform on the
 cosines of the other variable, with the penalty of a smoothing spline: with
 $C_{jl}$ the covariance matrix of the cosines of variables $j$ and $l$ and
-$\Lambda = 0.15\, \diag(1^4, \dots, 5^4)$,
+$\Lambda = 0.01\, \diag(1^4, \dots, 5^4)$,
 \[
   a_1 \leftarrow (C_{11} + \Lambda)^{-1} C_{12}\, a_2, \qquad
   a_2 \leftarrow (C_{22} + \Lambda)^{-1} C_{21}\, a_1 .
 \]
 If the ranks are uniform, $C_{jj} = I / 2$ and the regression shrinks the $k$th
-coefficient by $1 / (1 + 0.3\, k^4)$. These factors add up to one, so a
-transform has as many degrees of freedom as a straight line. Both regressions
+coefficient by $1 / (1 + 0.02\, k^4)$, that is by $0.98$, $0.76$, $0.38$, $0.16$
+and $0.07$. These factors add up to $2.4$, the degrees of freedom of a transform.
+A moving average over 40\% of the ranks has as many: its factors
+$\sin(k \pi / 5) / (k \pi / 5)$ are $0.94$, $0.76$, $0.50$, $0.23$ and $0$. The
+penalty favors smooth transforms, so $\hat\rho_{\max}$ underestimates the
+maximal correlation of dependence that oscillates quickly. Both regressions
 are self-adjoint and positive semi-definite in the inner product given by the
 weights. Alternating them is therefore a power iteration on a matrix whose
 eigenvalues are real and not negative: it converges, to the solution
@@ -205,7 +208,7 @@ $(a_1, a_2)$ with the largest $\sigma$ of
 which is computed directly. A sample that looks the same after a quarter turn
 has two such solutions. If the two largest $\sigma$ are closer than $10^{-8}$,
 the code enlarges the penalty of one variable by a factor of $1 + 10^{-8}$,
-which settles on the solution with the larger correlation. Then
+which settles on one of them, whatever the rounding. Then
 \[
   \hat\rho_{\max} = \frac{a_1^\top C_{12}\, a_2}
     {\sqrt{a_1^\top C_{11}\, a_1}\, \sqrt{a_2^\top C_{22}\, a_2}} \ge 0,
@@ -213,6 +216,11 @@ which settles on the solution with the larger correlation. Then
 since $a_1^\top C_{12}\, a_2 = \sigma\, a_1^\top (C_{11} + \Lambda)\, a_1$. If a
 variable is constant, $\hat\rho_{\max}$ is zero and the last factor of the
 bandwidth is one, its limit as $\hat\rho_{\max} \to 0$.
+
+Unlike $\sigma$, $\hat\rho_{\max}$ is not continuous in the data. Where the two
+largest $\sigma$ cross, say those of a trend and of a U shape, it jumps from the
+correlation of one pair of transforms to that of the other, and the bandwidth
+jumps with it.
 
 \section{Effective degrees of freedom and log-likelihood}
 \label{sec:edf}

@@ -520,8 +520,12 @@ struct AceTransforms
 //!
 //! The penalties are those of a smoothing spline, the integral of the squared
 //! second derivative, which grows with `k^4`. If the ranks are uniform, a
-//! regression shrinks the coefficient of `cos(k pi u)` by `1 / (1 + 0.3 k^4)`.
-//! These factors add up to one: a transform is as flexible as a straight line.
+//! regression shrinks the coefficient of `cos(k pi u)` by `1 / (1 + 0.02 k^4)`.
+//! These factors add up to 2.4: it smooths as much as a moving average over 40%
+//! of the ranks.
+//!
+//! The leading eigenvector can jump where the two largest eigenvalues cross,
+//! and the correlation of the transforms with it.
 //!
 //! @param ranks The ranks of two variables, as `mid_ranks()` gives them.
 //! @param weights Weights of the observations, summing to one.
@@ -546,15 +550,15 @@ ace_transforms(Eigen::MatrixXd ranks, const Eigen::VectorXd& weights)
   const Matrix between = cov - within;
   Matrix penalty = Matrix::Zero();
   for (int k = 0; k < 2 * ace_dim; ++k) {
-    penalty(k, k) = 0.15 * std::pow(k % ace_dim + 1, 4);
+    penalty(k, k) = 0.01 * std::pow(k % ace_dim + 1, 4);
   }
   Eigen::GeneralizedSelfAdjointEigenSolver<Matrix> solver(between,
                                                           within + penalty);
   const auto& values = solver.eigenvalues();
   if (values(2 * ace_dim - 1) - values(2 * ace_dim - 2) < 1e-8) {
     // a sample that looks the same after a quarter turn has two leading
-    // eigenvectors; a larger penalty for one variable picks the one with the
-    // larger correlation, whatever the rounding
+    // eigenvectors; a larger penalty for one variable settles on one of them,
+    // whatever the rounding
     penalty.topLeftCorner<ace_dim, ace_dim>() *= 1.0 + 1e-8;
     solver.compute(between, within + penalty);
   }
@@ -563,7 +567,7 @@ ace_transforms(Eigen::MatrixXd ranks, const Eigen::VectorXd& weights)
     auto part = res.coef.segment<ace_dim>(j);
     const double variance = part.dot(cov.block<ace_dim, ace_dim>(j, j) * part);
     // the moments of a constant cancel up to rounding
-    if (!(variance > 1e-14)) {
+    if (!(variance > 1e-12)) {
       res.coef.setZero();
       return res;
     }
@@ -631,7 +635,9 @@ ace(const Eigen::MatrixXd& data, const Eigen::VectorXd& weights)
 //!
 //! @details The correlation of the two variables transformed by `ace()`,
 //! between zero and one. Symmetric in the two variables, as the measure is by
-//! definition. Zero if one of them is constant.
+//! definition. Zero if one of them is constant. As the transforms are smooth,
+//! it favors smooth dependence, and underestimates the maximal correlation if
+//! the dependence oscillates quickly.
 inline double
 pairwise_mcor(const Eigen::MatrixXd& x, const Eigen::VectorXd& weights)
 {
@@ -642,7 +648,7 @@ pairwise_mcor(const Eigen::MatrixXd& x, const Eigen::VectorXd& weights)
 }
 
 //! the `pairwise_mcor()` of `pair_soft_pseudo_obs()`, whose ranks are used as
-//! they are: it moves continuously with them.
+//! they are, so that soft ranks enter it.
 inline double
 pseudo_obs_mcor(const Eigen::MatrixXd& psobs, const Eigen::VectorXd& weights)
 {
