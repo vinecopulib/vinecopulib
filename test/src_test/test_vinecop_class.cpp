@@ -2995,7 +2995,8 @@ TEST(VinecopSelect, threshold_selection_fits_each_pair_to_its_own_data)
   auto pcs = Vinecop::make_pair_copula_store(5);
   for (size_t t = 0; t < 4; ++t) {
     for (size_t e = 0; e < pcs[t].size(); ++e) {
-      const double rho = (0.8 - 0.15 * static_cast<double>(e)) / (t + 1.0);
+      const double rho =
+        (0.8 - 0.15 * static_cast<double>(e)) / static_cast<double>(t + 1);
       pcs[t][e] =
         Bicop(BicopFamily::gaussian, 0, Eigen::VectorXd::Constant(1, rho));
     }
