@@ -169,7 +169,6 @@ public:
 
 private:
   size_t cell(double x) const;
-  size_t cell_end(double x) const;
 
   Eigen::MatrixXd u_;
   size_t n_;

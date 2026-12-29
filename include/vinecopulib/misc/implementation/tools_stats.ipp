@@ -283,15 +283,6 @@ BoxCovering::cell(double x) const
                   static_cast<size_t>(K_ - 1));
 }
 
-// One past the last cell along one axis that a coordinate can touch, capped
-// at the number of cells.
-inline size_t
-BoxCovering::cell_end(double x) const
-{
-  const double clamped = std::min(std::max(x, 0.0), 1.0);
-  return static_cast<size_t>(std::ceil(clamped * K_));
-}
-
 // Get the indices of the samples in a box defined by lower and upper bounds.
 // @param lower Lower bounds of the box.
 // @param upper Upper bounds of the box.
@@ -314,14 +305,14 @@ BoxCovering::get_box_indices(const Eigen::VectorXd& lower,
   indices.clear();
   const size_t l0 = cell(lower(0));
   const size_t l1 = cell(lower(1));
-  const size_t u0 = cell_end(upper(0));
-  const size_t u1 = cell_end(upper(1));
+  const size_t u0 = cell(upper(0));
+  const size_t u1 = cell(upper(1));
 
-  for (size_t k = l0; k < u0; k++) {
-    for (size_t j = l1; j < u1; j++) {
+  for (size_t k = l0; k <= u0; k++) {
+    for (size_t j = l1; j <= u1; j++) {
       const std::vector<size_t>& box = boxes_[k * K_ + j];
       // only a box at the edge can hold samples out of bounds
-      if ((k > l0) && (k < u0 - 1) && (j > l1) && (j < u1 - 1)) {
+      if ((k > l0) && (k < u0) && (j > l1) && (j < u1)) {
         indices.insert(indices.end(), box.begin(), box.end());
         continue;
       }
