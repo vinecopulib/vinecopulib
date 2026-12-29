@@ -121,9 +121,9 @@ chol22(const Eigen::Matrix2d& B)
 //! @param method Order of local polynomial approximation; either `"constant"`,
 //!   `"linear"`, or `"quadratic"`.
 //! @param weights Vector of weights for the observations
-//! @return The estimated density at the evaluation points, and what
-//!   `count_parameters()` needs of the local fits.
-inline TllBicop::LocalFit
+//! @return a two-column matrix; first column is estimated density, second
+//!    column is influence of evaluation point.
+inline Eigen::MatrixXd
 TllBicop::fit_local_likelihood(const Eigen::MatrixXd& x,
                                const Eigen::MatrixXd& x_data,
                                const Eigen::Matrix2d& B,
@@ -141,14 +141,8 @@ TllBicop::fit_local_likelihood(const Eigen::MatrixXd& x,
   Eigen::MatrixXd z = (irB * x.transpose()).transpose();
   Eigen::MatrixXd z_data = (irB * x_data.transpose()).transpose();
 
-  LocalFit res{ z,
-                z_data,
-                Eigen::VectorXd(m),
-                Eigen::VectorXd(m),
-                Eigen::MatrixXd::Zero(m, 2),
-                std::vector<Eigen::Matrix2d>(m, Eigen::Matrix2d::Zero()) };
+  Eigen::MatrixXd res(m, 2);
   Eigen::VectorXd kernels(n);
-  const double kernel0 = gaussian_kernel_2d(Eigen::MatrixXd::Zero(1, 2))(0);
   Eigen::Vector2d mu = Eigen::Vector2d::Zero();
   Eigen::Matrix2d S = Eigen::Matrix2d::Identity();
   Eigen::MatrixXd zz(n, 2);
@@ -157,8 +151,8 @@ TllBicop::fit_local_likelihood(const Eigen::MatrixXd& x,
     kernels = gaussian_kernel_2d(zz) * det_irB;
     if (weights.size() > 0)
       kernels = kernels.cwiseProduct(weights);
-    res.density(k) = kernels.mean();
-    res.mass(k) = kernels.sum() / (kernel0 * det_irB);
+    double f0 = kernels.mean();
+    res(k, 0) = f0;
     if (method != "constant") {
       mu = zz.transpose() * kernels / kernels.sum();
       if (method == "quadratic") {
@@ -175,102 +169,64 @@ TllBicop::fit_local_likelihood(const Eigen::MatrixXd& x,
         // positive definite covariance
         factor = 0.0;
       }
-      res.density(k) *= factor;
-      res.mean.row(k) = mu;
-      if (method == "quadratic") {
-        res.precision[k] = S.inverse();
-      }
+      res(k, 0) *= factor;
+    }
+    if (weights.size() > 0) {
+      // average weight in neighborhood of evaluation point (essentially a
+      // kernel regression estimate);
+      // kernels have already been multiplied with weights above
+      double w = kernels.sum() / kernels.cwiseQuotient(weights).sum();
+      res(k, 1) = calculate_infl(n, f0, mu, S, det_irB, method, w);
+    } else {
+      res(k, 1) = calculate_infl(n, f0, mu, S, det_irB, method, 1.0);
     }
   }
 
   if (weights.size() > 0) {
     // estimate can be negative if negative weights are used
-    res.density = res.density.array().max(0.0);
+    res.col(0) = res.col(0).array().max(0.0);
   }
 
   return res;
 }
 
-//! The effective number of parameters of a fit.
+//! calculate influence for data point for density estimate based on
+//! quantities pre-computed in `fit_local_likelihood()`.
 //!
-//! @details The share of an observation in an estimate is the derivative of the
-//! logarithm of the estimate with respect to the logarithm of the weight of the
-//! observation; the number of parameters is the sum of the shares the
-//! observations have in their own fitted values. A fitted value interpolates
-//! between four grid points, so the share in it is an average of the shares in
-//! the values there. The latter are `k` (constant), `k * (1 - mu'd)` (linear)
-//! or `k * (1 - p'd + ((p'd)^2 - p'Cp - d'S^{-1}d + tr(S^{-1}C)) / 2)`
-//! (quadratic), with `k` the kernel of the observation relative to the sum of
-//! all kernels, `mu` and `S` as in `fit_local_likelihood()`, `C` the part of
-//! `S` that comes from the data, `p = S^{-1} mu`, and `d` the offset of the
-//! observation from the kernel-weighted mean.
-//!
-//! @param fit The local fits at all pairs of grid points.
-//! @param c The estimate on the copula scale there.
-//! @param floor What is added to the estimate everywhere.
-//! @param grid_points The grid points, on the copula scale.
-//! @param u The observations, on the copula scale.
-//! @param method Order of local polynomial approximation.
-//! @param weights Vector of weights for the observations.
+//! @details The influence is `W(0) / n * g / f0`, with `W(0)` the kernel at
+//! zero and `g` equal to `1` (constant), `1 + mu' mu` (linear) or `2 + t^2 / 2`
+//! with `t = mu' S^{-1} mu` (quadratic), in the whitened coordinates. It is
+//! infinite where no observation carries any weight.
 inline double
-TllBicop::count_parameters(const LocalFit& fit,
-                           const Eigen::VectorXd& c,
-                           double floor,
-                           const Eigen::VectorXd& grid_points,
-                           const Eigen::MatrixXd& u,
-                           const std::string& method,
-                           const Eigen::VectorXd& weights)
+TllBicop::calculate_infl(const size_t& n,
+                         const double& f0,
+                         const Eigen::Vector2d& mu,
+                         const Eigen::Matrix2d& S,
+                         const double& det_irB,
+                         const std::string& method,
+                         const double& weight)
 {
-  const Eigen::Index m = grid_points.size();
-  // the outermost grid points stand for the bounds of the unit interval
-  Eigen::VectorXd knots = grid_points;
-  knots(0) = 0.0;
-  knots(m - 1) = 1.0;
+  // the Gaussian kernel at zero; static so it is computed only once
+  static const double kernel0 =
+    gaussian_kernel_2d(Eigen::MatrixXd::Zero(1, 2))(0);
 
-  double total = 0.0;
-  for (Eigen::Index i = 0; i < u.rows(); ++i) {
-    Eigen::Index cell[2];
-    double upper[2];
-    for (Eigen::Index j = 0; j < 2; ++j) {
-      const auto above =
-        std::upper_bound(knots.data() + 1, knots.data() + m - 1, u(i, j));
-      cell[j] = above - knots.data() - 1;
-      upper[j] = (u(i, j) - knots(cell[j])) / (*above - knots(cell[j]));
-    }
-    double own = 0.0;
-    double all = floor;
-    for (Eigen::Index corner = 0; corner < 4; ++corner) {
-      const Eigen::Index a = corner / 2;
-      const Eigen::Index b = corner % 2;
-      const Eigen::Index k = (cell[0] + a) * m + cell[1] + b;
-      const double value = c(k) * (a == 1 ? upper[0] : 1.0 - upper[0]) *
-                           (b == 1 ? upper[1] : 1.0 - upper[1]);
-      all += value;
-      if (fit.mass(k) == 0.0) {
-        continue;
-      }
-      const Eigen::Vector2d offset = fit.data.row(i) - fit.points.row(k);
-      double share = std::exp(-0.5 * offset.squaredNorm()) / fit.mass(k);
-      if (weights.size() > 0) {
-        share *= weights(i);
-      }
-      const Eigen::Vector2d mu = fit.mean.row(k);
-      const Eigen::Vector2d d = offset - mu;
-      if (method == "linear") {
-        share *= 1.0 - mu.dot(d);
-      } else if (method == "quadratic") {
-        const Eigen::Matrix2d& inv = fit.precision[k];
-        const Eigen::Vector2d p = inv * mu;
-        const double pd = p.dot(d);
-        const double pcp = p.dot(mu) - regularization() * p.squaredNorm();
-        const double trace = 2.0 - regularization() * inv.trace();
-        share *= 1.0 - pd + 0.5 * (pd * pd - pcp - d.dot(inv * d) + trace);
-      }
-      own += value * share;
-    }
-    total += own / all;
+  if (f0 == 0.0) {
+    return std::numeric_limits<double>::infinity();
   }
-  return total;
+  if (method == "constant") {
+    // the 1x1 "matrix inverse" is just the reciprocal
+    return kernel0 * det_irB / f0 * weight / static_cast<double>(n);
+  }
+
+  double growth;
+  if (method == "linear") {
+    growth = 1.0 + mu.squaredNorm();
+  } else {
+    const double t = mu.dot(S.inverse() * mu);
+    growth = 2.0 + 0.5 * t * t;
+  }
+
+  return kernel0 * det_irB / f0 * growth * weight / static_cast<double>(n);
 }
 
 //! The weight of the points close to each point, counted continuously:
@@ -401,12 +357,12 @@ TllBicop::fit(const Eigen::MatrixXd& data,
     z_data = tools_stats::qnorm(psobs);
   }
 
-  // compute the density estimator
-  const LocalFit ll_fit = fit_local_likelihood(z, z_data, B, method, weights);
+  // compute the density estimator (first column estimate, second influence)
+  Eigen::MatrixXd ll_fit = fit_local_likelihood(z, z_data, B, method, weights);
 
   // transform density estimate to copula scale
   Eigen::VectorXd c =
-    ll_fit.density.cwiseQuotient(tools_stats::dnorm(z).rowwise().prod());
+    ll_fit.col(0).cwiseQuotient(tools_stats::dnorm(z).rowwise().prod());
   // store values in mxm grid
   Eigen::MatrixXd values(grid_size, grid_size);
   values =
@@ -415,15 +371,32 @@ TllBicop::fit(const Eigen::MatrixXd& data,
   // uniform, and only a positive grid can always be scaled to uniform margins;
   // the estimate has the mean weight as its mass, not one if rows were dropped
   const double mass = (weights.size() > 0) ? weights.mean() : 1.0;
-  const double floor = regularization() * mass;
-  values.array() += floor;
+  values.array() += regularization() * mass;
 
   // create interpolation grid
   interp_grid_ = std::make_shared<InterpolationGrid>(grid_points, values);
 
-  npars_ = count_parameters(
-    ll_fit, c, floor, grid_points, observations, method, weights);
-  npars_ = std::max(npars_, 1.0);
+  // compute effective degrees of freedom via interpolation ---------
+  // stabilize interpolation by restricting to plausible range
+  Eigen::VectorXd infl_vec = ll_fit.col(1).cwiseMin(1.3).cwiseMax(-0.2);
+  Eigen::MatrixXd infl(grid_size, grid_size);
+  infl = Eigen::Map<Eigen::MatrixXd>(infl_vec.data(), grid_size, grid_size)
+           .transpose();
+  // don't normalize margins of the EDF! (norm_times = 0)
+  auto infl_grid = InterpolationGrid(grid_points, infl, 0);
+  if (discrete) {
+    // for discrete, use mid ranks to compute EDF and log-likelihood
+    // (this is closer to "observations" than jittered or "upper" pseudo data);
+    // an observation counts once however often it is repeated
+    const Eigen::VectorXd ones = Eigen::VectorXd::Ones(data.rows());
+    npars_ = infl_grid.interpolate(observations)
+               .cwiseQuotient(multiplicity(
+                 observations, tools_stats::default_soft_scale(), ones))
+               .sum();
+    npars_ = std::max(npars_, 1.0);
+  } else {
+    npars_ = std::max(infl_grid.interpolate(data).sum(), 1.0);
+  }
   set_loglik(pdf(data).array().log().sum());
 }
 }
