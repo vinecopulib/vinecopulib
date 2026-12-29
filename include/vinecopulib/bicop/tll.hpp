@@ -29,11 +29,31 @@ protected:
                                    const Eigen::VectorXd& weights,
                                    const Eigen::MatrixXd& observations);
 
-  Eigen::MatrixXd fit_local_likelihood(const Eigen::MatrixXd& x,
-                                       const Eigen::MatrixXd& x_data,
-                                       const Eigen::Matrix2d& B,
-                                       const std::string& method,
-                                       const Eigen::VectorXd& weights);
+  //! The local fits at the evaluation points. Points, observations and moments
+  //! are in the coordinates whitened by the bandwidth.
+  struct LocalFit
+  {
+    Eigen::MatrixXd points;
+    Eigen::MatrixXd data;
+    Eigen::VectorXd density;
+    Eigen::VectorXd mass; //!< sum of the weighted kernels, one at zero
+    Eigen::MatrixXd mean; //!< kernel-weighted mean, less the point
+    std::vector<Eigen::Matrix2d> precision; //!< inverse local covariance
+  };
+
+  LocalFit fit_local_likelihood(const Eigen::MatrixXd& x,
+                                const Eigen::MatrixXd& x_data,
+                                const Eigen::Matrix2d& B,
+                                const std::string& method,
+                                const Eigen::VectorXd& weights);
+
+  static double count_parameters(const LocalFit& fit,
+                                 const Eigen::VectorXd& c,
+                                 double floor,
+                                 const Eigen::VectorXd& grid_points,
+                                 const Eigen::MatrixXd& u,
+                                 const std::string& method,
+                                 const Eigen::VectorXd& weights);
 
 private:
   static double regularization();
@@ -43,14 +63,6 @@ private:
   static Eigen::VectorXd multiplicity(const Eigen::MatrixXd& x,
                                       double scale,
                                       const Eigen::VectorXd& weights);
-
-  double calculate_infl(const size_t& n,
-                        const double& f0,
-                        const Eigen::Vector2d& mu,
-                        const Eigen::Matrix2d& S,
-                        const double& det_irB,
-                        const std::string& method,
-                        const double& weight);
 
   void fit(const Eigen::MatrixXd& data,
            std::string method,
