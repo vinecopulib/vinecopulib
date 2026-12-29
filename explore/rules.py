@@ -13,7 +13,7 @@ class Data:
         with np.errstate(all='ignore'): f = np.abs(s.cor / s.old)**(.5 * s.old)
         s.fmain = np.maximum(np.where(np.isfinite(f), f, 1), 1e-4); s.main = s.L[:, :, -1, :]
         s.x = np.log(s.fac); s.spl = {q: CubicSpline(s.x, s.L[:, :, :-1, q], axis=2) for q in (0, 1)}
-        s.ns = sorted(set(s.n)); k = 12 if 'circle(0.10)' in s.names else 15; s.std = list(range(k)); s.oth = list(range(k, len(s.names)))
+        s.ns = sorted(set(s.n)); k = 15 if 'indep' in s.names else 12; s.std = list(range(k)); s.oth = list(range(k, len(s.names)))
     def loss(s, f, q=0):
         """loss at one factor per sample, or one per sample and method"""
         f = np.asarray(f, float); f = np.repeat(f[:, None], 3, 1) if f.ndim == 1 else f; x = np.clip(np.log(f), s.x[0], s.x[-1])

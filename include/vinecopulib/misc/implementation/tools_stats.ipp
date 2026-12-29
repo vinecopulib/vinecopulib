@@ -578,36 +578,85 @@ pairwise_mcor(const Eigen::MatrixXd& x, const Eigen::VectorXd& weights)
   return maximal_correlation(ranks, w);
 }
 
-//! Pearson's mean square contingency `phi^2` of a pair, the integral of the
-//! squared copula density minus one, as far as five cosines of each rank see
-//! it: the sum of the squared Fourier coefficients of the density.
+//! How strongly the density of two variables is curved, relative to a bivariate
+//! normal density with the same covariance: the ratio of the integrals of their
+//! squared Laplacians, after a linear map to uncorrelated variables. It is one
+//! for a Gaussian, and grows as the mass concentrates on ridges or clusters.
 //!
-//! It is zero under independence and `rho^2 / (1 - rho^2)` for a Gaussian
-//! copula. Every coefficient has the variance `sum(w^2)` under independence;
-//! this is subtracted, so the estimate can be negative.
+//! @details The integral is that of `|t|^4 |phi(t)|^2` over the frequencies
+//! `t`, with `phi` the characteristic function. It is estimated on the
+//! integers, from low to high frequencies as long as `|phi|^2` stands out from
+//! its sampling noise: the largest of its partial sums, with twice the noise
+//! subtracted.
 //!
-//! @param psobs Pseudo-observations as `pair_soft_pseudo_obs()` gives them.
+//! @literature
+//! Chiu, Shean-Tsong. *Bandwidth Selection for Kernel Density Estimation*. The
+//! Annals of Statistics 19(4), 1883-1905, 1991
+//!
+//! @param x Two variables with mean zero and variance one.
+//! @param cor Their correlation, between -1 and 1, exclusive.
 //! @param weights Weights of the observations; empty for equal ones.
+//! @return The ratio, zero if nothing stands out from the noise.
 inline double
-pseudo_obs_phi2(const Eigen::MatrixXd& psobs, const Eigen::VectorXd& weights)
+relative_curvature(const Eigen::MatrixXd& x,
+                   double cor,
+                   const Eigen::VectorXd& weights)
 {
-  const Eigen::VectorXd w = normalize_weights(psobs.rows(), weights);
-  // a pseudo-observation is the share of the weight up to and including the
-  // observation, times n / (n + 1)
-  const double scale = 1.0 + 1.0 / static_cast<double>(psobs.rows());
-  const auto cov = cosine_covariance((scale * psobs).colwise() - 0.5 * w, w);
-  const auto cov1 = cov.topLeftCorner<ace_dim, ace_dim>();
-  const auto cov2 = cov.bottomRightCorner<ace_dim, ace_dim>();
-  const double cross = cov.topRightCorner<ace_dim, ace_dim>().squaredNorm();
-  // `trace / squaredNorm` stands for the inverse of a covariance: exact if it
-  // is a multiple of a projection, such as 1/2 times the identity for ranks
-  // without ties
-  const double norm = cov1.squaredNorm() * cov2.squaredNorm();
-  if (!(norm > 1e-24)) {
-    return 0.0; // a constant variable
+  constexpr int max_freq = 10;
+  constexpr int dim = max_freq + 1;
+  using Waves = Eigen::Array<double, Eigen::Dynamic, 2 * dim>;
+  // cos(k t) for k = 0, ..., max_freq, then sin(k t)
+  const auto waves = [](const Eigen::ArrayXd& t) {
+    Waves f(t.size(), 2 * dim);
+    f.col(0).setOnes();
+    f.col(1) = t.cos();
+    f.col(dim).setZero();
+    f.col(dim + 1) = t.sin();
+    for (int k = 2; k < dim; ++k) {
+      for (int j : { k, dim + k }) {
+        f.col(j) = 2.0 * f.col(1) * f.col(j - 1) - f.col(j - 2);
+      }
+    }
+    return f;
+  };
+
+  const Eigen::VectorXd w = normalize_weights(x.rows(), weights);
+  const Eigen::ArrayXd sum =
+    (x.col(0) + x.col(1)).array() / std::sqrt(2.0 * (1.0 + cor));
+  const Eigen::ArrayXd diff =
+    (x.col(0) - x.col(1)).array() / std::sqrt(2.0 * (1.0 - cor));
+  Eigen::Matrix<double, 2 * dim, 2 * dim> phi;
+  phi.setZero();
+  // batches that fit in cache
+  const Eigen::Index batch_size = 256;
+  for (Eigen::Index i = 0; i < x.rows(); i += batch_size) {
+    const Eigen::Index m = std::min(batch_size, x.rows() - i);
+    const Eigen::MatrixXd weighted =
+      w.segment(i, m).asDiagonal() * waves(diff.segment(i, m)).matrix();
+    phi.noalias() += waves(sum.segment(i, m)).matrix().transpose() * weighted;
   }
-  const double trace = cov1.trace() * cov2.trace();
-  return trace / norm * (cross - trace * w.squaredNorm());
+  phi = phi.cwiseAbs2().eval();
+
+  // |phi|^2 over all integer frequencies, less twice its expectation under
+  // noise, by the squared length of the frequency
+  const double noise = w.squaredNorm();
+  std::vector<double> terms(max_freq * max_freq + 1, 0.0);
+  for (int j = 0; j < dim; ++j) {
+    for (int k = 0; j * j + k * k <= max_freq * max_freq; ++k) {
+      const double count = (j > 0 ? 2.0 : 1.0) * (k > 0 ? 2.0 : 1.0);
+      const double power =
+        phi(j, k) + phi(j, dim + k) + phi(dim + j, k) + phi(dim + j, dim + k);
+      terms[j * j + k * k] += count * (power - 2.0 * noise);
+    }
+  }
+  double partial = 0.0;
+  double largest = 0.0;
+  for (size_t q = 0; q < terms.size(); ++q) {
+    partial += static_cast<double>(q * q) * terms[q];
+    largest = std::max(largest, partial);
+  }
+  // the integral is 2 pi for a standard normal density
+  return largest / (2.0 * constant::pi * (1.0 - noise));
 }
 
 //! @brief calculates the pairwise symmetrized Chatterjee's xi.

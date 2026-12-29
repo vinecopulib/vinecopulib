@@ -38,13 +38,11 @@ TllBicop::regularization()
 //! selects the bandwidth matrix for local líkelihood estimator (covariance
 //! times appropriate factor).
 //!
-//! @param psobs Pseudo-observations.
 //! @param x The pseudo-observations on the standard normal scale.
 //! @param method Order of local polynomial approximation.
 //! @param weights Vector of weights for the observations.
 inline Eigen::Matrix2d
-TllBicop::select_bandwidth(const Eigen::MatrixXd& psobs,
-                           const Eigen::MatrixXd& x,
+TllBicop::select_bandwidth(const Eigen::MatrixXd& x,
                            const std::string& method,
                            const Eigen::VectorXd& weights)
 {
@@ -67,13 +65,10 @@ TllBicop::select_bandwidth(const Eigen::MatrixXd& psobs,
     }
     mult = 1.5 * std::pow(n, -1.0 / (2.0 * degree + 1.0));
   }
-  // mult * cov suits a Gaussian copula, for which (1 + phi2) * (1 - cor^2) is
-  // one. A copula has a larger phi2 if its mass lies on ridges narrower than
-  // that, by this ratio; the optimal bandwidth is proportional to the width of
-  // a ridge to the power 5/3.
-  const double phi2 = tools_stats::pseudo_obs_phi2(psobs, weights);
-  const double ratio = std::max(1.0, (1.0 + phi2) * (1.0 - cor * cor));
-  const double scale = std::pow(ratio, -5.0 / 3.0);
+  // the curvature of a ridge of width s is proportional to s^-5; this exponent
+  // makes the bandwidth proportional to the width
+  const double curvature = tools_stats::relative_curvature(x, cor, weights);
+  const double scale = 1.15 * std::pow(std::max(1.0, curvature), -0.4);
 
   return mult * cov * scale;
 }
@@ -330,7 +325,7 @@ TllBicop::fit(const Eigen::MatrixXd& data,
   Eigen::MatrixXd z_data = tools_stats::qnorm(psobs);
 
   // find bandwidth matrix
-  Eigen::Matrix2d B = select_bandwidth(psobs, z_data, method, weights);
+  Eigen::Matrix2d B = select_bandwidth(z_data, method, weights);
   B *= mult;
 
   // find latent sample in case observations are discrete

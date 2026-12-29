@@ -2,7 +2,7 @@
 // sim THREADS OUT SET SEED n:reps...   (SET: known | held). Starts no sample after 480 s and writes those it has.
 // With FEAT in the environment: the statistics only, no fits.
 #include "cop.hpp"
-#include "held.hpp"
+#include "held3.hpp"
 #include "curve.hpp"
 #include "main_ace.hpp"
 #include <atomic>
@@ -12,10 +12,10 @@
 static const std::vector<double> FAC = { .02, .03, .045, .067, .1, .14, .19, .25, .32, .4, .5, .6, .7, .8, .9, 1, 1.12, 1.27, 1.5, 1.85, 2.4, 3.2 };
 static const int KC = 12, KH = 4;
 int main(int argc, char** argv) {
-  const int nt = std::atoi(argv[1]); const std::string set = argv[3]; const uint64_t seed = std::atoll(argv[4]); auto cops = set == "held" ? held_cops() : all_cops();
+  const int nt = std::atoi(argv[1]); const std::string set = argv[3]; const uint64_t seed = std::atoll(argv[4]); auto cops = cops_of(set);
   const int m = 64; Eigen::MatrixXd g(m * m, 2); for (int i = 0; i < m; ++i) for (int j = 0; j < m; ++j) g.row(i * m + j) << (i + .5) / m, (j + .5) / m;
   std::vector<Eigen::MatrixXd> test; std::vector<Eigen::VectorXd> lt, cg; for (auto& c : cops) { auto x = c.sim(5000, 987654321 + seed); test.push_back(x); lt.push_back(c.pdf(x).array().log()); cg.push_back(c.pdf(g)); }
-  if (set == "held") for (size_t c = 0; c < cops.size(); ++c) { const Eigen::Map<const Eigen::MatrixXd> P(cg[c].data(), m, m); printf("%s mass %.4f margins %.3f %.3f\n", cops[c].name.c_str(), P.mean(), (P.rowwise().mean().array() - 1).abs().maxCoeff(), (P.colwise().mean().array() - 1).abs().maxCoeff()); }
+  if (set != "known") for (size_t c = 0; c < cops.size(); ++c) { const Eigen::Map<const Eigen::MatrixXd> P(cg[c].data(), m, m); printf("%s mass %.4f margins %.3f %.3f\n", cops[c].name.c_str(), P.mean(), (P.rowwise().mean().array() - 1).abs().maxCoeff(), (P.colwise().mean().array() - 1).abs().maxCoeff()); }
   struct Job { int c, n, r; }; std::vector<Job> jobs; for (int a = 5; a < argc; ++a) { int n, R; sscanf(argv[a], "%d:%d", &n, &R); for (int r = 0; r < R; ++r) for (int c = 0; c < (int)cops.size(); ++c) jobs.push_back({ c, n, r }); }
   std::sort(jobs.begin(), jobs.end(), [](const Job& a, const Job& b) { return a.n != b.n ? a.n > b.n : a.r < b.r; });
   // record: copula, n, rep, cor, main's mcor, KC x KC cosine covariances, KH x KH Hermite means, then per method: FAC and main's factor, 4 losses each
@@ -31,7 +31,7 @@ int main(int argc, char** argv) {
       if (feat) continue;
       std::vector<double> f = FAC; f.push_back(fm); const Target T{ &g, &test[J.c], &cg[J.c], &lt[J.c] }; const auto L = curves(u, cor, { f, f, f }, T);
       if (J.r == 0 && J.n <= 1000) for (int me = 0; me < 3; ++me) { FitControlsBicop co({ BicopFamily::tll }); co.set_nonparametric_method(method_name(me)); Bicop b(BicopFamily::tll); b.fit(u, co); // the library's own fit, against the factor of its rule
-          const double fl = TllBicop().select_bandwidth(u, z, "constant", Eigen::VectorXd())(0, 0) / method_mult(0, n); const auto K = curves(u, cor, { { fl }, { fl }, { fl } }, T);
+          const double fl = TllBicop().select_bandwidth(z, "constant", Eigen::VectorXd())(0, 0) / method_mult(0, n); const auto K = curves(u, cor, { { fl }, { fl }, { fl } }, T);
           const double e = std::max(std::fabs((b.pdf(g) - cg[J.c]).cwiseAbs().mean() - K[me][0].l1), std::max(std::fabs(b.get_loglik() - K[me][0].ll) / n, std::fabs(b.get_npars() - K[me][0].npars) / n)); if (!(e < 1e-9)) fprintf(stderr, "MISMATCH %s %d %d %g\n", c.name.c_str(), J.n, me, e); }
       for (int me = 0; me < 3; ++me) for (auto& l : L[me]) { *r++ = l.l1; *r++ = l.kl; *r++ = l.ll; *r++ = l.npars; } } };
   std::vector<std::thread> th; for (int i = 0; i < nt; ++i) th.emplace_back(work); for (auto& t : th) t.join();

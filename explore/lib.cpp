@@ -4,7 +4,7 @@
 using namespace vinecopulib;
 namespace API {
 Eigen::Matrix2d band(const Eigen::MatrixXd& ps, const Eigen::VectorXd& w) { const Eigen::MatrixXd z = tools_stats::qnorm(ps);
-#if VARIANT == 0
+#if VARIANT != 1
   return TllBicop().select_bandwidth(z, "constant", w);
 #else
   return TllBicop().select_bandwidth(ps, z, "constant", w);
@@ -17,7 +17,7 @@ double statistic(const Eigen::MatrixXd& ps, const Eigen::VectorXd& w) {
 #elif VARIANT == 1
   return tools_stats::pseudo_obs_mcor(ps, w);
 #else
-  return tools_stats::pseudo_obs_phi2(ps, w);
+  const Eigen::MatrixXd z = tools_stats::qnorm(ps); return tools_stats::relative_curvature(z, wdm::wdm(z, "cor", w)(0, 1), w);
 #endif
 }
 LibFit fit(const Eigen::MatrixXd& u, const std::string& types, const std::string& method, const Eigen::VectorXd& w, const Eigen::MatrixXd& g, const Eigen::MatrixXd& t) {
