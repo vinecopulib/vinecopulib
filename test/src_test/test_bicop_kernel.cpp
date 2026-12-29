@@ -839,6 +839,43 @@ TEST(test_bicop_kernel, fits_an_uncorrelated_sample)
   }
 }
 
+// The weights are standardized over all rows, and rows can be dropped after
+// that. Those left then have a total weight that says nothing.
+TEST(test_bicop_kernel, weights_of_dropped_rows_do_not_matter)
+{
+  const Bicop cop(
+    BicopFamily::gaussian, 0, Eigen::MatrixXd::Constant(1, 1, 0.8));
+  const Eigen::MatrixXd u = cop.simulate(200, false, { 3 });
+  Eigen::MatrixXd incomplete = u;
+  incomplete.col(0).tail(100).setConstant(
+    std::numeric_limits<double>::quiet_NaN());
+
+  for (const std::string method : { "constant", "linear", "quadratic" }) {
+    FitControlsBicop controls({ BicopFamily::tll });
+    controls.set_nonparametric_method(method);
+    Eigen::VectorXd weights = Eigen::VectorXd::LinSpaced(200, 0.5, 2.0);
+    controls.set_weights(weights.head(100));
+    Bicop complete(BicopFamily::tll);
+    complete.fit(u.topRows(100), controls);
+    for (double weight : { 0.0, 1.0, 1e4, 1e8, 1e12 }) {
+      weights.tail(100).setConstant(weight);
+      controls.set_weights(weights);
+      Bicop fitted(BicopFamily::tll);
+      fitted.fit(incomplete, controls);
+      Bicop selected;
+      selected.select(incomplete, controls);
+      for (const Bicop& tll : { fitted, selected }) {
+        const std::string label = method + ", " + std::to_string(weight);
+        EXPECT_TRUE(all_close(
+          tll.get_parameters(), complete.get_parameters(), 1e-10, 1e-10))
+          << label;
+        EXPECT_NEAR(tll.get_npars(), complete.get_npars(), 1e-9) << label;
+        EXPECT_NEAR(tll.get_loglik(), complete.get_loglik(), 1e-9) << label;
+      }
+    }
+  }
+}
+
 TEST(test_bicop_kernel_golden, hfunc_hinv_identity)
 {
   auto bc =

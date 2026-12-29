@@ -295,7 +295,8 @@ entries would be whatever rounding made of them, and a grid with zeros may not
 have a scaling with uniform margins in the first place. The fit therefore adds
 $\eta = \sqrt{\epsilon_{\text{mach}}}$ to every entry of $V$ before it is
 normalized (\code{TllBicop::fit}): it mixes the estimate, whose total mass is
-about one, with the independence copula at weight $\eta$.
+about one, with the independence copula at weight $\eta$. With observation
+weights, the total mass is about their mean, and $\eta$ is multiplied by it.
 \begin{itemize}
   \item A line with mass well above $\eta$ changes by $O(\eta)$.
   \item A line with mass well below $\eta$ becomes uniform before the

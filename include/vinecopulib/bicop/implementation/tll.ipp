@@ -353,8 +353,10 @@ TllBicop::fit(const Eigen::MatrixXd& data,
   values =
     Eigen::Map<Eigen::MatrixXd>(c.data(), grid_size, grid_size).transpose();
   // mixed with independence: a line of the grid without data nearby becomes
-  // uniform, and only a positive grid can always be scaled to uniform margins
-  values.array() += regularization();
+  // uniform, and only a positive grid can always be scaled to uniform margins;
+  // the estimate has the mean weight as its mass, not one if rows were dropped
+  const double mass = (weights.size() > 0) ? weights.mean() : 1.0;
+  values.array() += regularization() * mass;
 
   // create interpolation grid
   interp_grid_ = std::make_shared<InterpolationGrid>(grid_points, values);
