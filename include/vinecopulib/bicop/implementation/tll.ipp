@@ -40,42 +40,30 @@ TllBicop::regularization()
 //! @param method Order of local polynomial approximation.
 //! @param weights Vector of weights for the observations.
 //! @param observations The observations as recorded, to find repeated ones.
-//! @param order Their order in the first variable, if known.
+//! @param order As for `multiplicity()`.
 inline Eigen::Matrix2d
 TllBicop::select_bandwidth(const Eigen::MatrixXd& x,
                            const std::string& method,
                            const Eigen::VectorXd& weights,
                            const Eigen::MatrixXd& observations,
-                           const Eigen::VectorXi& order)
+                           const std::vector<size_t>& order)
 {
   double cor = wdm::wdm(x, "cor", weights)(0, 1);
   cor = std::min(std::max(cor, -0.95), 0.95);
-  Eigen::Matrix2d cov = Eigen::MatrixXd::Identity(2, 2);
-  cov(0, 1) = cor;
-  cov(1, 0) = cor;
+  Eigen::Matrix2d cov;
+  cov << 1.0, cor, cor, 1.0;
 
   const Eigen::VectorXd w = tools_stats::normalize_weights(x.rows(), weights);
   // the effective sample size: with weights, fewer than there are rows
   const double n = 1.0 / w.squaredNorm();
-  double mult;
-  if (method == "constant") {
-    mult = std::pow(n, -1.0 / 3.0);
-  } else {
-    double degree;
-    if (method == "linear") {
-      degree = 1.0;
-    } else {
-      degree = 2.0;
-    }
-    mult = 1.5 * std::pow(n, -1.0 / (2.0 * degree + 1.0));
-  }
+  const double mult =
+    ((method == "constant") ? 1.0 : 1.5) *
+    std::pow(n, (method == "quadratic") ? -1.0 / 5.0 : -1.0 / 3.0);
   // rows that repeat each other are one draw, unless both variables are
   // discrete: ties are natural then
   const bool discrete = (var_types_[0] == "d") && (var_types_[1] == "d");
-  const double noise = w.dot(
-    discrete ? w
-             : multiplicity(
-                 observations, tools_stats::default_soft_scale(), w, order));
+  const double noise =
+    discrete ? w.squaredNorm() : w.dot(multiplicity(observations, w, order));
   // the squared bandwidth that minimizes the integrated squared error is
   // proportional to the curvature to the power of -1/3
   const double curvature = tools_stats::relative_curvature(x, cor, w, noise);
@@ -358,80 +346,78 @@ TllBicop::fit_local_likelihood(const Eigen::VectorXd& nodes,
 }
 
 //! The weight of the points close to each point, counted continuously:
-//! \f$ m_i = \sum_j w_j e^{-\|x_i - x_j\|^2 / (2 s^2)} \f$.
+//! \f$ m_i = \sum_j w_j e^{-\|x_i - x_j\|^2 / (2 s^2)} \f$, with \f$ s \f$
+//! the `default_soft_scale()`.
 //!
 //! @param x Points, one per row.
-//! @param scale The distance \f$ s \f$.
 //! @param weights Weights of the points.
-//! @param order The order of the points in the first coordinate, if known.
+//! @param order Optional; the order of the points in the first coordinate,
+//!   which saves sorting them if few of them are close.
 inline Eigen::VectorXd
 TllBicop::multiplicity(const Eigen::MatrixXd& x,
-                       double scale,
                        const Eigen::VectorXd& weights,
-                       Eigen::VectorXi order)
+                       const std::vector<size_t>& order)
 {
-  const Eigen::Index n = x.rows();
-  if (order.size() == 0) {
-    order.setLinSpaced(n, 0, static_cast<int>(n) - 1);
-  }
-  const auto before = [&](int a, int b) {
-    if (x(a, 0) != x(b, 0)) {
-      return x(a, 0) < x(b, 0);
-    }
-    if (x(a, 1) != x(b, 1)) {
-      return x(a, 1) < x(b, 1);
-    }
-    return a < b;
-  };
-  if (!std::is_sorted(order.begin(), order.end(), before)) {
-    std::sort(order.begin(), order.end(), before);
-  }
-  // the distinct points in that order, and the weight of each
-  std::vector<Eigen::Index> point;
-  std::vector<double> copies;
-  std::vector<size_t> distinct(static_cast<size_t>(n));
-  for (const Eigen::Index i : order) {
-    if (point.empty() || (x(i, 0) != x(point.back(), 0)) ||
-        (x(i, 1) != x(point.back(), 1))) {
-      point.push_back(i);
-      copies.push_back(0.0);
-    }
-    copies.back() += weights(i);
-    distinct[static_cast<size_t>(i)] = point.size() - 1;
-  }
-  // where the run of distinct points sharing a first coordinate ends
-  std::vector<size_t> run_end(point.size());
-  for (size_t a = point.size(); a-- > 0;) {
-    run_end[a] =
-      ((a + 1 < point.size()) && (x(point[a + 1], 0) == x(point[a], 0)))
-        ? run_end[a + 1]
-        : a + 1;
-  }
+  const double scale = tools_stats::default_soft_scale();
   const double reach = 9.0 * scale;
-  std::vector<double> count(copies);
-  for (size_t a = 0; a < point.size(); ++a) {
-    const Eigen::Index i = point[a];
-    for (size_t b = a + 1; b < point.size(); ++b) {
-      const Eigen::Index j = point[b];
+  const auto kernel = [scale](const auto& a, const auto& b) {
+    return std::exp(-0.5 * (a - b).squaredNorm() / (scale * scale));
+  };
+
+  Eigen::VectorXd count = weights;
+  bool few = !order.empty();
+  for (size_t k = 0; few && (k < order.size()); ++k) {
+    const size_t i = order[k];
+    for (size_t l = k + 1; few && (l < order.size()); ++l) {
+      const size_t j = order[l];
       if (x(j, 0) - x(i, 0) > reach) {
         break;
       }
-      if (x(j, 1) - x(i, 1) > reach) {
-        // the rest of this run is further still, in its second coordinate
-        b = run_end[b] - 1;
-        continue;
-      }
-      const double d2 = (x.row(i) - x.row(j)).squaredNorm() / (scale * scale);
-      const double kernel = std::exp(-0.5 * d2);
-      count[a] += copies[b] * kernel;
-      count[b] += copies[a] * kernel;
+      const double near = kernel(x.row(i), x.row(j));
+      count(i) += weights(j) * near;
+      count(j) += weights(i) * near;
+      few = l < k + 10;
     }
   }
-  Eigen::VectorXd out(n);
-  for (Eigen::Index i = 0; i < n; ++i) {
-    out(i) = count[distinct[static_cast<size_t>(i)]];
+  if (few) {
+    return count;
   }
-  return out;
+
+  // points within reach have keys within `sqrt(3)` times the reach, and few
+  // others do, also on a grid
+  std::vector<std::pair<double, Eigen::Index>> keys;
+  for (Eigen::Index i = 0; i < x.rows(); ++i) {
+    keys.emplace_back(x(i, 0) + std::sqrt(2.0) * x(i, 1), i);
+  }
+  std::sort(keys.begin(), keys.end());
+  struct Point
+  {
+    Eigen::RowVector2d x;
+    double key, weight, count;
+  };
+  std::vector<Point> points; // without copies
+  std::vector<size_t> index(keys.size());
+  for (const auto& [key, i] : keys) {
+    if (points.empty() || (x.row(i) != points.back().x)) {
+      points.push_back({ x.row(i), key, 0.0, 0.0 });
+    }
+    points.back().weight += weights(i);
+    index[static_cast<size_t>(i)] = points.size() - 1;
+  }
+  for (auto a = points.begin(); a != points.end(); ++a) {
+    a->count += a->weight;
+    for (auto b = a + 1;
+         (b != points.end()) && (b->key - a->key <= std::sqrt(3.0) * reach);
+         ++b) {
+      const double near = kernel(a->x, b->x);
+      a->count += b->weight * near;
+      b->count += a->weight * near;
+    }
+  }
+  for (Eigen::Index i = 0; i < x.rows(); ++i) {
+    count(i) = points[index[static_cast<size_t>(i)]].count;
+  }
+  return count;
 }
 
 inline void
@@ -484,7 +470,8 @@ TllBicop::fit(const Eigen::MatrixXd& data,
     data, weights, discrete ? tools_stats::default_soft_scale() : 0.0);
   Eigen::MatrixXd z_data = tools_stats::qnorm(psobs);
 
-  // the observations as recorded, at mid ranks if discrete
+  // the observations as recorded; if discrete, at mid ranks, which are closer
+  // to them than jittered or "upper" pseudo data
   Eigen::MatrixXd observations = data.leftCols(2);
   if (discrete) {
     observations = 0.5 * (observations + data.rightCols(2));
@@ -532,19 +519,13 @@ TllBicop::fit(const Eigen::MatrixXd& data,
            .transpose();
   // don't normalize margins of the EDF! (norm_times = 0)
   auto infl_grid = InterpolationGrid(grid_points, infl, 0);
+  Eigen::VectorXd edf = infl_grid.interpolate(observations);
   if (discrete) {
-    // for discrete, use mid ranks to compute EDF and log-likelihood
-    // (this is closer to "observations" than jittered or "upper" pseudo data);
     // an observation counts once however often it is repeated
-    const Eigen::VectorXd ones = Eigen::VectorXd::Ones(data.rows());
-    npars_ = infl_grid.interpolate(observations)
-               .cwiseQuotient(multiplicity(
-                 observations, tools_stats::default_soft_scale(), ones))
-               .sum();
-    npars_ = std::max(npars_, 1.0);
-  } else {
-    npars_ = std::max(infl_grid.interpolate(data).sum(), 1.0);
+    edf = edf.cwiseQuotient(
+      multiplicity(observations, Eigen::VectorXd::Ones(data.rows())));
   }
+  npars_ = std::max(edf.sum(), 1.0);
   set_loglik(pdf(data).array().log().sum());
 }
 }

@@ -205,18 +205,18 @@ swaps_pair(const Eigen::MatrixXd& u)
 //!
 //! @param x The sample.
 //! @return The order, or an empty vector if the values do not tell it.
-inline Eigen::VectorXi
+inline std::vector<size_t>
 order_from_ranks(const Eigen::Ref<const Eigen::VectorXd>& x)
 {
-  Eigen::VectorXi order = Eigen::VectorXi::Constant(x.size(), -1);
-  const auto n = static_cast<double>(x.size());
-  for (Eigen::Index i = 0; i < x.size(); ++i) {
-    const double rank = std::floor((n + 1.0) * x(i) + 0.5);
-    if (!(rank >= 1.0) || !(rank <= n) ||
-        (order(static_cast<Eigen::Index>(rank) - 1) >= 0)) {
-      return Eigen::VectorXi();
+  const auto n = static_cast<size_t>(x.size());
+  std::vector<size_t> order(n, n);
+  for (size_t i = 0; i < n; ++i) {
+    const double rank = std::floor((static_cast<double>(n) + 1.0) * x(i) + 0.5);
+    if (!(rank >= 1.0) || !(rank <= static_cast<double>(n)) ||
+        (order[static_cast<size_t>(rank) - 1] != n)) {
+      return {};
     }
-    order(static_cast<Eigen::Index>(rank) - 1) = static_cast<int>(i);
+    order[static_cast<size_t>(rank) - 1] = i;
   }
   return order;
 }
@@ -237,22 +237,12 @@ pair_soft_pseudo_obs(const Eigen::MatrixXd& data,
                      double scale,
                      const std::vector<int>& seeds)
 {
-  if ((weights.size() == 0) && (scale == 0.0)) {
+  if ((weights.size() == 0) && (scale == 0.0) &&
+      !order_from_ranks(data.col(0)).empty() &&
+      !order_from_ranks(data.col(1)).empty()) {
     // pseudo-observations need no sorting
-    const Eigen::Index n = data.rows();
-    const std::array<Eigen::VectorXi, 2> order = {
-      order_from_ranks(data.col(0)), order_from_ranks(data.col(1))
-    };
-    if ((order[0].size() > 0) && (order[1].size() > 0)) {
-      Eigen::MatrixXd psobs(n, 2);
-      for (size_t j : { 0, 1 }) {
-        for (Eigen::Index k = 0; k < n; ++k) {
-          psobs(order[j](k), static_cast<Eigen::Index>(j)) =
-            static_cast<double>(k + 1) / static_cast<double>(n + 1);
-        }
-      }
-      return psobs;
-    }
+    const double denominator = static_cast<double>(data.rows()) + 1.0;
+    return (denominator * data.leftCols(2).array() + 0.5).floor() / denominator;
   }
 
   const bool swapped = swaps_pair(data);
@@ -487,80 +477,31 @@ find_latent_sample(const Eigen::MatrixXd& u, double b, size_t niter)
 inline Eigen::VectorXd
 mid_ranks(const std::vector<double>& x, const Eigen::VectorXd& weights)
 {
-  const Eigen::Map<const Eigen::VectorXd> values(x.data(), weights.size());
-  Eigen::VectorXi order = order_from_ranks(values);
-  if (order.size() == 0) {
-    const auto sorted = tools_stl::get_order(x);
-    order.resize(values.size());
-    std::copy(sorted.begin(), sorted.end(), order.data());
+  auto order = order_from_ranks(
+    Eigen::Map<const Eigen::VectorXd>(x.data(), weights.size()));
+  if (order.empty()) {
+    order = tools_stl::get_order(x);
   }
-  Eigen::VectorXd ranks(values.size());
+  Eigen::VectorXd ranks(weights.size());
   double below = 0.0;
-  for (Eigen::Index i = 0, end = 0; i < values.size(); i = end) {
-    double tied = weights(order(i));
-    for (end = i + 1;
-         (end < values.size()) && (values(order(end)) == values(order(i)));
-         ++end) {
-      tied += weights(order(end));
+  for (auto first = order.begin(), last = first; first != order.end();) {
+    double tied = 0.0;
+    for (; (last != order.end()) && (x[*last] == x[*first]); ++last) {
+      tied += weights(*last);
     }
-    for (Eigen::Index k = i; k < end; ++k) {
-      ranks(order(k)) = below + 0.5 * tied;
+    for (; first != last; ++first) {
+      ranks(*first) = below + 0.5 * tied;
     }
     below += tied;
   }
   return ranks;
 }
 
-//! number of cosines of each variable in `rank_cosines()`
-inline constexpr int num_cosines = 5;
-
-//! `cos(k pi u)` for `k = 1, ..., num_cosines`, one per column, at ranks `u` in
-//! (0, 1).
-inline Eigen::Matrix<double, Eigen::Dynamic, num_cosines>
-rank_cosines(const Eigen::Ref<const Eigen::VectorXd>& ranks)
-{
-  Eigen::Array<double, Eigen::Dynamic, num_cosines> c(ranks.size(),
-                                                      num_cosines);
-  c.col(0) = (constant::pi * ranks.array()).cos();
-  c.col(1) = 2.0 * c.col(0).square() - 1.0;
-  for (Eigen::Index k = 2; k < num_cosines; ++k) {
-    c.col(k) = 2.0 * c.col(0) * c.col(k - 1) - c.col(k - 2);
-  }
-  return c.matrix();
-}
-
-//! The covariance matrix of the cosines of two variables.
-//!
-//! @param ranks The ranks of the variables, one per column.
-//! @param weights Weights of the observations, summing to one.
-//! @return The covariances; the first half of the rows and columns belongs to
-//!   the first variable.
-inline Eigen::Matrix<double, 2 * num_cosines, 2 * num_cosines>
-cosine_covariance(const Eigen::MatrixXd& ranks, const Eigen::VectorXd& weights)
-{
-  // the moments, along with those of a constant, over batches that fit in cache
-  const Eigen::Index batch_size = 256;
-  Eigen::Matrix<double, 2 * num_cosines + 1, 2 * num_cosines + 1> moments;
-  moments.setZero();
-  for (Eigen::Index i = 0; i < ranks.rows(); i += batch_size) {
-    const Eigen::Index m = std::min(batch_size, ranks.rows() - i);
-    Eigen::Matrix<double, Eigen::Dynamic, 2 * num_cosines + 1> z(
-      m, 2 * num_cosines + 1);
-    z << rank_cosines(ranks.col(0).segment(i, m)),
-      rank_cosines(ranks.col(1).segment(i, m)), Eigen::VectorXd::Ones(m);
-    moments.noalias() +=
-      z.transpose() * (weights.segment(i, m).asDiagonal() * z);
-  }
-  const Eigen::Matrix<double, 2 * num_cosines, 1> mean =
-    moments.topRightCorner<2 * num_cosines, 1>();
-  return moments.topLeftCorner<2 * num_cosines, 2 * num_cosines>() -
-         mean * mean.transpose();
-}
-
 //! The maximal correlation of two variables: the largest correlation of two
-//! sums of cosines of their ranks, with a penalty of `0.001 k^4` on the squared
-//! coefficient of `cos(k pi u)`. The penalty keeps the transforms smooth, and
-//! the problem regular if a variable has few distinct values.
+//! sums of the cosines `cos(k pi u)`, `k = 1, ..., 5`, of their ranks `u`, with
+//! a penalty of `0.001 k^4` on the squared coefficients. The penalty keeps the
+//! transforms smooth, and the problem regular if a variable has few distinct
+//! values.
 //!
 //! @param ranks The ranks of the variables, as `mid_ranks()` gives them.
 //! @param weights Weights of the observations, summing to one.
@@ -571,34 +512,52 @@ maximal_correlation(Eigen::MatrixXd ranks, const Eigen::VectorXd& weights)
   if (swaps_pair(ranks)) {
     ranks.col(0).swap(ranks.col(1));
   }
-  using Block = Eigen::Matrix<double, num_cosines, num_cosines>;
-  const auto cov = cosine_covariance(ranks, weights);
-  Block within1 = cov.topLeftCorner<num_cosines, num_cosines>();
-  Block within2 = cov.bottomRightCorner<num_cosines, num_cosines>();
-  for (int k = 0; k < num_cosines; ++k) {
-    const double penalty = 0.001 * std::pow(k + 1, 4);
-    within1(k, k) += penalty;
-    within2(k, k) += penalty;
+  // the moments of a constant and the cosines of both variables, over batches
+  // that fit in the cache
+  static constexpr int K = 5;
+  Eigen::Matrix<double, 2 * K + 1, 2 * K + 1> moments;
+  moments.setZero();
+  const Eigen::Index batch = 256;
+  for (Eigen::Index i = 0; i < ranks.rows(); i += batch) {
+    const Eigen::Index n = std::min(batch, ranks.rows() - i);
+    Eigen::Array<double, Eigen::Dynamic, 2 * K + 1> z(n, 2 * K + 1);
+    z.col(0).setOnes();
+    for (int j : { 0, 1 }) {
+      auto c = z.middleCols<K>(1 + j * K);
+      c.col(0) = (constant::pi * ranks.col(j).segment(i, n).array()).cos();
+      c.col(1) = 2.0 * c.col(0).square() - 1.0;
+      for (int k = 2; k < K; ++k) {
+        c.col(k) = 2.0 * c.col(0) * c.col(k - 1) - c.col(k - 2);
+      }
+    }
+    moments.noalias() += z.matrix().transpose() *
+                         (weights.segment(i, n).asDiagonal() * z.matrix());
   }
-  Block m = within1.llt().matrixL().solve(
-    Block(cov.topRightCorner<num_cosines, num_cosines>()));
-  m = within2.llt().matrixL().solve(Block(m.transpose()));
+  const Eigen::Matrix<double, 2 * K, 1> mean = moments.col(0).tail<2 * K>();
+  Eigen::Matrix<double, 2 * K, 2 * K> cov =
+    moments.bottomRightCorner<2 * K, 2 * K>() - mean * mean.transpose();
+  for (int k = 0; k < 2 * K; ++k) {
+    cov(k, k) += 0.001 * std::pow(k % K + 1, 4);
+  }
+  using Block = Eigen::Matrix<double, K, K>;
+  Block m = Block(cov.topLeftCorner<K, K>())
+              .llt()
+              .matrixL()
+              .solve(Block(cov.topRightCorner<K, K>()));
+  m = Block(cov.bottomRightCorner<K, K>())
+        .llt()
+        .matrixL()
+        .solve(Block(m.transpose()));
   return std::min(Eigen::JacobiSVD<Block>(m).singularValues()(0), 1.0);
 }
 
-//! weights of `n` observations that sum to one, equal ones if none are given;
-//! throws if they are not finite and nonnegative with a positive sum
+//! weights of `n` observations that sum to one, equal ones if none are given
 inline Eigen::VectorXd
 normalize_weights(Eigen::Index n, const Eigen::VectorXd& weights)
 {
   if (weights.size() == 0) {
     return Eigen::VectorXd::Constant(n, 1.0 / static_cast<double>(n));
   }
-  if (weights.size() != n) {
-    throw std::runtime_error("weights should have a length equal to "
-                             "the number of rows in data");
-  }
-  wdm::utils::validate_weights(wdm::utils::convert_vec(weights));
   return weights / weights.sum();
 }
 
@@ -625,12 +584,12 @@ pairwise_mcor(const Eigen::MatrixXd& x, const Eigen::VectorXd& weights)
   if (wdm::utils::preproc(x1, x2, wvec, "pearson", true) == "return_nan") {
     return std::numeric_limits<double>::quiet_NaN();
   }
-  const auto size = [](const std::vector<double>& v) {
-    return static_cast<Eigen::Index>(v.size());
-  };
-  const Eigen::VectorXd w = normalize_weights(
-    size(x1), Eigen::Map<Eigen::VectorXd>(wvec.data(), size(wvec)));
-  Eigen::MatrixXd ranks(size(x1), 2);
+  const auto n = static_cast<Eigen::Index>(x1.size());
+  const Eigen::VectorXd w =
+    normalize_weights(n,
+                      Eigen::Map<Eigen::VectorXd>(
+                        wvec.data(), static_cast<Eigen::Index>(wvec.size())));
+  Eigen::MatrixXd ranks(n, 2);
   ranks << mid_ranks(x1, w), mid_ranks(x2, w);
   return maximal_correlation(std::move(ranks), w);
 }

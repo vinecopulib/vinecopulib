@@ -188,7 +188,7 @@ default_soft_scale();
 bool
 swaps_pair(const Eigen::MatrixXd& u);
 
-Eigen::VectorXi
+std::vector<size_t>
 order_from_ranks(const Eigen::Ref<const Eigen::VectorXd>& x);
 
 Eigen::MatrixXd

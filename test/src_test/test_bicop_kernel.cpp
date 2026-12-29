@@ -1185,7 +1185,7 @@ bandwidth_factor(const Eigen::MatrixXd& z,
                  const Eigen::MatrixXd& observations,
                  const Eigen::VectorXd& weights = Eigen::VectorXd(),
                  const std::vector<std::string>& var_types = { "c", "c" },
-                 const Eigen::VectorXi& order = Eigen::VectorXi())
+                 const std::vector<size_t>& order = {})
 {
   TllLocalLikelihood tll;
   tll.set_var_types(var_types);
@@ -1332,11 +1332,12 @@ TEST(test_bicop_kernel, bandwidth_does_not_depend_on_the_known_order)
   for (const auto& u : { raw, tied, close, copied }) {
     const Eigen::MatrixXd psobs = tools_stats::pair_soft_pseudo_obs(u, {}, 0.0);
     const Eigen::MatrixXd z = tools_stats::qnorm(psobs);
-    const Eigen::VectorXi order = tools_stats::order_from_ranks(psobs.col(0));
-    ASSERT_EQ(order.size(), n);
+    const auto order = tools_stats::order_from_ranks(psobs.col(0));
+    ASSERT_EQ(static_cast<Eigen::Index>(order.size()), n);
     const double factor = bandwidth_factor(z, u);
     EXPECT_EQ(bandwidth_factor(z, u, {}, { "c", "c" }, order), factor);
-    EXPECT_EQ(bandwidth_factor(z, u, {}, { "c", "c" }, order.reverse()),
+    EXPECT_EQ(bandwidth_factor(
+                z, u, {}, { "c", "c" }, { order.rbegin(), order.rend() }),
               factor);
   }
 }
