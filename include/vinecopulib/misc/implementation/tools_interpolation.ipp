@@ -291,9 +291,6 @@ InterpolationGrid::newton_margins()
     const Eigen::VectorXd b2 = -gc - q * a2;
     const Eigen::VectorXd a = (a1 + a2) / 2.0;
     const Eigen::VectorXd b = (b1 + b2) / 2.0;
-    if (!a.allFinite() || !b.allFinite()) {
-      return; // a line of zeros has no uniform margin
-    }
 
     // Halve the step until the function falls by a tenth of what its slope
     // predicts. It falls by more whenever no entry of the grid grows by more
@@ -314,7 +311,7 @@ InterpolationGrid::newton_margins()
       const Eigen::VectorXd c_try = (trial_t * w).cwiseMax(min_mass);
       const double change =
         (w.dot(r_try - r) + w.dot(c_try - c)) / 2.0 - t * shift;
-      if ((t * growth <= 1.0) || (change <= 0.1 * t * slope)) {
+      if (!(t * growth > 1.0) || (change <= 0.1 * t * slope)) {
         values_.swap(trial);
         vt.swap(trial_t);
         r = r_try;
