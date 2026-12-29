@@ -302,26 +302,6 @@ invert_f_newton(const Eigen::VectorXd& x,
   return v.matrix();
 }
 
-//! expand a vector into a matrix with two columns where each row
-//! contains one combination of the vector elements
-//!
-//! @param grid_points The vector to expand.
-inline Eigen::MatrixXd
-expand_grid(const Eigen::VectorXd& grid_points)
-{
-  ptrdiff_t m = grid_points.size();
-  Eigen::MatrixXd grid_2d(m * m, 2);
-  ptrdiff_t k = 0;
-  for (ptrdiff_t i = 0; i < m; ++i) {
-    for (ptrdiff_t j = 0; j < m; ++j) {
-      grid_2d(k, 0) = grid_points(i);
-      grid_2d(k, 1) = grid_points(j);
-      ++k;
-    }
-  }
-  return grid_2d;
-}
-
 //! reads data from a file to an Eigen matrix of integers.
 //!
 //! The function is currently **not safe** and may cause crashes when the

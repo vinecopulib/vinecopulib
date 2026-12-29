@@ -2,9 +2,10 @@
 
 ### BREAKING API CHANGES
 
-* `tools_stats::ace()` and its helpers `cef()`, `win()`, `next_power_of_two()`
-  and `SmoothingWorkspace` are removed without a replacement.
-  `tools_stats::pairwise_mcor()` still gives the maximal correlation (#816)
+* `tools_stats::ace()` with its helpers `cef()`, `win()`, `next_power_of_two()`
+  and `SmoothingWorkspace`, and `tools_eigen::expand_grid()` are removed without
+  a replacement. `tools_stats::pairwise_mcor()` still gives the maximal
+  correlation (#816)
 
 ### BEHAVIOR CHANGES
 
