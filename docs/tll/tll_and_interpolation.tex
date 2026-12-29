@@ -196,7 +196,8 @@ where $\kappa$ is \code{nonparametric\_mult},
 $n_e = (\sum_i \omega_i)^2 / \sum_i \omega_i^2$ is the effective sample size
 ($n$ without weights), $\hat\rho$ is the (weighted)
 Pearson correlation of the $Z_i$, clamped to $[-0.95, 0.95]$, or zero if
-rounding leaves the $Z_i$ no variance, and $\hat R$ estimates the curvature of the density of the uncorrelated variables
+rounding leaves the $Z_i$ no variance, and $\hat R$ estimates the curvature of
+the density of the uncorrelated variables
 \[
   S = \frac{Z_1 + Z_2}{\sqrt{2 (1 + \hat\rho)}}, \qquad
   D = \frac{Z_1 - Z_2}{\sqrt{2 (1 - \hat\rho)}}
@@ -274,9 +275,10 @@ the factor in front of the brace is $W_B(0) / \sum_i W_B(Z_i - x)$. The influenc
 is infinite where no observation carries any kernel weight, and at least that of
 the constant fit elsewhere.
 
-The influence is computed at the grid nodes, capped at $1.3$, and interpolated bilinearly at the data on the copula scale, without
-normalization. The number of parameters is $\max(\nu, 1)$, and the
-log-likelihood is $\sum_i \log \hat c(U_i)$ with the final interpolant.
+The influence is computed at the grid nodes, capped at $1.3$, and interpolated
+bilinearly at the data on the copula scale, without normalization. The number
+of parameters is $\max(\nu, 1)$, and the log-likelihood is $\sum_i \log \hat
+c(U_i)$ with the final interpolant.
 
 \section{The grid and its interpolant}
 \label{sec:grid}
@@ -375,11 +377,11 @@ either unknown gives
 and a step averages the two solutions, so that it commutes with transposition
 as a pass does. $P$ and $Q$ are row stochastic, so $I - PQ$ and $I - QP$ are
 singular: scaling all rows up and all columns down leaves the grid unchanged.
-The pin $\Pi = \one\one^\top / m$ removes that direction. A step is halved until $F$ falls by at least a
-tenth of what its slope predicts, or no entry grows by more than a factor $e$,
-which implies it. In exact arithmetic, the method converges from every positive
-grid (Appendix~\ref{app:newton}). The residual itself is no guide: along a step to
-the minimum it can rise first.
+The pin $\Pi = \one\one^\top / m$ removes that direction. A step is halved
+until $F$ falls by at least a tenth of what its slope predicts, or no entry
+grows by more than a factor $e$, which implies it. In exact arithmetic, the
+method converges from every positive grid (Appendix~\ref{app:newton}). The
+residual itself is no guide: along a step to the minimum it can rise first.
 
 \paragraph{Stopping.} Normalization stops once
 $\varepsilon \leq 8\,\epsilon_{\text{mach}}$, or once $\varepsilon < 10^{-12}$
