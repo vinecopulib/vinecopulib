@@ -2987,6 +2987,42 @@ TEST(VinecopSelect, threshold_selection_keeps_a_given_truncation_level)
   EXPECT_NEAR(fit.get_loglik(), fit.loglik(u), 1e-8);
 }
 
+// Each pass of the threshold search reuses fits of the previous one, which must
+// be fits of the same pair. The columns of pseudo-observations have equal sums,
+// also in floating point for 255 observations.
+TEST(VinecopSelect, threshold_selection_fits_each_pair_to_its_own_data)
+{
+  auto pcs = Vinecop::make_pair_copula_store(5);
+  for (size_t t = 0; t < 4; ++t) {
+    for (size_t e = 0; e < pcs[t].size(); ++e) {
+      const double rho = (0.8 - 0.15 * static_cast<double>(e)) / (t + 1.0);
+      pcs[t][e] =
+        Bicop(BicopFamily::gaussian, 0, Eigen::VectorXd::Constant(1, rho));
+    }
+  }
+  const DVineStructure structure(std::vector<size_t>{ 1, 2, 3, 4, 5 });
+  const auto u = tools_stats::to_pseudo_obs(
+    Vinecop(structure, pcs).simulate(255, false, 1, { 1 }));
+
+  for (auto family : { BicopFamily::gaussian, BicopFamily::tll }) {
+    FitControlsVinecop controls({ family });
+    controls.set_select_threshold(true);
+    for (bool structure_known : { false, true }) {
+      Vinecop fit(5);
+      if (structure_known) {
+        fit = Vinecop(structure);
+      }
+      fit.select(u, controls);
+      EXPECT_NEAR(fit.get_loglik(), fit.loglik(u), 1e-8)
+        << get_family_name(family);
+      Vinecop refit = fit;
+      refit.fit(u);
+      EXPECT_NEAR(fit.get_loglik(), refit.get_loglik(), 1e-8)
+        << get_family_name(family);
+    }
+  }
+}
+
 TEST_F(VinecopTest, sparse_both_selection)
 {
   u.conservativeResize(20, 7);

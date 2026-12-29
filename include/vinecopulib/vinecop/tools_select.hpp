@@ -246,7 +246,8 @@ protected:
                                 VineTree& tree,
                                 const VineTree& tree_opt);
 
-  FoundEdge find_old_fit(double fit_id, const VineTree& old_graph);
+  FoundEdge find_old_fit(const EdgeProperties& edge_properties,
+                         const VineTree& old_graph);
 
   double get_tree_loglik(const VineTree& tree);
 
