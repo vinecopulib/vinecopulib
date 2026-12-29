@@ -49,7 +49,8 @@ TllBicop::select_bandwidth(const Eigen::MatrixXd& x,
                            const std::vector<size_t>& order)
 {
   double cor = wdm::wdm(x, "cor", weights)(0, 1);
-  cor = std::min(std::max(cor, -0.95), 0.95);
+  // undefined if one observation has nearly all the weight
+  cor = std::isnan(cor) ? 0.0 : std::min(std::max(cor, -0.95), 0.95);
   Eigen::Matrix2d cov;
   cov << 1.0, cor, cor, 1.0;
 
@@ -400,7 +401,7 @@ TllBicop::fit(const Eigen::MatrixXd& data,
     throw std::runtime_error("cannot fit a tll copula without observations.");
   }
   if (n_obs == 1) {
-    // no dependence to estimate, and no correlation to choose a bandwidth from
+    // independence; the estimate would peak at the observation
     interp_grid_ = std::make_shared<InterpolationGrid>(
       grid_points, Eigen::MatrixXd::Ones(grid_size, grid_size));
     npars_ = 1.0;

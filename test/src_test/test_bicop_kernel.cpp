@@ -967,7 +967,8 @@ TEST(test_bicop_kernel, local_likelihood_sums_all_batches)
 }
 
 // One observation, or one with all the weight, says nothing about the
-// dependence. The fit is independence then, and has mass in every sample.
+// dependence. The fit is independence then, and has mass in every sample, also
+// if the other weights are too small to change a sum.
 TEST(test_bicop_kernel, fits_to_few_observations_have_mass)
 {
   const Eigen::MatrixXd center = Eigen::MatrixXd::Constant(1, 2, 0.5);
@@ -977,10 +978,11 @@ TEST(test_bicop_kernel, fits_to_few_observations_have_mass)
     discrete << (4.0 * u).array().ceil() / 4.0, (4.0 * u).array().floor() / 4.0;
     Eigen::VectorXd one = Eigen::VectorXd::Zero(n);
     one(n / 2) = 1.0;
+    const Eigen::VectorXd nearly_one = one.cwiseMax(1e-20);
 
     for (const std::string method : { "constant", "linear", "quadratic" }) {
       for (const std::string type : { "c", "d" }) {
-        for (const auto& weights : { Eigen::VectorXd(), one }) {
+        for (const auto& weights : { Eigen::VectorXd(), one, nearly_one }) {
           SCOPED_TRACE(testing::Message()
                        << method << ", " << type << ", " << n
                        << " observations, " << weights.size() << " weights");
@@ -995,7 +997,8 @@ TEST(test_bicop_kernel, fits_to_few_observations_have_mass)
           EXPECT_TRUE((std::isfinite)(tll.get_tau()));
 
           tll.set_var_types({ "c", "c" });
-          const bool single = (n == 1) || (weights.size() > 0);
+          const bool single =
+            (n == 1) || ((weights.array() != 0.0).count() == 1);
           EXPECT_NEAR(tll.hfunc1(center)(0), 0.5, single ? 0.01 : 0.49);
         }
       }
