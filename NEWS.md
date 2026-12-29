@@ -72,6 +72,19 @@
   the Clayton fit, and BB8 fits below the Joe fit, which they contain
   (#810, #811)
 
+* Student fits with `parametric_method = "itau"` kept the correlation between
+  0.016 and 0.988 in absolute value, whatever Kendall's tau. Strongly dependent
+  data got far too low a log-likelihood, and `Bicop::select()` could prefer
+  another family. The correlation now inverts the sample's tau; fitted values
+  change where |tau| is above 0.9 or below 0.01 (#820, #822)
+
+* Fits with `parametric_method = "itau"` could return a model whose density is
+  NaN: Gaussian when Kendall's tau is +/- 1, as between duplicated columns, and
+  the Gaussian and Archimedean families when it is undefined, as with a constant
+  column. In a vine, one such pair made the whole density NaN. They now use the
+  parameter for a tau of +/- 0.9 and 0.01, respectively, as Student already did
+  (#822)
+
 ### BUILD SYSTEM AND DEPENDENCIES
 
 * The Clayton, Gumbel, Frank, Joe, Tawn, BB1, BB6, BB7 and BB8 families

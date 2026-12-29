@@ -87,23 +87,27 @@ ParBicop::fit_above(const Eigen::MatrixXd& data,
   check_fit_method(method);
   double tau = wdm::wdm(data.leftCols(2), "tau", weights)(0, 1);
 
-  // for method itau and one-parameter families we don't need to optimize
-  if ((method == "itau") && (get_npars() == 1)) {
-    set_parameters(tau_to_parameters(tau));
-    set_loglik(loglik(data, weights));
-    return;
-  }
-
   Eigen::VectorXd lb = lower_bounds;
   Eigen::VectorXd ub = get_parameters_upper_bounds();
-  Eigen::MatrixXd starts = get_start_parameters(winsorize_tau(tau));
-  if (method == "itau") {
-    // the first parameter is set from Kendall's tau, the second maximizes the
-    // profile likelihood; Student's degrees of freedom are searched up to 15
-    lb(0) = ub(0) = starts(0, 0);
-    if (family_ == BicopFamily::student) {
-      ub(1) = 15;
+  const bool itau = (method == "itau");
+  Eigen::MatrixXd starts =
+    get_start_parameters(itau ? tau : winsorize_tau(tau));
+  if (itau) {
+    // the first parameter inverts Kendall's tau, unless tau is undefined or
+    // gives a correlation of +/- 1, where the density degenerates
+    if (std::isnan(tau) ||
+        (tools_stl::is_member(family_, bicop_families::elliptical) &&
+         std::fabs(starts(0)) >= 1)) {
+      starts = get_start_parameters(winsorize_tau(tau));
     }
+    if (get_npars() == 1) {
+      set_parameters(starts);
+      set_loglik(loglik(data, weights));
+      return;
+    }
+    // Student: the degrees of freedom maximize the likelihood, up to 15
+    lb(0) = ub(0) = starts(0);
+    ub(1) = 15;
   }
 
   // the objective is the average log-likelihood, so that the optimizer's
