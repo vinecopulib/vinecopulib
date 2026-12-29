@@ -14,5 +14,10 @@ inline std::vector<Cop> held3_cops() {
   v.push_back(regression("bump(.15)", [](double u) { return std::exp(-60 * (u - .4) * (u - .4)); }, con(.15))); v.push_back(regression("parabola,wedge", [](double u) { return (2 * u - 1) * (2 * u - 1); }, [](double u) { return .05 + .3 * u; })); v.push_back(regression("two steps", [](double u) { return u < .5 ? 0. : 1.; }, con(.2)));
   v.push_back(board(4, .5)); v.push_back(block(.15)); v.push_back(tent(.45, .25)); v.push_back(frac(1, .15));
   for (auto& c : v) c.truth = svd_truth(c); return v; }
-// the set of a name: known, held, held2, held3
-inline std::vector<Cop> cops_of(const std::string& set) { return set == "held" ? held_cops() : set == "held2" ? held2_cops() : set == "held3" ? held3_cops() : all_cops(); }
+// correlations beyond the bound of 0.95 in select_bandwidth()
+inline std::vector<Cop> strong_cops() {
+  using F = vinecopulib::BicopFamily; std::vector<Cop> v; for (double r : { .97, .99, .998 }) { char b[32]; snprintf(b, 32, "gauss(%.3f)", r); v.push_back(par(b, F::gaussian, 0, { r })); }
+  v.push_back(par("t(.98,3)", F::student, 0, { .98, 3 })); v.push_back(par("clayton(12)", F::clayton, 0, { 12 })); v.push_back(par("gumbel(8)", F::gumbel, 0, { 8 })); v.push_back(par("frank(35)", F::frank, 0, { 35 })); v.push_back(par("joe(12)", F::joe, 0, { 12 }));
+  for (auto& c : v) c.truth = 1; return v; }
+// the set of a name: known, held, held2, held3, strong
+inline std::vector<Cop> cops_of(const std::string& set) { return set == "held" ? held_cops() : set == "held2" ? held2_cops() : set == "held3" ? held3_cops() : set == "strong" ? strong_cops() : all_cops(); }

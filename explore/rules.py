@@ -55,6 +55,17 @@ def summary(D, F, q=0, sets=None, by_method=False):
     for name, f in F.items():
         o, e = D.rel(f, q); s = f'{name:26}'
         for g, cs in sets.items(): s += '|          ' + ' '.join('%+6.2f(%.2f)' % (o[i, cs].mean(), np.sqrt(3 * (e[i, cs]**2).sum()) / o[i, cs].size) for i in range(len(D.ns)))
-        big = [i for i, n in enumerate(D.ns) if n >= 200]; w = sorted(((o[i, c].mean(), D.names[c], D.ns[i]) for i in big for c in range(len(D.names))), reverse=True)[:3]; s += ' | ' + ', '.join('%+.1f %s %d' % x for x in w); print(s)
+        big = [i for i, n in enumerate(D.ns) if n >= 200]; w = sorted(((o[i, c].mean(), D.names[c], D.ns[i]) for i in big for c in D.std + D.oth), reverse=True)[:3]; s += ' | ' + ', '.join('%+.1f %s %d' % x for x in w); print(s)
         if by_method:
             for m in range(3): print(f'{"  " + ME[m]:26}' + ''.join('|          ' + ' '.join('%+6.2f(%.2f)' % (o[i, cs, m].mean(), np.sqrt((e[i, cs, m]**2).sum()) / len(cs)) for i in range(len(D.ns))) for cs in sets.values()))
+W = 14
+class Power:
+    """|phi|^2 summed over the integer frequencies of each squared length, from four.cpp, for the samples of a Data"""
+    def __init__(s, D, *paths):
+        R = np.concatenate([np.fromfile(p + '.four').reshape(-1, 5 + W * W) for p in paths]); s.q = np.arange(W * W + 1.); s.n = D.n.astype(float)
+        s.count = np.zeros(W * W + 1); [np.add.at(s.count, a * a + b * b, 1) for a in range(-W, W + 1) for b in range(-W, W + 1) if a * a + b * b <= W * W]
+        o = np.lexsort((R[:, 3], R[:, 0], R[:, 1])); i = np.lexsort((D.raw, D.c, D.n)); k = np.empty(len(i), int); k[i] = o; R = R[k]; assert (R[:, 0] == D.c).all() and (R[:, 1] == D.n).all() and np.nanmax(np.abs(R[:, 3] - D.raw)) < 1e-12; s.P = R[:, 4:]
+    def curvature(s, noise=2, freq=10):
+        """relative_curvature() of the library"""
+        return np.cumsum((s.P - noise * s.count / s.n[:, None]) * s.q**2, 1)[:, :freq * freq + 1].max(1).clip(0) / (2 * np.pi * (1 - 1 / s.n))
+def new(R, a=1.15, p=.4): return a * np.maximum(R, 1)**-p
