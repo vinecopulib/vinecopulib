@@ -16,44 +16,26 @@
   tree improves on independence (#809)
 
 * The bandwidth of `tll` fits adapts to how strongly the density is curved,
-  instead of to the correlation and the maximal correlation. Every `tll` fit
-  changes. Where the data look Gaussian, it smooths as much as it did with
-  `nonparametric_mult` between 1.1 and 1.3. It smooths less as they concentrate
-  on ridges or clusters: X, U and ring shapes, or strong tail dependence. Fits
-  to continuous data are more accurate for nearly all copulas, the more so the
-  further from Gaussian and the larger the sample. The bandwidth neither
-  vanishes with the correlation nor depends on the order of the observations,
-  does not collapse when observations are repeated, as in a bootstrap sample,
-  and uses the effective sample size if there are weights (#816)
+  instead of to the correlation and the maximal correlation, and every `tll` fit
+  changes. It is larger than before under weak or moderate dependence that looks
+  Gaussian, and smaller where the data concentrate on ridges or clusters, as
+  under strong dependence. Fits to continuous data are more accurate for nearly
+  all copulas. Repeated observations, as in a bootstrap sample, no longer shrink
+  the bandwidth, and weights enter through the effective sample size (#816)
 
 * The maximal correlation (`tools_stats::pairwise_mcor()`, the tree criterion
-  `"mcor"`) is computed directly instead of by an iteration that never settled
-  for part of the weakly dependent samples. It does not depend on the order of
-  the observations, and counts an observation with weight two as two. Values
-  increase, for the usual parametric copulas by 0.01 to 0.1 in large samples and
-  by up to 0.2 at 50 observations. It takes a tenth of the time or less (#817,
-  #816)
-
-* `tools_stats::pairwise_mcor()` treats weights and missing values like the
-  other dependence measures: infinite weights and weights that are all zero are
-  an error instead of NaN, and incomplete observations are dropped (#816)
+  `"mcor"`) is computed directly, instead of by an iteration that did not always
+  settle, in a tenth of the time or less. It does not depend on the order of the
+  observations, and an observation with weight two counts as two. Values
+  increase under weak to moderate dependence, by up to 0.2 in small samples.
+  Infinite or all-zero weights are an error instead of NaN, and incomplete
+  observations are dropped, as by the other dependence measures (#816, #817)
 
 ### PERFORMANCE
 
-* Speed up `tll` fits: the sums over the observations at the grid points are
-  products of small matrices, and data that are pseudo-observations already
-  are not sorted again. The sums leave out observations more than ten bandwidths
-  away from a grid point. Fitted grids change in the last digits (#816)
-
-* Speed up `tll` fits to discrete data: finding the observations compatible
-  with an interval-censored one takes less time, with the same result (#816)
-
-* The h-functions of `tll` and their inverses look up the integrals along the
-  grid lines instead of summing them at each evaluation. Values change in the
-  last digits (#816)
-
-* Skip Kendall's tau and the tail statistics in `Bicop::select()` when no
-  candidate family uses them, as for `tll` and `indep` (#816)
+* Speed up `tll`: fits, also to discrete data, h-functions and their inverses,
+  and `Bicop::select()` if `tll` and `indep` are the only candidates. Values
+  change in the last digits (#816)
 
 ### BUG FIXES
 
@@ -100,34 +82,25 @@
   and paired the others with the first weights of the sample. Weighted
   selections can change (#812, #814)
 
-* `tll` fits no longer depend on rounding errors where the data leave parts of
-  the unit square empty: with small bandwidths, coarse grids, about 100
-  observations or fewer, or nearly perfect dependence, mostly with the
-  `"quadratic"` method. Such fits differed between builds, could miss uniform
-  margins, and gave perfectly dependent data a log-likelihood below that of
-  independence. Regions without observations nearby now fall back to
-  independence, and the density is positive everywhere. Other fits change by
-  about 1e-8 on top of the new bandwidth, except for the log-likelihood of
-  observations that had a density of nearly zero (#818, #816)
+* `tll` fits with small bandwidths, coarse grids, few observations or nearly
+  perfect dependence no longer amplify rounding errors, and always have uniform
+  margins. Regions without observations nearby fall back to independence, and
+  the density is positive everywhere. Ties in continuous data are still broken
+  by the order of the rows (#816, #818)
+
+* `tll` fits are finite for a few observations, for a correlation of zero on the
+  normal scale, and with nearly all the weight on one observation. They could
+  have no parameters, or read out of bounds. A fit without any observation left
+  is an error instead of a crash (#816)
 
 * `Bicop::get_npars()` of quadratic `tll` fits is accurate where observations
-  lie close to a line, which changes AIC and BIC there (#818, #816)
+  lie close to a line, which changes AIC and BIC there (#816, #818)
 
-* A `tll` fit to a sample with a correlation of zero on the normal scale has a
-  finite bandwidth instead of NaN (#816)
+* `tools_stats::pairwise_mcor()` no longer scales rounding errors up to a
+  correlation, such as 0.57 for the points of a 3 x 3 grid (#816, #817)
 
-* The maximal correlation of a small or gridded sample is not rounding noise
-  anymore: `tools_stats::pairwise_mcor()` could scale noise up to a correlation,
-  0.57 for the independent points of a 3 x 3 grid (#817, #816)
-
-* `tools_stats::dnorm()` underflows to zero in the far tails. With Eigen 3 it
-  returned 2.2e-309 beyond |x| = 37.7, except for the last elements of an
-  array (#819, #816)
-
-* A `tll` fit to a few observations, or with all the weight on one, returns a
-  finite model. With up to three observations, and sometimes with a few more, it
-  had no parameters or, for discrete data, read out of bounds. A fit without any
-  observation left is an error instead of a crash (#816)
+* `tools_stats::dnorm()` underflows to zero in the far tails, where it returned
+  2.2e-309 with Eigen 3 (#816, #819)
 
 ### BUILD SYSTEM AND DEPENDENCIES
 
