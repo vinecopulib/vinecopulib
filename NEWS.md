@@ -47,6 +47,9 @@
   grid lines instead of summing them at each evaluation. Values change in the
   last digits (#816)
 
+* Skip Kendall's tau and the tail statistics in `Bicop::select()` when no
+  candidate family uses them, as for `tll` and `indep` (#816)
+
 ### BUG FIXES
 
 * Selecting the truncation level or the threshold (`select_trunc_lvl`,
