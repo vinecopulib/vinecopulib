@@ -610,6 +610,42 @@ TEST(test_bicop_kernel, local_likelihood_maximizes_the_local_likelihood)
   }
 }
 
+// Dependence without a trend: the bandwidth must neither vanish with the
+// correlation nor hinge on how close to zero that comes.
+TEST(test_bicop_kernel, fits_an_uncorrelated_sample)
+{
+  for (const Eigen::Index n : { 8, 100, 1000 }) {
+    // looks the same after a quarter turn, so its correlation is zero
+    Eigen::MatrixXd u(n, 2);
+    for (Eigen::Index i = 0; i < n / 2; i += 2) {
+      const Eigen::Index turn[] = { i, i + 1, n - 1 - i, n - 2 - i };
+      for (int k = 0; k < 4; ++k) {
+        u.row(turn[k]) << static_cast<double>(turn[k] + 1),
+          static_cast<double>(turn[(k + 1) % 4] + 1);
+      }
+    }
+    u /= static_cast<double>(n + 1);
+    Eigen::VectorXd weights = Eigen::VectorXd::Ones(n);
+    weights(0) += 1e-9;
+
+    for (const std::string method : { "constant", "linear", "quadratic" }) {
+      const std::string label = method + ", n = " + std::to_string(n);
+      FitControlsBicop controls({ BicopFamily::tll });
+      controls.set_nonparametric_method(method);
+      Bicop tll(BicopFamily::tll);
+      tll.fit(u, controls);
+      ASSERT_TRUE(tll.get_parameters().allFinite()) << label;
+
+      controls.set_weights(weights);
+      Bicop almost(BicopFamily::tll);
+      almost.fit(u, controls);
+      EXPECT_TRUE(
+        all_close(almost.get_parameters(), tll.get_parameters(), 1e-6, 1e-6))
+        << label;
+    }
+  }
+}
+
 TEST(test_bicop_kernel_golden, hfunc_hinv_identity)
 {
   auto bc =

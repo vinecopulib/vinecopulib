@@ -77,6 +77,12 @@
   anymore: `tools_stats::pairwise_mcor()` could scale noise up to a correlation,
   0.57 for the independent points of a 3 x 3 grid (#817, #NNN)
 
+* A `tll` fit of a sample without a trend, such as a U-shaped or ring-shaped
+  one, no longer gets a bandwidth that vanishes with the correlation of the
+  normal scores. A correlation of zero gave NaN. One below a quarter of its
+  standard error now counts as that quarter, which also changes the bandwidth
+  for about a fifth of the samples from independent variables (#NNN)
+
 ### BUILD SYSTEM AND DEPENDENCIES
 
 * The Clayton, Gumbel, Frank, Joe, Tawn, BB1, BB6, BB7 and BB8 families

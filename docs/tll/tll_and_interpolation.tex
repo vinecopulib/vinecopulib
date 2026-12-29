@@ -130,7 +130,8 @@ the bandwidth is the identity.
 
 The bandwidth matrix (\code{TllBicop::select\_bandwidth}) is
 \[
-  B = \kappa\, h_n\, \Bigl|\frac{\hat\rho}{\hat\rho_{\max}}\Bigr|^{\hat\rho_{\max}/2}
+  B = \kappa\, h_n\,
+      \Bigl(\frac{\max(|\hat\rho|, s / 4)}{\hat\rho_{\max}}\Bigr)^{\hat\rho_{\max}/2}
       \begin{pmatrix} 1 & \hat\rho \\ \hat\rho & 1 \end{pmatrix},
   \qquad
   h_n = \begin{cases}
@@ -139,10 +140,14 @@ The bandwidth matrix (\code{TllBicop::select\_bandwidth}) is
   \end{cases}
 \]
 where $\kappa$ is \code{nonparametric\_mult}, $\hat\rho$ is the (weighted)
-Pearson correlation of the $Z_i$, clamped to $[-0.95, 0.95]$, and
-$\hat\rho_{\max}$ is their maximal correlation. The last factor shrinks the
-bandwidth when the dependence is far from Gaussian, that is when
-$\hat\rho_{\max}$ exceeds $|\hat\rho|$.
+Pearson correlation of the $Z_i$, clamped to $[-0.95, 0.95]$,
+$s = (\sum_i \omega_i^2)^{1/2} / \sum_i \omega_i$ is the standard error of a
+correlation of zero ($n^{-1/2}$ without weights), and $\hat\rho_{\max}$ is the
+maximal correlation of the $Z_i$. The last factor shrinks the bandwidth when the
+dependence is far from Gaussian, that is when $\hat\rho_{\max}$ exceeds
+$|\hat\rho|$. Under dependence without a trend, such as a U shape, $\hat\rho$
+is noise around zero. The bound $s / 4$ keeps the bandwidth from vanishing with
+it.
 
 The maximal correlation is the correlation of the transforms $\varphi_1(U_1)$
 and $\varphi_2(U_2)$ that alternating conditional expectations lead to

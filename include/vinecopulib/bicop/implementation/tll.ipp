@@ -55,7 +55,14 @@ TllBicop::select_bandwidth(const Eigen::MatrixXd& psobs,
     mult = 1.5 * std::pow(n, -1.0 / (2.0 * degree + 1.0));
   }
   double mcor = tools_stats::pseudo_obs_mcor(psobs, weights);
-  double scale = std::pow(std::fabs(cor / mcor), 0.5 * mcor);
+  // a correlation within a quarter of its standard error of zero counts as that
+  // quarter: under dependence without a trend, the bandwidth would vanish
+  // with it
+  const double inv_n = (weights.size() > 0)
+                         ? weights.squaredNorm() / std::pow(weights.sum(), 2)
+                         : 1.0 / static_cast<double>(n);
+  const double abs_cor = std::max(std::fabs(cor), 0.25 * std::sqrt(inv_n));
+  double scale = std::pow(abs_cor / mcor, 0.5 * mcor);
 
   return mult * cov * scale;
 }
