@@ -155,6 +155,10 @@ struct Registrar
     }
     register_tll_fit("constant", 5000);
     register_tll_fit("quadratic", 5000);
+    // the bandwidth shrinks with the sample, so the share of the grid an
+    // observation reaches does too
+    register_tll_fit("constant", 100000);
+    register_tll_fit("quadratic", 100000);
     // normalization is O(m^2) and n-independent while the fit is O(m^2 n),
     // so the smallest sample is where its share of the fit is largest
     register_tll_fit("constant", 200);

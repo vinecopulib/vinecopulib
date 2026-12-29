@@ -143,6 +143,39 @@ the whitened $\Sigma$. Rounding errors in $\Sigma$, of order
 $\epsilon_{\text{mach}}$, change it by $O(\epsilon_{\text{mach}} / \eta) =
 O(\eta)$ at most, instead of without bound.
 
+\subsection{Evaluation on the grid}
+\label{sec:window}
+
+The estimate is only needed at the nodes $(t_a, t_b)$ of the grid
+(Section~\ref{sec:grid}), which are equally spaced on the normal scale. With
+$B = L L^\top$, the observations are grouped into square tiles in the
+coordinates $L^{-1} Z_i$. Let $L^{-1} c$ be the center of a tile, $v_i = L^{-1}
+(Z_i - c)$ and $e = L^{-1}(x - c)$ for the node $x = (t_a, t_b)$. The kernel is
+\[
+  W_B(Z_i - x) = W_B(0)\, e^{-\|v_i\|^2 / 2}\, e^{-\|e\|^2 / 2}\,
+    e^{v_i^\top e},
+  \qquad
+  e^{v_i^\top e} = e^{s_{i1} (t_a - c_1)}\, e^{s_{i2} (t_b - c_2)},
+  \quad s_i = L^{-\top} v_i .
+\]
+Collect the factors of the first coordinate in a matrix $E_1$ and those of the
+second one, times $e^{-\|v_i\|^2 / 2}$, in a matrix $E_2$, with one row per
+observation and one column per node. The sums over a tile are the entries of
+$E_2^\top E_1$ times $W_B(0)\, e^{-\|e\|^2 / 2}$, and the moments of $v_i$ up
+to order two come from the same product with the rows of $E_2$ multiplied by
+$v_{i1}$, $v_{i2}$, $v_{i1}^2$, $v_{i1} v_{i2}$ and $v_{i2}^2$. From one node to
+the next, each row of $E_1$ and $E_2$ changes by a constant ratio, so an
+observation costs five exponentials. The mean $\mu$ and the covariance
+$\Sigma$ of a node combine those of its tiles.
+
+A tile only enters the sums of the nodes around it: of all nodes within ten
+bandwidths of an observation, and of some further away. A term left out is
+below $e^{-50}\, W_B(0)$, less than the rounding error of any sum that holds
+an observation within five bandwidths. A node that no tile reaches gets
+$\hat f = 0$ and an infinite influence, the limit of~\eqref{eq:infl} as
+$\tilde f \to 0$. A line of the grid made of such nodes becomes uniform
+(Section~\ref{sec:regularization}).
+
 \subsection{Bandwidth}
 \label{sec:bandwidth}
 
@@ -243,9 +276,10 @@ $Y \sim \N(m_p, S_p)$, which gives (Appendix~\ref{app:edf})
   \label{eq:infl}
 \end{equation}
 With weights, the influence is multiplied by the local mean weight
-$\sum_i \omega_i W_B(Z_i - x) / \sum_i W_B(Z_i - x)$
-(\code{TllBicop::calculate\_infl}). It is infinite where no observation carries
-any kernel weight.
+$\sum_i \omega_i W_B(Z_i - x) / \sum_i W_B(Z_i - x)$. The weights then cancel:
+the factor in front of the brace is $W_B(0) / \sum_i W_B(Z_i - x)$. The influence
+is infinite where no observation carries any kernel weight, and at least that of
+the constant fit elsewhere.
 
 The influence is computed at the grid nodes, clamped to $[-0.2, 1.3]$, and
 interpolated bilinearly at the data on the copula scale, without

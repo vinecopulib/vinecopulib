@@ -30,6 +30,13 @@
   other dependence measures: infinite weights and weights that are all zero are
   an error instead of NaN, and incomplete observations are dropped (#823)
 
+### PERFORMANCE
+
+* Speed up `tll` fits: the sums over the observations at the grid points are
+  products of small matrices. They leave out observations more than ten
+  bandwidths away from a grid point. Fitted grids change in the last digits
+  (#816)
+
 ### BUG FIXES
 
 * Selecting the truncation level or the threshold (`select_trunc_lvl`,

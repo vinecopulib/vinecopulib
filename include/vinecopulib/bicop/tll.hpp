@@ -29,7 +29,7 @@ protected:
                                    const std::string& method,
                                    const Eigen::VectorXd& weights);
 
-  Eigen::MatrixXd fit_local_likelihood(const Eigen::MatrixXd& x,
+  Eigen::MatrixXd fit_local_likelihood(const Eigen::VectorXd& nodes,
                                        const Eigen::MatrixXd& x_data,
                                        const Eigen::Matrix2d& B,
                                        const std::string& method,
@@ -38,17 +38,24 @@ protected:
 private:
   static double regularization();
 
-  static Eigen::VectorXd gaussian_kernel_2d(const Eigen::MatrixXd& x);
-
   static Eigen::VectorXd multiplicity(const Eigen::MatrixXd& x, double scale);
 
-  double calculate_infl(const size_t& n,
-                        const double& f0,
-                        const Eigen::Vector2d& mu,
-                        const Eigen::Matrix2d& S,
-                        const double& det_irB,
-                        const std::string& method,
-                        const double& weight);
+  //! The kernel-weighted moments of the observations around the grid points,
+  //! in whitened differences from them. Each array has one row per node in the
+  //! second coordinate and one column per node in the first.
+  struct LocalMoments
+  {
+    Eigen::ArrayXXd kernel; //!< sums of the kernel
+    Eigen::ArrayXXd weight; //!< sums of the kernel times the weights
+    Eigen::ArrayXXd mean1, mean2;
+    Eigen::ArrayXXd scatter11, scatter12, scatter22; //!< about the means
+  };
+
+  static LocalMoments local_moments(const Eigen::VectorXd& nodes,
+                                    const Eigen::MatrixXd& x_data,
+                                    const Eigen::Matrix2d& root,
+                                    int order,
+                                    const Eigen::VectorXd& weights);
 
   void fit(const Eigen::MatrixXd& data,
            std::string method,
