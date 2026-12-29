@@ -22,11 +22,11 @@
   changes. Where the data look Gaussian, it smooths as much as it did with
   `nonparametric_mult` between 1.1 and 1.3. It smooths less as they concentrate
   on ridges or clusters: X, U and ring shapes, or strong tail dependence. Fits
-  are more accurate for nearly all copulas, the more so the further from
-  Gaussian and the larger the sample. The bandwidth neither vanishes with the
-  correlation nor depends on the order of the observations, does not collapse
-  when observations are repeated, as in a bootstrap sample, and uses the
-  effective sample size if there are weights (#816)
+  to continuous data are more accurate for nearly all copulas, the more so the
+  further from Gaussian and the larger the sample. The bandwidth neither
+  vanishes with the correlation nor depends on the order of the observations,
+  does not collapse when observations are repeated, as in a bootstrap sample,
+  and uses the effective sample size if there are weights (#816)
 
 * The maximal correlation (`tools_stats::pairwise_mcor()`, the tree criterion
   `"mcor"`) is computed directly instead of by an iteration that never settled
