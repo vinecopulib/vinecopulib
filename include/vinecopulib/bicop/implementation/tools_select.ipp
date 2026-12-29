@@ -4,6 +4,7 @@
 // the MIT license. For a copy, see the LICENSE file in the root directory of
 // vinecopulib or https://vinecopulib.github.io/vinecopulib/.
 
+#include <algorithm>
 #include <cmath>
 #include <vinecopulib/misc/tools_stats.hpp>
 #include <vinecopulib/misc/tools_stl.hpp>
@@ -23,8 +24,24 @@ create_candidate_bicops(const Eigen::MatrixXd& data,
 {
   std::vector<BicopFamily> families = get_candidate_families(controls);
 
-  // check whether dependence is negative or positive
-  double tau = wdm::wdm(data.leftCols(2), "tau", controls.get_weights())(0, 1);
+  // Kendall's tau picks the rotations of the families that have any, and the
+  // preselection compares the tails of those and of the Frank copula; every
+  // other family is a candidate whatever the data
+  const bool rotated =
+    std::any_of(families.begin(), families.end(), [](BicopFamily fam) {
+      return !tools_stl::is_member(fam, bicop_families::rotationless);
+    });
+  const bool preselected =
+    controls.get_preselect_families() &&
+    (rotated || tools_stl::is_member(BicopFamily::frank, families));
+  double tau = 0.0;
+  if (rotated || preselected) {
+    tau = wdm::wdm(data.leftCols(2), "tau", controls.get_weights())(0, 1);
+  } else {
+    // wdm() checks the weights, the independence copula does not
+    wdm::utils::validate_weights(
+      wdm::utils::convert_vec(controls.get_weights()));
+  }
   std::vector<int> which_rotations;
   if (controls.get_allow_rotations()) {
     if (tau > 0) {
@@ -50,7 +67,7 @@ create_candidate_bicops(const Eigen::MatrixXd& data,
   }
 
   // remove combinations based on symmetry characteristics
-  if (controls.get_preselect_families()) {
+  if (preselected) {
     preselect_candidates(
       new_bicops, data.leftCols(2), tau, controls.get_weights());
   }
