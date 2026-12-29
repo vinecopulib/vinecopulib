@@ -15,6 +15,7 @@
 #include <cmath>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <unordered_set>
 #include <wdm/eigen.hpp>
 
@@ -51,9 +52,13 @@ calculate_criterion_clean(const Eigen::MatrixXd& data,
     } else if (tree_criterion == "cxi") {
       w = tools_stats::pairwise_cxi(data, weights);
     } else if (tree_criterion == "joe") {
-      // mutual information for Gaussian copula
-      w = wdm::wdm(tools_stats::qnorm(data), "pearson", weights)(0, 1);
-      w = -0.5 * std::log(1 - w * w);
+      // mutual information for Gaussian copula; the normal scores of 0 and 1
+      // and the information of a perfect dependence would be infinite
+      Eigen::MatrixXd u = data;
+      tools_eigen::trim(u);
+      w = wdm::wdm(tools_stats::qnorm(u), "pearson", weights)(0, 1);
+      const double eps = std::numeric_limits<double>::epsilon();
+      w = -0.5 * std::log(std::max(1 - w * w, 0.5 * eps));
     } else {
       w = wdm::wdm(data, tree_criterion, weights)(0, 1);
     }

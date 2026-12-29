@@ -5,7 +5,11 @@
 // vinecopulib or https://vinecopulib.github.io/vinecopulib/.
 
 #include "gtest/gtest.h"
+#include <algorithm>
+#include <cmath>
 #include <vinecopulib.hpp>
+#include <vinecopulib/vinecop/tools_select.hpp>
+#include <wdm/eigen.hpp>
 
 namespace test_vinecop_sanity_checks {
 using namespace vinecopulib;
@@ -224,5 +228,69 @@ TEST(vinecop_sanity_checks, controls_check)
   EXPECT_ANY_THROW(controls.set_threshold(2.0));
   EXPECT_ANY_THROW(controls.set_conditioning_set({ 0 }));
   EXPECT_ANY_THROW(controls.set_conditioning_set({ 2, 2 }));
+}
+
+TEST(vinecop_sanity_checks, joe_criterion_allows_boundary_values)
+{
+  auto joe = [](const Eigen::MatrixXd& u) {
+    return tools_select::calculate_criterion(
+      u, "joe", Eigen::VectorXd(), nullptr);
+  };
+  Bicop cop(BicopFamily::gaussian, 0, Eigen::VectorXd::Constant(1, 0.7));
+  const Eigen::MatrixXd u = cop.simulate(500, false, { 1 });
+  const double rho = wdm::wdm(tools_stats::qnorm(u), "pearson")(0, 1);
+  const double interior = joe(u);
+  EXPECT_EQ(interior, std::fabs(-0.5 * std::log(1 - rho * rho)));
+
+  // the largest and the smallest value of a variable on the boundary
+  Eigen::Index largest, smallest;
+  u.col(0).maxCoeff(&largest);
+  u.col(1).minCoeff(&smallest);
+  Eigen::MatrixXd at_one = u, at_zero = u;
+  at_one(largest, 0) = 1.0;
+  at_zero(smallest, 1) = 0.0;
+  EXPECT_GT(joe(at_one), 0.8 * interior);
+  EXPECT_GT(joe(at_zero), 0.8 * interior);
+
+  // a discrete variable has a whole level there
+  const Eigen::MatrixXd discrete = (5 * u.array()).ceil() / 5;
+  ASSERT_GT((discrete.array() == 1.0).count(), 50);
+  EXPECT_GT(joe(discrete), 0.4 * interior);
+  EXPECT_NEAR(joe(1 - discrete.array()), joe(discrete), 1e-6);
+
+  // perfect dependence comes first, and is finite
+  Eigen::MatrixXd perfect = u;
+  perfect.col(1) = u.col(0);
+  EXPECT_TRUE(std::isfinite(joe(perfect)));
+  EXPECT_GT(joe(perfect), 10.0);
+}
+
+TEST(vinecop_sanity_checks,
+     joe_criterion_finds_the_partner_of_a_discrete_variable)
+{
+  // the third variable is discrete and depends on one of the first two
+  const Eigen::MatrixXd z =
+    tools_stats::qnorm(tools_stats::simulate_uniform(500, 3, false, { 1 }));
+  FitControlsVinecop controls({ BicopFamily::indep });
+  controls.set_tree_criterion("joe");
+  controls.set_trunc_lvl(1);
+  for (Eigen::Index partner : { 0, 1 }) {
+    Eigen::MatrixXd u(500, 4);
+    u.leftCols(3) = z;
+    u.col(2) += z.col(partner);
+    u.leftCols(3) = tools_stats::to_pseudo_obs(u.leftCols(3));
+    const Eigen::ArrayXd level = (3 * u.col(2).array()).ceil();
+    u.col(2) = level / 3;
+    u.col(3) = (level - 1) / 3;
+    const Vinecop fit(u, RVineStructure(), { "c", "c", "d" }, controls);
+    const auto matrix = fit.get_matrix();
+    bool found = false;
+    for (Eigen::Index e = 0; e < 2; ++e) {
+      const size_t a = matrix(2 - e, e), b = matrix(0, e);
+      found = found || ((std::min(a, b) == static_cast<size_t>(partner) + 1) &&
+                        (std::max(a, b) == 3));
+    }
+    EXPECT_TRUE(found) << partner;
+  }
 }
 }
