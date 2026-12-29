@@ -293,4 +293,29 @@ TEST(vinecop_sanity_checks,
     EXPECT_TRUE(found) << partner;
   }
 }
+
+TEST(vinecop_sanity_checks, prim_and_kruskal_agree_on_criteria_above_one)
+{
+  // the normal scores of the first three variables correlate above 0.93,
+  // where "joe" exceeds one
+  const Eigen::MatrixXd noise =
+    tools_stats::qnorm(tools_stats::simulate_uniform(500, 5, false, { 1 }));
+  Eigen::MatrixXd z = noise;
+  z.col(1) = z.col(0) + 0.1 * noise.col(1);
+  z.col(2) = z.col(1) + 0.2 * noise.col(2);
+  z.col(3) = z.col(0) + noise.col(3);
+  const Eigen::MatrixXd u = tools_stats::to_pseudo_obs(z);
+
+  FitControlsVinecop controls({ BicopFamily::gaussian });
+  controls.set_tree_criterion("joe");
+  controls.set_tree_algorithm("mst_kruskal");
+  const Vinecop kruskal(u, RVineStructure(), {}, controls);
+  controls.set_tree_algorithm("mst_prim");
+  const Vinecop prim(u, RVineStructure(), {}, controls);
+  EXPECT_NEAR(prim.get_loglik(), kruskal.get_loglik(), 1e-8);
+
+  // a conditioning set shifts the weights itself
+  controls.set_conditioning_set({ 1, 2 });
+  EXPECT_NO_THROW(Vinecop(u, RVineStructure(), {}, controls));
+}
 }

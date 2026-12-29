@@ -557,6 +557,19 @@ VinecopSelector::select_edges(VineTree& vine_tree)
 inline void
 VinecopSelector::select_edges_mst_prim(VineTree& vine_tree)
 {
+  // Boost rejects negative weights, which criteria above one lead to. All
+  // spanning trees have as many edges, so a shift does not change the minimum.
+  WeightMap weights = get(boost::edge_weight, vine_tree);
+  double shift = 0.0;
+  for (auto e : boost::make_iterator_range(edges(vine_tree))) {
+    shift = std::max(shift, -weights[e]);
+  }
+  if ((shift > 0.0) && std::isfinite(shift)) {
+    for (auto e : boost::make_iterator_range(edges(vine_tree))) {
+      weights[e] += shift;
+    }
+  }
+
   size_t d = num_vertices(vine_tree);
   std::vector<size_t> targets(d);
   prim_minimum_spanning_tree(vine_tree, targets.data());
