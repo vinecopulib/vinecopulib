@@ -25,8 +25,8 @@ inline TllBicop::TllBicop()
 //! What a fit adds where the data do not resolve it: to the variances of the
 //! local covariance, in squared bandwidths, and to the copula density.
 //!
-//! @details The square root of the machine epsilon. It changes a resolved fit
-//! by about as much as it leaves of the rounding errors in an unresolved one.
+//! @details The square root of the machine epsilon: small against a resolved
+//! estimate, and large against rounding errors.
 inline double
 TllBicop::regularization()
 {

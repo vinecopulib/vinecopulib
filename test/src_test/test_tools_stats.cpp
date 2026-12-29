@@ -184,8 +184,10 @@ TEST(test_tools_stats, mcor_of_degenerate_samples)
 {
   for (Eigen::Index m : { 2, 3, 5, 10 }) { // a product grid
     Eigen::MatrixXd grid(m * m, 2);
-    for (Eigen::Index k = 0; k < m * m; ++k) {
-      grid.row(k) << static_cast<double>(k / m), static_cast<double>(k % m);
+    for (Eigen::Index i = 0; i < m; ++i) {
+      for (Eigen::Index j = 0; j < m; ++j) {
+        grid.row(i * m + j) << static_cast<double>(i), static_cast<double>(j);
+      }
     }
     EXPECT_NEAR(tools_stats::pairwise_mcor(grid), 0.0, 1e-12) << m;
   }

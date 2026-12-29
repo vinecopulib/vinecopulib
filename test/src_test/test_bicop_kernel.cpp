@@ -442,7 +442,7 @@ TEST(tll, the_closed_form_maximizes_the_local_likelihood)
   // nodes and weights of the normal distribution with covariance B
   const Eigen::VectorXd line = Eigen::VectorXd::LinSpaced(81, -10.0, 10.0);
   Eigen::MatrixXd nodes(81 * 81, 2);
-  for (int i = 0; i < 81; ++i) {
+  for (Eigen::Index i = 0; i < 81; ++i) {
     nodes.col(0).segment(81 * i, 81).setConstant(line(i));
     nodes.col(1).segment(81 * i, 81) = line;
   }

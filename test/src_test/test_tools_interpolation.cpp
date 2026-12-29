@@ -67,7 +67,7 @@ TEST(tools_interpolation, normalized_margins_are_uniform)
   Eigen::MatrixXd u = tools_stats::simulate_uniform(100, 1, false, { 180 });
   u.resize(10, 10);
   for (double low : { 1e-30, 1e-40 }) {
-    grids.push_back((u.array() < 0.3).select(1.0, u * 0.0).array() + low);
+    grids.emplace_back((u.array() < 0.3).select(1.0, u * 0.0).array() + low);
   }
   for (size_t k = 0; k < grids.size(); ++k) {
     const Eigen::VectorXd points =
