@@ -236,7 +236,7 @@ inline BoxCovering::BoxCovering(const Eigen::MatrixXd& u, uint16_t K)
 
   n_ = u.rows();
   for (size_t i = 0; i < n_; i++) {
-    boxes_[cell(u(i, 0)) * K_ + cell(u(i, 1))].insert(i);
+    boxes_[cell(u(i, 0)) * K_ + cell(u(i, 1))].push_back(i);
   }
 }
 
@@ -264,8 +264,8 @@ BoxCovering::cell_end(double x) const
 // @param lower Lower bounds of the box.
 // @param upper Upper bounds of the box.
 inline std::vector<size_t>
-BoxCovering::get_box_indices(const Eigen::VectorXd& lower,
-                             const Eigen::VectorXd& upper) const
+BoxCovering::get_box_indices(const Eigen::Vector2d& lower,
+                             const Eigen::Vector2d& upper) const
 {
   std::vector<size_t> indices;
   get_box_indices(lower, upper, indices);
@@ -275,8 +275,8 @@ BoxCovering::get_box_indices(const Eigen::VectorXd& lower,
 // Buffer-reusing variant: clears `indices` and fills it (the capacity
 // persists across calls, avoiding an allocation per call).
 inline void
-BoxCovering::get_box_indices(const Eigen::VectorXd& lower,
-                             const Eigen::VectorXd& upper,
+BoxCovering::get_box_indices(const Eigen::Vector2d& lower,
+                             const Eigen::Vector2d& upper,
                              std::vector<size_t>& indices) const
 {
   indices.clear();
@@ -287,16 +287,17 @@ BoxCovering::get_box_indices(const Eigen::VectorXd& lower,
 
   for (size_t k = l0; k < u0; k++) {
     for (size_t j = l1; j < u1; j++) {
-      for (auto& i : boxes_[k * K_ + j]) {
-        if ((k == l0) || (k == u0 - 1)) {
-          if ((u_(i, 0) < lower(0)) || (u_(i, 0) > upper(0)))
-            continue;
+      const std::vector<size_t>& box = boxes_[k * K_ + j];
+      // only a box at the edge can hold samples out of bounds
+      if ((k > l0) && (k < u0 - 1) && (j > l1) && (j < u1 - 1)) {
+        indices.insert(indices.end(), box.begin(), box.end());
+        continue;
+      }
+      for (const size_t i : box) {
+        if ((u_(i, 0) >= lower(0)) && (u_(i, 0) <= upper(0)) &&
+            (u_(i, 1) >= lower(1)) && (u_(i, 1) <= upper(1))) {
+          indices.push_back(i);
         }
-        if ((j == l1) || (j == u1 - 1)) {
-          if ((u_(i, 1) < lower(1)) || (u_(i, 1) > upper(1)))
-            continue;
-        }
-        indices.push_back(i);
       }
     }
   }
@@ -305,11 +306,13 @@ BoxCovering::get_box_indices(const Eigen::VectorXd& lower,
 // Swap a sample in the box covering.
 // @param i Index of the sample to swap.
 inline void
-BoxCovering::swap_sample(size_t i, const Eigen::VectorXd& new_sample)
+BoxCovering::swap_sample(size_t i, const Eigen::Vector2d& new_sample)
 {
-  boxes_[cell(u_(i, 0)) * K_ + cell(u_(i, 1))].erase(i);
+  std::vector<size_t>& box = boxes_[cell(u_(i, 0)) * K_ + cell(u_(i, 1))];
+  *std::find(box.begin(), box.end(), i) = box.back();
+  box.pop_back();
   u_.row(i) = new_sample;
-  boxes_[cell(new_sample(0)) * K_ + cell(new_sample(1))].insert(i);
+  boxes_[cell(new_sample(0)) * K_ + cell(new_sample(1))].push_back(i);
 }
 
 // SplitMix64's finalizer, in integer arithmetic so every build draws alike
@@ -380,7 +383,10 @@ find_latent_sample(const Eigen::MatrixXd& u, double b, size_t niter)
     v.rightCols(2).array() +
     w.array() * (v.leftCols(2).array() - v.rightCols(2).array());
 
-  auto covering = BoxCovering(uu);
+  // about four observations per box, in at most 40 x 40 of them
+  const double n_boxes = std::ceil(std::sqrt(static_cast<double>(n)) / 2.0);
+  auto covering =
+    BoxCovering(uu, static_cast<uint16_t>(std::min(n_boxes, 40.0)));
   std::vector<size_t> indices;
 
   Eigen::MatrixXd lb = qnorm(v.rightCols(2));

@@ -6,6 +6,9 @@
   iteration arguments. The helpers `cef()`, `win()`, `next_power_of_two()` and
   `SmoothingWorkspace` are removed without a replacement (#817, #823)
 
+* `tools_stats::BoxCovering` takes bounds and samples as `Eigen::Vector2d`
+  (#816)
+
 ### BEHAVIOR CHANGES
 
 * Selecting the truncation level (`select_trunc_lvl`) keeps the trees up to the
@@ -36,6 +39,9 @@
   products of small matrices. They leave out observations more than ten
   bandwidths away from a grid point. Fitted grids change in the last digits
   (#816)
+
+* Speed up `tll` fits to discrete data: finding the observations compatible
+  with an interval-censored one takes less time, with the same result (#816)
 
 * The h-functions of `tll` and their inverses look up the integrals along the
   grid lines instead of summing them at each evaluation. Values change in the

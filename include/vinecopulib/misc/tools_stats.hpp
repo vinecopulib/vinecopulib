@@ -8,8 +8,8 @@
 
 #include <boost/math/distributions.hpp>
 #include <memory>
-#include <set>
 #include <unsupported/Eigen/SpecialFunctions>
+#include <vector>
 #include <vinecopulib/misc/tools_eigen.hpp>
 
 namespace vinecopulib {
@@ -160,12 +160,12 @@ class BoxCovering
 {
 public:
   explicit BoxCovering(const Eigen::MatrixXd& u, uint16_t K = 40);
-  std::vector<size_t> get_box_indices(const Eigen::VectorXd& lower,
-                                      const Eigen::VectorXd& upper) const;
-  void get_box_indices(const Eigen::VectorXd& lower,
-                       const Eigen::VectorXd& upper,
+  std::vector<size_t> get_box_indices(const Eigen::Vector2d& lower,
+                                      const Eigen::Vector2d& upper) const;
+  void get_box_indices(const Eigen::Vector2d& lower,
+                       const Eigen::Vector2d& upper,
                        std::vector<size_t>& indices) const;
-  void swap_sample(size_t i, const Eigen::VectorXd& new_sample);
+  void swap_sample(size_t i, const Eigen::Vector2d& new_sample);
 
 private:
   size_t cell(double x) const;
@@ -176,7 +176,7 @@ private:
   uint16_t K_;
   // box (k, j) holds the sample indices in
   // [k/K, (k+1)/K) x [j/K, (j+1)/K), stored flat at position k * K + j
-  std::vector<std::set<size_t>> boxes_;
+  std::vector<std::vector<size_t>> boxes_;
 };
 
 Eigen::MatrixXd

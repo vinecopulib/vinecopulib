@@ -7,6 +7,7 @@
 #include "include/test_utils.hpp"
 #include "gtest/gtest.h"
 #include <algorithm>
+#include <vector>
 #include <vinecopulib.hpp>
 
 namespace test_tools_stats {
@@ -616,6 +617,41 @@ TEST(test_tools_stats, box_covering_handles_the_boundary)
   lower << 0.9, 0.0;
   upper << 1.0, 0.1;
   EXPECT_EQ(covering.get_box_indices(lower, upper), std::vector<size_t>{ 1 });
+}
+
+// The covering finds the samples between the bounds, also after some of them
+// have moved.
+TEST(test_tools_stats, box_covering_finds_the_samples_between_the_bounds)
+{
+  const Eigen::Index n = 200;
+  Eigen::MatrixXd u = tools_stats::simulate_uniform(n, 2, false, { 1 });
+  const Eigen::MatrixXd moved =
+    tools_stats::simulate_uniform(n, 2, false, { 2 });
+  const Eigen::MatrixXd corners =
+    tools_stats::simulate_uniform(n, 4, false, { 3 });
+  for (uint16_t n_boxes : std::vector<uint16_t>{ 1, 2, 7, 40 }) {
+    Eigen::MatrixXd current = u;
+    tools_stats::BoxCovering covering(u, n_boxes);
+    for (Eigen::Index i = 0; i < n; ++i) {
+      covering.swap_sample(static_cast<size_t>(i), moved.row(i));
+      current.row(i) = moved.row(i);
+
+      const Eigen::Vector2d lower(
+        corners.row(i).head(2).cwiseMin(corners.row(i).tail(2)));
+      const Eigen::Vector2d upper(
+        corners.row(i).head(2).cwiseMax(corners.row(i).tail(2)));
+      std::vector<size_t> expected;
+      for (Eigen::Index k = 0; k < n; ++k) {
+        if ((current.row(k).transpose().array() >= lower.array()).all() &&
+            (current.row(k).transpose().array() <= upper.array()).all()) {
+          expected.push_back(static_cast<size_t>(k));
+        }
+      }
+      auto indices = covering.get_box_indices(lower, upper);
+      std::sort(indices.begin(), indices.end());
+      EXPECT_EQ(indices, expected) << n_boxes << " boxes, sample " << i;
+    }
+  }
 }
 
 TEST(test_tools_stats, dpt_are_nan_safe)
