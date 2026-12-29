@@ -1,11 +1,12 @@
+// fs: tll, ti (tll or independence), par, all; cr: a criterion, +trunc and +thr to select the truncation level and the threshold
 // compiled once per version with -Dvinecopulib=vc_X -DAPI=api_X; see build.sh for the versions
 #include <vinecopulib.hpp>
 #include "api.hpp"
 using namespace vinecopulib;
-static std::vector<BicopFamily> fset(const std::string& s){ return s=="tll"?std::vector<BicopFamily>{BicopFamily::tll}: s=="par"?bicop_families::parametric: bicop_families::all; }
+static std::vector<BicopFamily> fset(const std::string& s){ return s=="tll"?std::vector<BicopFamily>{BicopFamily::tll}: s=="ti"?std::vector<BicopFamily>{BicopFamily::indep,BicopFamily::tll}: s=="par"?bicop_families::parametric: bicop_families::all; }
 namespace API {
 VOut vine(const Eigen::MatrixXd& u, const std::string& fs, const std::string& me, const std::string& cr, const Eigen::MatrixXd& t){
-  FitControlsVinecop c(fset(fs)); c.set_nonparametric_method(me); c.set_selection_criterion(cr); c.set_num_threads(1);
+  FitControlsVinecop c(fset(fs)); c.set_nonparametric_method(me); c.set_selection_criterion(cr.substr(0,cr.find('+'))); c.set_num_threads(1); if(cr.find("+trunc")!=std::string::npos)c.set_select_trunc_lvl(true); if(cr.find("+thr")!=std::string::npos)c.set_select_threshold(true);
   Vinecop v(u.cols()); v.select(u,c);
   Eigen::VectorXd lp=v.pdf(t).array().max(1e-300).log();
   VOut o{lp.mean(),lp.minCoeff(),v.loglik(u),v.get_npars(),0,0,0};

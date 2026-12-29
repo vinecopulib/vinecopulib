@@ -1,0 +1,7 @@
+// traces select_threshold on the simulated designs: thr DESIGN n rep
+#include "truth.hpp"
+using namespace vinecopulib;
+int main(int c, char** v) { const std::string ds = v[1]; const int n = atoi(v[2]), d = 5; for (int r = 0; r < atoi(v[3]); ++r) { uint64_t sd = 1000003ull * (r + 1) + 17 * d + n + std::hash<std::string>{}("s" + ds) % 99991; Truth T = make_truth(ds, d, sd); RNG g(sd + 5); M x = T.sim(n, g), u = tools_stats::to_pseudo_obs(x), t = T.sim(4000, g);
+  printf("rep %d", r); for (int k = 0; k < 2; ++k) { FitControlsVinecop q({ BicopFamily::tll }); q.set_nonparametric_method("constant"); q.set_selection_criterion("mbicv"); q.set_select_threshold(k == 0); Vinecop w(d); 
+    std::stringstream tr; auto* old = std::cout.rdbuf(tr.rdbuf()); q.set_show_trace(k == 0); w.select(u, q); std::cout.rdbuf(old); if (k == 0) { std::string l; while (std::getline(tr, l)) if (l.find("threshold:") != std::string::npos || l.find("--> mbicv") != std::string::npos) printf(" | %s", l.substr(l.find("thres") != std::string::npos ? 17 : 4).c_str()); }
+    double out = w.pdf(t).array().max(1e-300).log().mean(); int nt = 0; for (auto& a : w.get_all_families()) for (auto f : a) nt += f == BicopFamily::tll; printf("\n   %s: threshold %.3f, tll %d, mbicv %.1f, npars %.0f, in %.3f, out %.3f", k ? "no threshold" : "selected", w.get_threshold(), nt, w.get_mbicv(), w.get_npars(), w.get_loglik() / n, out); } printf("\n"); } }

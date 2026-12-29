@@ -60,6 +60,7 @@ inline Truth make_truth(const std::string&nm,int d,uint64_t seed){ RNG g(seed);
   std::vector<std::vector<PP>> P(d-1);int kind=nm=="gauss"?0:nm=="student"?2:1;
   for(int t=0;t<d-1;++t)for(int e=0;e<d-1-t;++e){double tau=(U01(g)<.7?1:-1)*(.35+.35*U01(g))*std::pow(.5,t);P[t].push_back(rpar(tau,kind,g));}
   if(nm=="nm2"){P[0][0]=nonmono(g);P[0][1]=nonmono(g);} if(nm=="nmall"){for(auto&q:P[0])q=nonmono(g);P[1][0]=nonmono(g);}
+  if(nm=="nm1")for(auto&q:P[0])q=nonmono(g); if(nm=="par1"||nm=="nm1"||nm=="indep")for(int t=nm=="indep"?0:1;t<d-1;++t)for(auto&q:P[t])q=std::make_shared<PPar>(F::gaussian,0,std::vector<double>{0.}); // independence after the first tree, or everywhere
   return vine_truth(nm,d,true,P);}
 inline M read_txt(const std::string&f){std::ifstream i(f);std::string l;std::vector<std::vector<double>> r;while(std::getline(i,l)){std::istringstream s(l);std::vector<double> v;double x;while(s>>x)v.push_back(x);r.push_back(v);}M m(r.size(),r.at(0).size());for(size_t a=0;a<r.size();++a)for(size_t b=0;b<r[a].size();++b)m(a,b)=r[a][b];return m;}
 // ranks of the test points in the training sample
