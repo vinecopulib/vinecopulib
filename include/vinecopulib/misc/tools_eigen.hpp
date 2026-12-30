@@ -171,9 +171,6 @@ invert_f_newton(const Eigen::VectorXd& x,
                 int n_iter = 50);
 
 Eigen::MatrixXd
-expand_grid(const Eigen::VectorXd& grid_points);
-
-Eigen::MatrixXd
 read_matxd(const char* filename, int max_buffer_size = static_cast<int>(1e6));
 
 Eigen::Matrix<size_t, Eigen::Dynamic, Eigen::Dynamic>

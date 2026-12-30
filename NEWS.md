@@ -1,5 +1,12 @@
 ## vinecopulib 1.1.0 (unreleased)
 
+### BREAKING API CHANGES
+
+* `tools_stats::ace()` with its helpers `cef()`, `win()`, `next_power_of_two()`
+  and `SmoothingWorkspace`, and `tools_eigen::expand_grid()` are removed without
+  a replacement. `tools_stats::pairwise_mcor()` still gives the maximal
+  correlation (#816)
+
 ### BEHAVIOR CHANGES
 
 * Selecting the truncation level (`select_trunc_lvl`) keeps the trees up to the
@@ -7,6 +14,28 @@
   fitted. Each tree is weighed against the independence copulas it replaces and
   every fitted tree is checked, so selected levels change, and are 0 when no
   tree improves on independence (#809)
+
+* The bandwidth of `tll` fits adapts to how strongly the density is curved,
+  instead of to the correlation and the maximal correlation, and every `tll` fit
+  changes. It is larger than before under weak or moderate dependence that looks
+  Gaussian, and smaller where the data concentrate on ridges or clusters, as
+  under strong dependence. Fits to continuous data are more accurate for nearly
+  all copulas. Repeated observations, as in a bootstrap sample, no longer shrink
+  the bandwidth, and weights enter through the effective sample size (#816)
+
+* The maximal correlation (`tools_stats::pairwise_mcor()`, the tree criterion
+  `"mcor"`) is computed directly, instead of by an iteration that did not always
+  settle, in a tenth of the time or less. It does not depend on the order of the
+  observations, and an observation with weight two counts as two. Values
+  increase under weak to moderate dependence, by up to 0.2 in small samples.
+  Infinite or all-zero weights are an error instead of NaN, and incomplete
+  observations are dropped, as by the other dependence measures (#816, #817)
+
+### PERFORMANCE
+
+* Speed up `tll`: fits, also to discrete data, h-functions and their inverses,
+  and `Bicop::select()` if `tll` and `indep` are the only candidates. Values
+  change in the last digits (#816)
 
 ### BUG FIXES
 
@@ -52,6 +81,26 @@
   observation, each with its own weight: it dropped one observation per tail
   and paired the others with the first weights of the sample. Weighted
   selections can change (#812, #814)
+
+* `tll` fits with small bandwidths, coarse grids, few observations or nearly
+  perfect dependence no longer amplify rounding errors, and always have uniform
+  margins. Regions without observations nearby fall back to independence, and
+  the density is positive everywhere. Ties in continuous data are still broken
+  by the order of the rows (#816, #818)
+
+* `tll` fits are finite for a few observations, for a correlation of zero on the
+  normal scale, and with nearly all the weight on one observation. They could
+  have no parameters, or read out of bounds. A fit without any observation left
+  is an error instead of a crash (#816)
+
+* `Bicop::get_npars()` of quadratic `tll` fits is accurate where observations
+  lie close to a line, which changes AIC and BIC there (#816, #818)
+
+* `tools_stats::pairwise_mcor()` no longer scales rounding errors up to a
+  correlation, such as 0.57 for the points of a 3 x 3 grid (#816, #817)
+
+* `tools_stats::dnorm()` underflows to zero in the far tails, where it returned
+  2.2e-309 with Eigen 3 (#816, #819)
 
 ### BUILD SYSTEM AND DEPENDENCIES
 

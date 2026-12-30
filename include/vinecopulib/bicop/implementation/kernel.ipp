@@ -179,16 +179,21 @@ KernelBicop::tau_to_parameters(const double& tau)
   return no_tau_to_parameters(tau);
 }
 
+//! The nodes of the default grid on the normal scale, equally spaced.
+inline Eigen::VectorXd
+KernelBicop::make_normal_nodes(size_t m)
+{
+  Eigen::VectorXd nodes(m);
+  for (size_t i = 0; i < m; ++i)
+    nodes(i) =
+      -3.25 + static_cast<double>(i) * (6.5 / static_cast<double>(m - 1));
+  return nodes;
+}
+
 // construct default grid (equally spaced on Gaussian scale)
 inline Eigen::VectorXd
 KernelBicop::make_normal_grid(size_t m)
 {
-  Eigen::VectorXd grid_points(m);
-  for (size_t i = 0; i < m; ++i)
-    grid_points(i) =
-      -3.25 + static_cast<double>(i) * (6.5 / static_cast<double>(m - 1));
-  grid_points = tools_stats::pnorm(grid_points);
-
-  return grid_points;
+  return tools_stats::pnorm(make_normal_nodes(m));
 }
 }

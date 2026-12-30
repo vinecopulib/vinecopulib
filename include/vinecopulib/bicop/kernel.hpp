@@ -84,6 +84,8 @@ protected:
 
   Eigen::MatrixXd tau_to_parameters(const double& tau) override;
 
+  static Eigen::VectorXd make_normal_nodes(size_t m = 30);
+
   Eigen::VectorXd make_normal_grid(size_t m = 30);
 
   std::shared_ptr<tools_interpolation::InterpolationGrid> interp_grid_;

@@ -8,8 +8,8 @@
 
 #include <boost/math/distributions.hpp>
 #include <memory>
-#include <set>
 #include <unsupported/Eigen/SpecialFunctions>
+#include <vector>
 #include <vinecopulib/misc/tools_eigen.hpp>
 
 namespace vinecopulib {
@@ -25,7 +25,9 @@ inline Eigen::MatrixXd
 dnorm(const Eigen::MatrixXd& x)
 {
   static constexpr double inv_sqrt_2pi = 0.39894228040143270286;
-  return inv_sqrt_2pi * (-0.5 * x.array().square()).exp();
+  // The square of exp(-x^2 / 4) underflows to zero with every Eigen release;
+  // the vectorized exp(-x^2 / 2) of Eigen 3 stays above 5.5e-309.
+  return inv_sqrt_2pi * (-0.25 * x.array().square()).exp().square();
 }
 
 //! @brief Distribution function of the Standard normal distribution.
@@ -167,14 +169,13 @@ public:
 
 private:
   size_t cell(double x) const;
-  size_t cell_end(double x) const;
 
   Eigen::MatrixXd u_;
   size_t n_;
   uint16_t K_;
   // box (k, j) holds the sample indices in
   // [k/K, (k+1)/K) x [j/K, (j+1)/K), stored flat at position k * K + j
-  std::vector<std::set<size_t>> boxes_;
+  std::vector<std::vector<size_t>> boxes_;
 };
 
 Eigen::MatrixXd
@@ -186,11 +187,17 @@ default_soft_scale();
 bool
 swaps_pair(const Eigen::MatrixXd& u);
 
+std::vector<size_t>
+order_from_ranks(const Eigen::Ref<const Eigen::VectorXd>& x);
+
 Eigen::MatrixXd
 pair_soft_pseudo_obs(const Eigen::MatrixXd& data,
                      const Eigen::VectorXd& weights = Eigen::VectorXd(),
                      double scale = default_soft_scale(),
                      const std::vector<int>& seeds = { 5 });
+
+Eigen::VectorXd
+normalize_weights(Eigen::Index n, const Eigen::VectorXd& weights);
 
 double
 pairwise_mcor(const Eigen::MatrixXd& x,
@@ -199,6 +206,12 @@ pairwise_mcor(const Eigen::MatrixXd& x,
 double
 pairwise_cxi(const Eigen::MatrixXd& x,
              const Eigen::VectorXd& weights = Eigen::VectorXd());
+
+double
+relative_curvature(const Eigen::MatrixXd& x,
+                   double cor,
+                   const Eigen::VectorXd& weights,
+                   double noise);
 
 Eigen::MatrixXd
 ghalton(const size_t& n,

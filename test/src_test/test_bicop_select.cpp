@@ -5,7 +5,9 @@
 // vinecopulib or https://vinecopulib.github.io/vinecopulib/.
 
 #include "gtest/gtest.h"
+#include <cmath>
 #include <limits>
+#include <utility>
 #include <vector>
 #include <vinecopulib.hpp>
 #include <vinecopulib/bicop/tools_select.hpp>
@@ -157,5 +159,85 @@ TEST(bicop_select, preselection_treats_a_single_observation_as_independent)
   auto c = tools_select::get_c1c2(u, 0.5, Eigen::VectorXd());
   EXPECT_DOUBLE_EQ(c[0], quadrant_correlation(u, Eigen::VectorXd(), upper));
   EXPECT_EQ(c[1], 0.0);
+}
+
+//! Name and rotation of each candidate, in order.
+std::string
+candidates(const Eigen::MatrixXd& u,
+           const std::vector<BicopFamily>& families,
+           bool preselect,
+           bool allow_rotations = true)
+{
+  FitControlsBicop controls(families);
+  controls.set_preselect_families(preselect);
+  controls.set_allow_rotations(allow_rotations);
+  std::string out;
+  for (const auto& bicop : tools_select::create_candidate_bicops(u, controls)) {
+    out += bicop.get_family_name() + std::to_string(bicop.get_rotation()) + " ";
+  }
+  return out;
+}
+
+TEST(bicop_select, candidates_follow_the_family_set_and_the_data)
+{
+  const auto simulate = [](BicopFamily family, int rotation, double par) {
+    return Bicop(family, rotation, Eigen::VectorXd::Constant(1, par))
+      .simulate(1000, false, { 1 });
+  };
+  const auto up = simulate(BicopFamily::clayton, 0, 4.0);
+  const auto down = simulate(BicopFamily::clayton, 90, 4.0);
+  const auto tll = BicopFamily::tll;
+
+  // families without rotations, the Frank copula aside, whatever the data
+  const std::vector<BicopFamily> fixed = {
+    tll, BicopFamily::indep, BicopFamily::gaussian, BicopFamily::student
+  };
+  for (const auto& u : { up, down }) {
+    for (bool preselect : { true, false }) {
+      for (bool rotations : { true, false }) {
+        EXPECT_EQ(candidates(u, fixed, preselect, rotations),
+                  "TLL0 Independence0 Gaussian0 Student0 ");
+      }
+    }
+  }
+
+  // the rotations of other families follow the sign of Kendall's tau
+  const std::vector<BicopFamily> rotated = { tll, BicopFamily::clayton };
+  EXPECT_EQ(candidates(up, rotated, false), "TLL0 Clayton0 Clayton180 ");
+  EXPECT_EQ(candidates(down, rotated, false), "TLL0 Clayton90 Clayton270 ");
+  EXPECT_EQ(candidates(up, rotated, false, false), "TLL0 Clayton0 ");
+  EXPECT_EQ(candidates(down, rotated, false, false), "TLL0 ");
+
+  // preselection keeps the Frank copula only if both tails are alike
+  const std::vector<BicopFamily> frank = { tll, BicopFamily::frank };
+  const auto symmetric = simulate(BicopFamily::gaussian, 0, 0.5);
+  EXPECT_EQ(candidates(symmetric, frank, true), "TLL0 Frank0 ");
+  EXPECT_EQ(candidates(up, frank, true), "TLL0 ");
+  EXPECT_EQ(candidates(down, frank, true), "TLL0 ");
+  EXPECT_EQ(candidates(up, frank, false), "TLL0 Frank0 ");
+}
+
+TEST(bicop_select, negative_weights_are_rejected_for_every_family_set)
+{
+  const Eigen::MatrixXd u = tools_stats::simulate_uniform(50, 2, false, { 1 });
+  Eigen::VectorXd weights = Eigen::VectorXd::Ones(50);
+  for (double weight : { 1.0, -0.5 }) {
+    weights(7) = weight;
+    for (auto family : { BicopFamily::indep,
+                         BicopFamily::gaussian,
+                         BicopFamily::clayton,
+                         BicopFamily::tll }) {
+      const auto select = [&] {
+        FitControlsBicop controls({ family });
+        controls.set_weights(weights);
+        Bicop().select(u, controls);
+      };
+      if (weight < 0.0) {
+        EXPECT_THROW(select(), std::runtime_error) << get_family_name(family);
+      } else {
+        EXPECT_NO_THROW(select()) << get_family_name(family);
+      }
+    }
+  }
 }
 }

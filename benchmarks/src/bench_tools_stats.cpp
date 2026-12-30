@@ -91,13 +91,15 @@ register_qrng()
 void
 register_mcor()
 {
-  auto x = std::make_shared<const Eigen::MatrixXd>(
-    bench::sim_data(BicopFamily::gaussian, 0, 1000));
-  benchmark::RegisterBenchmark(
-    "stats/pairwise_mcor/n=1000", [x](benchmark::State& st) {
-      for (auto _ : st)
-        benchmark::DoNotOptimize(tools_stats::pairwise_mcor(*x));
-    });
+  for (size_t n : { 1000, 100000 }) {
+    auto x = std::make_shared<const Eigen::MatrixXd>(
+      bench::sim_data(BicopFamily::gaussian, 0, n));
+    benchmark::RegisterBenchmark(
+      "stats/pairwise_mcor/n=" + std::to_string(n), [x](benchmark::State& st) {
+        for (auto _ : st)
+          benchmark::DoNotOptimize(tools_stats::pairwise_mcor(*x));
+      });
+  }
 }
 
 struct Registrar

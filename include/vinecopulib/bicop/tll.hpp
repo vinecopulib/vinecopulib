@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <array>
+#include <utility>
 #include <vinecopulib/bicop/kernel.hpp>
 
 namespace vinecopulib {
@@ -24,28 +26,40 @@ public:
   TllBicop();
 
 protected:
-  Eigen::MatrixXd fit_local_likelihood(const Eigen::MatrixXd& x,
-                                       const Eigen::MatrixXd& x_data,
-                                       const Eigen::Matrix2d& B,
-                                       const std::string& method,
-                                       const Eigen::VectorXd& weights);
-
-private:
-  static Eigen::VectorXd gaussian_kernel_2d(const Eigen::MatrixXd& x);
-
-  static Eigen::VectorXd multiplicity(const Eigen::MatrixXd& x, double scale);
-
   Eigen::Matrix2d select_bandwidth(const Eigen::MatrixXd& x,
                                    const std::string& method,
-                                   const Eigen::VectorXd& weights);
+                                   const Eigen::VectorXd& weights,
+                                   const Eigen::MatrixXd& observations,
+                                   const std::vector<size_t>& order = {});
 
-  double calculate_infl(const size_t& n,
-                        const double& f0,
-                        const Eigen::Vector2d& mu,
-                        const Eigen::Matrix2d& S,
-                        const double& det_irB,
-                        const std::string& method,
-                        const double& weight);
+  std::pair<Eigen::MatrixXd, Eigen::MatrixXd> fit_local_likelihood(
+    const Eigen::VectorXd& nodes,
+    const Eigen::MatrixXd& x_data,
+    const Eigen::Matrix2d& B,
+    const std::string& method,
+    const Eigen::VectorXd& weights);
+
+  static Eigen::VectorXd multiplicity(const Eigen::MatrixXd& x,
+                                      const Eigen::VectorXd& weights,
+                                      const std::vector<size_t>& order = {});
+
+private:
+  static double regularization();
+
+  //! The kernel-weighted moments of the observations around the nodes.
+  struct LocalMoments
+  {
+    //! for `p` and `q`, the sums of `weight * kernel * d1^p * d2^q` over the
+    //! observations, with `d1` and `d2` their differences from a node
+    std::array<std::array<Eigen::MatrixXd, 3>, 3> sums;
+    Eigen::MatrixXd kernel; //!< sums of the kernel
+  };
+
+  static LocalMoments local_moments(const Eigen::VectorXd& nodes,
+                                    const Eigen::MatrixXd& x_data,
+                                    const Eigen::Matrix2d& root,
+                                    int order,
+                                    const Eigen::VectorXd& weights);
 
   void fit(const Eigen::MatrixXd& data,
            std::string method,

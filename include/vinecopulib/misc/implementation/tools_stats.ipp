@@ -10,7 +10,7 @@
 #include <limits>
 #include <memory>
 #include <numeric>
-#include <unsupported/Eigen/FFT>
+#include <vinecopulib/misc/tools_constants.hpp>
 #include <vinecopulib/misc/tools_stats_ghalton.hpp>
 #include <vinecopulib/misc/tools_stats_sobol.hpp>
 #include <vinecopulib/misc/tools_stl.hpp>
@@ -197,6 +197,30 @@ swaps_pair(const Eigen::MatrixXd& u)
   return false;
 }
 
+//! the order of a sample that holds its own ranks: the index of its smallest
+//! value, of the next one, and so on.
+//!
+//! `(n + 1) * x` rounds to the ranks if `x` holds pseudo-observations. If it
+//! rounds to every integer from 1 to `n`, these are the ranks whatever `x` is.
+//!
+//! @param x The sample.
+//! @return The order, or an empty vector if the values do not tell it.
+inline std::vector<size_t>
+order_from_ranks(const Eigen::Ref<const Eigen::VectorXd>& x)
+{
+  const auto n = static_cast<size_t>(x.size());
+  std::vector<size_t> order(n, n);
+  for (size_t i = 0; i < n; ++i) {
+    const double rank = std::floor((static_cast<double>(n) + 1.0) * x(i) + 0.5);
+    if (!(rank >= 1.0) || !(rank <= static_cast<double>(n)) ||
+        (order[static_cast<size_t>(rank) - 1] != n)) {
+      return {};
+    }
+    order[static_cast<size_t>(rank) - 1] = i;
+  }
+  return order;
+}
+
 //! @brief Pseudo-observations of a pair, as a kernel pair copula ranks it.
 //!
 //! `to_pseudo_obs(pair, "random", weights, seeds, scale)` of the first two
@@ -213,6 +237,14 @@ pair_soft_pseudo_obs(const Eigen::MatrixXd& data,
                      double scale,
                      const std::vector<int>& seeds)
 {
+  if ((weights.size() == 0) && (scale == 0.0) &&
+      !order_from_ranks(data.col(0)).empty() &&
+      !order_from_ranks(data.col(1)).empty()) {
+    // pseudo-observations need no sorting
+    const double denominator = static_cast<double>(data.rows()) + 1.0;
+    return (denominator * data.leftCols(2).array() + 0.5).floor() / denominator;
+  }
+
   const bool swapped = swaps_pair(data);
   Eigen::MatrixXd pair = data.leftCols(2);
   if (swapped) {
@@ -236,7 +268,7 @@ inline BoxCovering::BoxCovering(const Eigen::MatrixXd& u, uint16_t K)
 
   n_ = u.rows();
   for (size_t i = 0; i < n_; i++) {
-    boxes_[cell(u(i, 0)) * K_ + cell(u(i, 1))].insert(i);
+    boxes_[cell(u(i, 0)) * K_ + cell(u(i, 1))].push_back(i);
   }
 }
 
@@ -249,15 +281,6 @@ BoxCovering::cell(double x) const
   const double clamped = std::min(std::max(x, 0.0), 1.0);
   return std::min(static_cast<size_t>(std::floor(clamped * K_)),
                   static_cast<size_t>(K_ - 1));
-}
-
-// One past the last cell along one axis that a coordinate can touch, capped
-// at the number of cells.
-inline size_t
-BoxCovering::cell_end(double x) const
-{
-  const double clamped = std::min(std::max(x, 0.0), 1.0);
-  return static_cast<size_t>(std::ceil(clamped * K_));
 }
 
 // Get the indices of the samples in a box defined by lower and upper bounds.
@@ -282,21 +305,22 @@ BoxCovering::get_box_indices(const Eigen::VectorXd& lower,
   indices.clear();
   const size_t l0 = cell(lower(0));
   const size_t l1 = cell(lower(1));
-  const size_t u0 = cell_end(upper(0));
-  const size_t u1 = cell_end(upper(1));
+  const size_t u0 = cell(upper(0));
+  const size_t u1 = cell(upper(1));
 
-  for (size_t k = l0; k < u0; k++) {
-    for (size_t j = l1; j < u1; j++) {
-      for (auto& i : boxes_[k * K_ + j]) {
-        if ((k == l0) || (k == u0 - 1)) {
-          if ((u_(i, 0) < lower(0)) || (u_(i, 0) > upper(0)))
-            continue;
+  for (size_t k = l0; k <= u0; k++) {
+    for (size_t j = l1; j <= u1; j++) {
+      const std::vector<size_t>& box = boxes_[k * K_ + j];
+      // only a box at the edge can hold samples out of bounds
+      if ((k > l0) && (k < u0) && (j > l1) && (j < u1)) {
+        indices.insert(indices.end(), box.begin(), box.end());
+        continue;
+      }
+      for (const size_t i : box) {
+        if ((u_(i, 0) >= lower(0)) && (u_(i, 0) <= upper(0)) &&
+            (u_(i, 1) >= lower(1)) && (u_(i, 1) <= upper(1))) {
+          indices.push_back(i);
         }
-        if ((j == l1) || (j == u1 - 1)) {
-          if ((u_(i, 1) < lower(1)) || (u_(i, 1) > upper(1)))
-            continue;
-        }
-        indices.push_back(i);
       }
     }
   }
@@ -307,9 +331,11 @@ BoxCovering::get_box_indices(const Eigen::VectorXd& lower,
 inline void
 BoxCovering::swap_sample(size_t i, const Eigen::VectorXd& new_sample)
 {
-  boxes_[cell(u_(i, 0)) * K_ + cell(u_(i, 1))].erase(i);
+  std::vector<size_t>& box = boxes_[cell(u_(i, 0)) * K_ + cell(u_(i, 1))];
+  *std::find(box.begin(), box.end(), i) = box.back();
+  box.pop_back();
   u_.row(i) = new_sample;
-  boxes_[cell(new_sample(0)) * K_ + cell(new_sample(1))].insert(i);
+  boxes_[cell(new_sample(0)) * K_ + cell(new_sample(1))].push_back(i);
 }
 
 // SplitMix64's finalizer, in integer arithmetic so every build draws alike
@@ -380,7 +406,10 @@ find_latent_sample(const Eigen::MatrixXd& u, double b, size_t niter)
     v.rightCols(2).array() +
     w.array() * (v.leftCols(2).array() - v.rightCols(2).array());
 
-  auto covering = BoxCovering(uu);
+  // about four observations per box, in at most 40 x 40 of them
+  const double n_boxes = std::ceil(std::sqrt(static_cast<double>(n)) / 2.0);
+  auto covering =
+    BoxCovering(uu, static_cast<uint16_t>(std::min(n_boxes, 40.0)));
   std::vector<size_t> indices;
 
   Eigen::MatrixXd lb = qnorm(v.rightCols(2));
@@ -431,181 +460,96 @@ find_latent_sample(const Eigen::MatrixXd& u, double b, size_t niter)
   return latent;
 }
 
-// Utility function to compute the next power of 2.
-inline size_t
-next_power_of_two(size_t n)
-{
-  size_t power = 1;
-  while (power < n) {
-    power *= 2;
-  }
-  return power;
-}
-
-//! reusable state for the FFT window smoother: the plan, the window
-//! transform, and the scratch buffers only depend on (fftSize, wl), which is
-//! constant across all `win` calls of one `ace` run
-struct SmoothingWorkspace
-{
-  Eigen::FFT<double> fft;
-  Eigen::VectorXd xx;
-  Eigen::VectorXcd win_fft, tmp1, tmp2;
-  size_t fft_size{ 0 };
-  size_t wl{ 0 };
-};
-
-//! window smoother
+//! The ranks of a sample in (0, 1): the share of the weight below each value,
+//! plus half of the share at it. They do not depend on the order of ties.
+//!
+//! @param x The sample.
+//! @param weights Weights of the observations, summing to one.
 inline Eigen::VectorXd
-win(const Eigen::VectorXd& x, size_t wl, SmoothingWorkspace& ws)
+mid_ranks(const std::vector<double>& x, const Eigen::VectorXd& weights)
 {
-  size_t n = x.size();
-  // pad length to powers of 2 to force FFT to use its fastest algorithm
-  size_t fftSize = next_power_of_two(n + 2 * wl);
-
-  if ((ws.fft_size != fftSize) || (ws.wl != wl)) {
-    // the conjugated window transform is constant; compute it once
-    Eigen::VectorXd yy = Eigen::VectorXd::Zero(fftSize);
-    yy.head(2 * wl + 1) = Eigen::VectorXd::Ones(2 * wl + 1);
-    Eigen::VectorXcd tmp = ws.fft.fwd(yy);
-    ws.win_fft = tmp.conjugate();
-    ws.xx = Eigen::VectorXd::Zero(fftSize);
-    ws.fft_size = fftSize;
-    ws.wl = wl;
+  auto order = order_from_ranks(
+    Eigen::Map<const Eigen::VectorXd>(x.data(), weights.size()));
+  if (order.empty()) {
+    order = tools_stl::get_order(x);
   }
-
-  ws.xx.setZero();
-  ws.xx.segment(2 * wl, n) = x;
-  ws.fft.fwd(ws.tmp1, ws.xx);
-  ws.tmp1 = ws.tmp1.cwiseProduct(ws.win_fft);
-  ws.fft.inv(ws.tmp2, ws.tmp1);
-
-  Eigen::VectorXd result = ws.tmp2.real().segment(wl, n);
-  result /= 2.0 * static_cast<double>(wl) + 1.0;
-  result.head(wl).setConstant(result(wl));
-  result.tail(wl).setConstant(result(n - wl - 1));
-
-  return result;
+  Eigen::VectorXd ranks(weights.size());
+  double below = 0.0;
+  for (auto first = order.begin(), last = first; first != order.end();) {
+    double tied = 0.0;
+    for (; (last != order.end()) && (x[*last] == x[*first]); ++last) {
+      tied += weights(*last);
+    }
+    for (; first != last; ++first) {
+      ranks(*first) = below + 0.5 * tied;
+    }
+    below += tied;
+  }
+  return ranks;
 }
 
-//! helper routine for ace (In R, this would be win(x[ind], wl)[ranks])
+//! The maximal correlation of two variables: the largest correlation of two
+//! sums of the cosines `cos(k pi u)`, `k = 1, ..., 5`, of their ranks `u`, with
+//! a penalty of `0.001 k^4` on the squared coefficients. The penalty keeps the
+//! transforms smooth, and the problem regular if a variable has few distinct
+//! values.
+//!
+//! @param ranks The ranks of the variables, as `mid_ranks()` gives them.
+//! @param weights Weights of the observations, summing to one.
+inline double
+maximal_correlation(Eigen::MatrixXd ranks, const Eigen::VectorXd& weights)
+{
+  // a pair and its flip run the same arithmetic
+  if (swaps_pair(ranks)) {
+    ranks.col(0).swap(ranks.col(1));
+  }
+  // the moments of a constant and the cosines of both variables, over batches
+  // that fit in the cache
+  static constexpr int K = 5;
+  Eigen::Matrix<double, 2 * K + 1, 2 * K + 1> moments;
+  moments.setZero();
+  const Eigen::Index batch = 256;
+  for (Eigen::Index i = 0; i < ranks.rows(); i += batch) {
+    const Eigen::Index n = std::min(batch, ranks.rows() - i);
+    Eigen::Array<double, Eigen::Dynamic, 2 * K + 1> z(n, 2 * K + 1);
+    z.col(0).setOnes();
+    for (int j : { 0, 1 }) {
+      auto c = z.middleCols<K>(1 + j * K);
+      c.col(0) = (constant::pi * ranks.col(j).segment(i, n).array()).cos();
+      c.col(1) = 2.0 * c.col(0).square() - 1.0;
+      for (int k = 2; k < K; ++k) {
+        c.col(k) = 2.0 * c.col(0) * c.col(k - 1) - c.col(k - 2);
+      }
+    }
+    moments.noalias() += z.matrix().transpose() *
+                         (weights.segment(i, n).asDiagonal() * z.matrix());
+  }
+  const Eigen::Matrix<double, 2 * K, 1> mean = moments.col(0).tail<2 * K>();
+  Eigen::Matrix<double, 2 * K, 2 * K> cov =
+    moments.bottomRightCorner<2 * K, 2 * K>() - mean * mean.transpose();
+  for (int k = 0; k < 2 * K; ++k) {
+    cov(k, k) += 0.001 * std::pow(k % K + 1, 4);
+  }
+  using Block = Eigen::Matrix<double, K, K>;
+  Block m = Block(cov.topLeftCorner<K, K>())
+              .llt()
+              .matrixL()
+              .solve(Block(cov.topRightCorner<K, K>()));
+  m = Block(cov.bottomRightCorner<K, K>())
+        .llt()
+        .matrixL()
+        .solve(Block(m.transpose()));
+  return std::min(Eigen::JacobiSVD<Block>(m).singularValues()(0), 1.0);
+}
+
+//! weights of `n` observations that sum to one, equal ones if none are given
 inline Eigen::VectorXd
-cef(const Eigen::VectorXd& x,
-    const Eigen::Matrix<size_t, Eigen::Dynamic, 1>& ind,
-    const Eigen::Matrix<size_t, Eigen::Dynamic, 1>& ranks,
-    size_t wl,
-    SmoothingWorkspace& ws)
+normalize_weights(Eigen::Index n, const Eigen::VectorXd& weights)
 {
-  Eigen::VectorXd cey = x(ind);
-  cey = win(cey, wl, ws);
-  return cey(ranks);
-}
-
-//! alternating conditional expectation algorithm
-inline Eigen::MatrixXd
-ace(const Eigen::MatrixXd& data,                        // data
-    const Eigen::VectorXd& weights = Eigen::VectorXd(), // weights
-    size_t wl = 0,                // window length for the smoother
-    size_t outer_iter_max = 100,  // max number of outer iterations
-    size_t inner_iter_max = 10,   // max number of inner iterations
-    double outer_abs_tol = 2e-15, // outer stopping criterion
-    double inner_abs_tol = 1e-4)  // inner stopping criterion
-{
-  // sample size and memory allocation for the outer/inner loops
-  size_t n = data.rows();
-  Eigen::VectorXd tmp(n);
-
-  size_t nw = weights.size();
-  Eigen::VectorXd w(n);
-  if (nw == 0) {
-    w = Eigen::VectorXd::Ones(n);
-  } else {
-    if (nw != n) {
-      throw std::runtime_error("weights should have a length equal to "
-                               "the number of rows in data");
-    }
-    w = weights;
+  if (weights.size() == 0) {
+    return Eigen::VectorXd::Constant(n, 1.0 / static_cast<double>(n));
   }
-
-  // default window size
-  double n_dbl = static_cast<double>(n);
-  if (wl == 0) {
-    wl = static_cast<size_t>(std::ceil(n_dbl / 5));
-  }
-
-  // assign order/ranks to ind/ranks
-  Eigen::Matrix<size_t, Eigen::Dynamic, 2> ind(n, 2);
-  Eigen::Matrix<size_t, Eigen::Dynamic, 2> ranks(n, 2);
-  for (size_t i = 0; i < 2; i++) {
-    std::vector<double> xvec(data.data() + n * i, data.data() + n * (i + 1));
-    auto order = tools_stl::get_order(xvec);
-    for (auto j : order) {
-      ind(j, i) = order[j];
-      ranks(order[j], i) = j;
-    }
-  }
-
-  // initialize output
-  Eigen::MatrixXd phi = ranks.cast<double>();
-  phi.array() -= (n_dbl - 1.0) / 2.0 - 1.0;
-  phi /= std::sqrt(n_dbl * (n_dbl - 1.0) / 12.0);
-  if (nw > 0) {
-    phi.col(0) = phi.col(0).cwiseProduct(w);
-    phi.col(1) = phi.col(1).cwiseProduct(w);
-  }
-
-  // initialize variables for the outer loop
-  size_t outer_iter = 1;
-  double outer_eps = 1.0;
-  double outer_abs_err = 1.0;
-  SmoothingWorkspace ws;
-
-  // outer loop (expectation of the first variable given the second)
-  while (outer_iter <= outer_iter_max && outer_abs_err > outer_abs_tol) {
-    // initialize variables for the inner loop
-    size_t inner_iter = 1;
-    double inner_eps = 1.0;
-    double inner_abs_err = 1.0;
-
-    // inner loop (expectation of the second variable given the first)
-    while (inner_iter <= inner_iter_max && inner_abs_err > inner_abs_tol) {
-      // conditional expectation
-      phi.col(1) =
-        cef(phi.col(0).cwiseProduct(w), ind.col(1), ranks.col(1), wl, ws);
-
-      // center and standardize
-      double m1 = phi.col(1).sum() / n_dbl;
-      phi.col(1).array() -= m1;
-      double s1 = std::sqrt(phi.col(1).cwiseAbs2().sum() / (n_dbl - 1));
-      phi.col(1) /= s1;
-
-      // compute error and increase step
-      inner_abs_err = inner_eps;
-      tmp = (phi.col(1) - phi.col(0));
-      inner_eps = tmp.cwiseAbs2().sum() / n_dbl;
-      inner_abs_err = std::fabs(inner_abs_err - inner_eps);
-      inner_iter = inner_iter + 1;
-    }
-
-    // conditional expectation
-    phi.col(0) =
-      cef(phi.col(1).cwiseProduct(w), ind.col(0), ranks.col(0), wl, ws);
-
-    // center and standardize
-    double m0 = phi.col(0).sum() / n_dbl;
-    phi.col(0).array() -= m0;
-    double s0 = std::sqrt(phi.col(0).cwiseAbs2().sum() / (n_dbl - 1));
-    phi.col(0) /= s0;
-
-    // compute error and increase step
-    outer_abs_err = outer_eps;
-    tmp = (phi.col(1) - phi.col(0));
-    outer_eps = tmp.cwiseAbs2().sum() / n_dbl;
-    outer_abs_err = std::fabs(outer_abs_err - outer_eps);
-    outer_iter = outer_iter + 1;
-  }
-
-  // return result
-  return phi;
+  return weights / weights.sum();
 }
 
 //! @name Dependence measures
@@ -613,17 +557,32 @@ ace(const Eigen::MatrixXd& data,                        // data
 
 //! calculates the pairwise maximum correlation coefficient.
 //!
-//! @details Symmetric in the two variables, as the measure is by definition.
+//! @details The largest correlation of smooth transforms of the two variables,
+//! between zero and one. Symmetric in the two variables, as the measure is by
+//! definition. Zero if one of them is constant. It underestimates the maximal
+//! correlation if the dependence oscillates quickly.
+//!
+//! Observations with a missing value or weight are dropped. The result is NaN
+//! if fewer than two are left.
 inline double
 pairwise_mcor(const Eigen::MatrixXd& x, const Eigen::VectorXd& weights)
 {
-  // ACE updates one variable first, so the pair is put in its own order
-  Eigen::MatrixXd v = x.leftCols(2);
-  if (swaps_pair(v)) {
-    v.col(0).swap(v.col(1));
+  // the checks of the other dependence measures
+  auto x1 = wdm::utils::convert_vec(x.col(0));
+  auto x2 = wdm::utils::convert_vec(x.col(1));
+  auto wvec = wdm::utils::convert_vec(weights);
+  wdm::utils::check_sizes(x1, x2, wvec);
+  if (wdm::utils::preproc(x1, x2, wvec, "pearson", true) == "return_nan") {
+    return std::numeric_limits<double>::quiet_NaN();
   }
-  Eigen::MatrixXd phi = ace(v, weights);
-  return wdm::wdm(phi, "cor", weights)(0, 1);
+  const auto n = static_cast<Eigen::Index>(x1.size());
+  const Eigen::VectorXd w =
+    normalize_weights(n,
+                      Eigen::Map<Eigen::VectorXd>(
+                        wvec.data(), static_cast<Eigen::Index>(wvec.size())));
+  Eigen::MatrixXd ranks(n, 2);
+  ranks << mid_ranks(x1, w), mid_ranks(x2, w);
+  return maximal_correlation(std::move(ranks), w);
 }
 
 //! @brief calculates the pairwise symmetrized Chatterjee's xi.
@@ -647,6 +606,83 @@ pairwise_cxi(const Eigen::MatrixXd& x, const Eigen::VectorXd& weights)
   return std::max(xi12, xi21);
 }
 //! @}
+
+//! How strongly the density of two variables is curved: the integral of its
+//! squared Laplacian relative to that of a normal density, after a linear map
+//! to uncorrelated variables. It is one for a Gaussian, and grows as the mass
+//! concentrates on ridges or clusters.
+//!
+//! The integral is that of `|t|^4 |phi(t)|^2`, with `phi` the characteristic
+//! function. A sum over the integer frequencies up to the one where it peaks
+//! estimates it, with twice the noise subtracted from `|phi|^2`; see
+//! `docs/tll/tll_and_interpolation.tex`.
+//!
+//! @param x Two variables with mean zero and variance one.
+//! @param cor Their correlation, between -1 and 1, exclusive.
+//! @param weights Weights of the observations, summing to one.
+//! @param noise What sampling adds to `|phi|^2`: the sum of the squared
+//!   weights, where observations that repeat each other count as one.
+//! @return The ratio, zero if nothing stands out from the noise.
+inline double
+relative_curvature(const Eigen::MatrixXd& x,
+                   double cor,
+                   const Eigen::VectorXd& weights,
+                   double noise)
+{
+  static constexpr int max_freq = 10;
+  static constexpr int dim = max_freq + 1;
+  using Waves = Eigen::Array<double, Eigen::Dynamic, 2 * dim>;
+  // cos(k t) for k = 0, ..., max_freq, then sin(k t)
+  const auto waves = [](const Eigen::ArrayXd& t) {
+    Waves f(t.size(), 2 * dim);
+    f.col(0).setOnes();
+    f.col(1) = t.cos();
+    f.col(dim).setZero();
+    f.col(dim + 1) = t.sin();
+    for (int k = 2; k < dim; ++k) {
+      for (int j : { k, dim + k }) {
+        f.col(j) = 2.0 * f.col(1) * f.col(j - 1) - f.col(j - 2);
+      }
+    }
+    return f;
+  };
+
+  const Eigen::ArrayXd sum =
+    (x.col(0) + x.col(1)).array() / std::sqrt(2.0 * (1.0 + cor));
+  const Eigen::ArrayXd diff =
+    (x.col(0) - x.col(1)).array() / std::sqrt(2.0 * (1.0 - cor));
+  Eigen::Matrix<double, 2 * dim, 2 * dim> phi;
+  phi.setZero();
+  // batches that fit in cache
+  const Eigen::Index batch_size = 256;
+  for (Eigen::Index i = 0; i < x.rows(); i += batch_size) {
+    const Eigen::Index m = std::min(batch_size, x.rows() - i);
+    const Eigen::MatrixXd weighted =
+      weights.segment(i, m).asDiagonal() * waves(diff.segment(i, m)).matrix();
+    phi.noalias() += waves(sum.segment(i, m)).matrix().transpose() * weighted;
+  }
+  phi = phi.cwiseAbs2().eval();
+
+  // |phi|^2 over all integer frequencies, less twice its expectation under
+  // noise, by the squared length of the frequency
+  std::vector<double> terms(max_freq * max_freq + 1, 0.0);
+  for (int j = 0; j < dim; ++j) {
+    for (int k = 0; j * j + k * k <= max_freq * max_freq; ++k) {
+      const double count = (j > 0 ? 2.0 : 1.0) * (k > 0 ? 2.0 : 1.0);
+      const double power =
+        phi(j, k) + phi(j, dim + k) + phi(dim + j, k) + phi(dim + j, dim + k);
+      terms[j * j + k * k] += count * (power - 2.0 * noise);
+    }
+  }
+  double partial = 0.0;
+  double largest = 0.0;
+  for (size_t q = 0; q < terms.size(); ++q) {
+    partial += static_cast<double>(q * q) * terms[q];
+    largest = std::max(largest, partial);
+  }
+  // the integral is 2 pi for a standard normal density
+  return largest / (2.0 * constant::pi);
+}
 
 //! @brief Simulates from the multivariate Generalized Halton Sequence.
 //!
