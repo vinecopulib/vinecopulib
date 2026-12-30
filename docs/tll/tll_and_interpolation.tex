@@ -67,6 +67,8 @@ The density $f$ has unbounded support and no boundary to correct for, which is
 why it is estimated instead of $c$. The data enter through their ranks: with
 $R_{ij}$ the rank of observation $i$ in column $j$, the pseudo-observations are
 $\widehat U_{ij} = R_{ij} / (n + 1)$ and $Z_i = \Phi^{-1}(\widehat U_i)$.
+With observation weights, scaled to mean one, $R_{ij}$ is the total weight of
+the observations up to and including $i$ in the order of column $j$.
 Ties are ordered by a fixed random key per observation (\code{to\_pseudo\_obs}
 with \code{"random"} ties, through \code{pair\_soft\_pseudo\_obs}), so the
 ranks are reproducible on every platform. With ties, a fit therefore depends on
@@ -293,10 +295,10 @@ extrapolates (\code{InterpolationGrid}).
 
 Between nodes the density is the bilinear interpolant: on the cell
 $[g_k, g_{k+1}] \times [g_l, g_{l+1}]$, with $\lambda = (g_{k+1} - u_1) /
-\Delta_k$, $\eta = (g_{l+1} - u_2) / \Delta_l$ and $\Delta_k = g_{k+1} - g_k$,
+\Delta_k$, $\theta = (g_{l+1} - u_2) / \Delta_l$ and $\Delta_k = g_{k+1} - g_k$,
 \[
-  \hat c(u) = \lambda\eta\, v_{kl} + (1 - \lambda)\eta\, v_{k+1,l}
-            + \lambda(1 - \eta)\, v_{k,l+1} + (1 - \lambda)(1 - \eta)\,
+  \hat c(u) = \lambda\theta\, v_{kl} + (1 - \lambda)\theta\, v_{k+1,l}
+            + \lambda(1 - \theta)\, v_{k,l+1} + (1 - \lambda)(1 - \theta)\,
               v_{k+1,l+1}.
 \]
 It is nonnegative wherever $V \geq 0$. Along any line where one argument is
@@ -400,7 +402,7 @@ Every evaluation reads the interpolant and its exact integrals.
   h_1(u_2 \mid u_1) = \frac{\int_0^{u_2} \hat c(u_1, s)\, ds}
                            {\int_0^1 \hat c(u_1, s)\, ds},
 \]
-and clamped to $[10^{-10}, 1 - 10^{-10}]$; $h_2$ is the same with the
+clamped to $[10^{-10}, 1 - 10^{-10}]$; $h_2$ is the same with the
 arguments' roles swapped (\code{integrate\_1d}). The line through $u_1$ and its
 cumulative integral at the nodes are both interpolated between the two
 bracketing grid lines, and the cell of $u_2$ adds the integral of a linear
@@ -445,7 +447,8 @@ argument:
 both read as masses (Section~\ref{sec:evaluation}); an atom narrower than
 $5 \times 10^{-5}$ uses the derivative at its midpoint instead. An h-function
 conditioning on a discrete argument is likewise a rectangle's mass divided by
-the atom's width (\code{AbstractBicop::hfunc1}). Three steps of the fit change.
+the atom's width (\code{AbstractBicop::hfunc1}). Besides the noise in the
+bandwidth (Section~\ref{sec:bandwidth}), three steps of the fit change.
 
 \paragraph{Soft ranks.} The ranks that select the bandwidth move continuously
 with the data. The rank of $x_i$ is $1 + \sum_{j \neq i} p_{ij}$, with
@@ -456,7 +459,8 @@ with the data. The rank of $x_i$ is $1 + \sum_{j \neq i} p_{ij}$, with
 \]
 where $t_{ij}$ is what the tie method assigns a tie ($1/2$ for average ties,
 the order of fixed keys for random ties) and $s = \sqrt{\epsilon_{\text{mach}}}$
-(wdm's \code{rank} with a \code{scale}). Values more than about $9s$ apart are
+(wdm's \code{rank} with a \code{scale}). With weights, the rank is $\omega_i +
+\sum_{j \neq i} \omega_j p_{ij}$. Values more than about $9s$ apart are
 ranked by value, and exact ties as before. A continuous pair uses $s = 0$,
 the ranks by value.
 
@@ -478,7 +482,8 @@ $b = (B_{11} B_{22})^{1/4}$:
 \end{enumerate}
 The neighbor is a uniform draw from the compatible observations that changes
 only when that neighbor leaves the set, so a small change to the data does not
-redraw every later observation.
+redraw every later observation. Observation weights affect the draw only
+through $b$.
 
 \paragraph{Degrees of freedom.} The influence is read at the midpoints
 $\bar u_i = (u_i + u_i^-) / 2$, and a repeated point counts once:
