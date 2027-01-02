@@ -1097,8 +1097,9 @@ VinecopSelector::compute_fit_id(const EdgeProperties& e)
 {
   double id = 0.0;
   if (controls_.needs_sparse_select()) {
-    // the formula is quite arbitrary, but sufficient for
-    // identifying situations where fits can be reused
+    // The formula is quite arbitrary, but sufficient for telling whether the
+    // data of a pair have changed. It does not identify the pair: the sum is
+    // the same for all pseudo-observations.
     id = (e.pc_data.col(0) - 2 * e.pc_data.col(1)).sum();
     id += 5.0 * static_cast<double>(e.crit < controls_.get_threshold());
   }
@@ -1159,7 +1160,7 @@ VinecopSelector::fit_or_reuse_pair_copula(const EdgeIterator& e,
 
   tree[e].fit_id = compute_fit_id(tree[e]);
   if (boost::num_edges(tree_opt) > 0) {
-    auto old_fit = find_old_fit(tree[e].fit_id, tree_opt);
+    auto old_fit = find_old_fit(tree[e], tree_opt);
     if (old_fit.second) { // indicates if match was found
       // data and thresholding status haven't changed,
       // we can use old fit
@@ -1225,13 +1226,17 @@ VinecopSelector::select_pair_copulas(VineTree& tree,
 }
 
 //! @brief Finds the fitted pair-copula from the previous iteration.
+//! @param edge_properties The edge, with its conditioned variables and fit id.
+//! @param old_graph The tree of the previous iteration.
 inline FoundEdge
-VinecopSelector::find_old_fit(double fit_id, const VineTree& old_graph)
+VinecopSelector::find_old_fit(const EdgeProperties& edge_properties,
+                              const VineTree& old_graph)
 {
   auto edge = boost::edge(0, 1, old_graph).first;
   bool fit_with_same_id = false;
   for (auto e : boost::edges(old_graph)) {
-    if (fit_id == old_graph[e].fit_id) {
+    if ((edge_properties.conditioned == old_graph[e].conditioned) &&
+        (edge_properties.fit_id == old_graph[e].fit_id)) {
       fit_with_same_id = true;
       edge = e;
     }

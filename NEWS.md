@@ -36,6 +36,11 @@
 * Selecting the threshold keeps a truncation level set through `trunc_lvl`,
   which it used to ignore (#809)
 
+* Selecting the threshold fits each pair copula to its own data. When the data
+  were pseudo-observations, a pair could get the copula fitted to another pair
+  of the first tree, so the model, its log-likelihood and the threshold were
+  wrong (#825)
+
 * `Vinecop::truncate()` updates the log-likelihood of a fitted model, so
   `get_loglik()`, `get_aic()`, `get_bic()` and `get_mbicv()` describe the
   truncated model instead of combining its penalty with the log-likelihood of
