@@ -50,7 +50,9 @@ inline FitControlsVinecop::FitControlsVinecop()
 //! @param threshold For thresholded vines (0 = no threshold).
 //! @param selection_criterion The selection criterion (`"loglik"`, `"aic"`,
 //!     `"bic"`, `"mbic"`, or `"mbicv"`) for the pair copula families.
-//! @param weights A vector of weights for the observations.
+//! @param weights A vector of weights for the observations, finite and
+//!     nonnegative with a positive sum. An observation whose weight is missing
+//!     (NaN) is discarded.
 //! @param psi0 Only for `selection_criterion = "mbic"`, prior probability of
 //!     non-independence.
 //! @param preselect_families Whether to exclude families before fitting

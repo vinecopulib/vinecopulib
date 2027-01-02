@@ -2,6 +2,20 @@
 
 ### BEHAVIOR CHANGES
 
+* `FitControlsBicop::set_weights()` rejects infinite and negative weights and
+  weights that are all zero, and an observation with a missing weight is
+  discarded. A single missing or infinite weight used to discard the whole
+  sample: `Bicop::select()` returned independence and `tll` fits crashed.
+  Fitting a family to data without a complete observation is an error, and so
+  are `Bicop::bic()` and `mbic()` of such data (#824)
+
+* `Bicop::fit()` scales the weights to sum to the number of observations it
+  uses, after discarding incomplete ones and those with weight zero, as
+  `Bicop::select()` does. For such data, the log-likelihood, AIC, BIC and mBICv
+  of `Bicop::fit()`, `Vinecop::fit()`, and `Vinecop::select()` with
+  `select_families = false` change and agree with those of a selection. The
+  parameters stay the same (#824)
+
 * Selecting the truncation level (`select_trunc_lvl`) keeps the trees up to the
   level of smallest mBICv, as `Vinecop::get_mbicv()` reports it, among the trees
   fitted. Each tree is weighed against the independence copulas it replaces and
@@ -26,6 +40,32 @@
   `get_loglik()`, `get_aic()`, `get_bic()` and `get_mbicv()` describe the
   truncated model instead of combining its penalty with the log-likelihood of
   the untruncated one (#809)
+
+* Family preselection in `Bicop::select()` counts an observation at 0.5 in the
+  tails it adjoins, where it used to count in none, or in one because of a
+  rounding error. This changes selections for discrete variables with a level
+  that ends at 0.5, and for a few small samples of odd size (#824)
+
+* The tree criterion `"joe"` is no longer zero for data that contain 0 or 1,
+  such as those of any discrete variable whose top level is 1, and is finite
+  under perfect dependence (#824)
+
+* `Vinecop::select()` no longer fails with the default `tree_algorithm` when a
+  tree criterion exceeds one, as `"joe"` does for strongly dependent pairs
+  (#824)
+
+* A custom tree criterion that returns an infinite value is an error for every
+  `tree_algorithm`. It crashed `"random_weighted"`, and `"mst_prim"` failed with
+  a message about negative weights. NaN still counts as zero (#824)
+
+* `Vinecop::bic()` and `mbicv()` without data report the criteria of the fit, as
+  `loglik()` and `aic()` do, instead of minus infinity. For an independence
+  `Bicop` that was not fitted to any observation, `bic()`, `mbic()`, `get_bic()`
+  and `get_mbic()` are an error instead of NaN (#824)
+
+* The log-likelihood of a weighted `tll` fit uses the weights, as that of every
+  other family does. It used to ignore them, and `Bicop::select()` compared it
+  with weighted ones, so selections with weights can change (#824)
 
 * The derivatives of the Clayton, Gumbel, Frank, Joe, Tawn, BB1, BB6, BB7 and
   BB8 densities, h-functions and log densities (`Bicop::pdf_deriv()` to

@@ -5,6 +5,7 @@
 // vinecopulib or https://vinecopulib.github.io/vinecopulib/.
 
 #include "gtest/gtest.h"
+#include <cmath>
 #include <limits>
 #include <vector>
 #include <vinecopulib.hpp>
@@ -146,6 +147,71 @@ TEST(bicop_select, preselection_uses_every_observation_of_a_quadrant)
   auto c_rep = tools_select::get_c1c2(u_rep, 0.5, Eigen::VectorXd());
   EXPECT_NEAR(c[0], c_rep[0], 1e-12);
   EXPECT_NEAR(c[1], c_rep[1], 1e-12);
+}
+
+TEST(bicop_select, preselection_counts_the_median_in_the_adjoining_quadrants)
+{
+  // three levels, the middle one at the median
+  Bicop cop(BicopFamily::clayton, 0, Eigen::VectorXd::Constant(1, 2));
+  const Eigen::MatrixXd z = cop.simulate(300, false, { 1 });
+  const Eigen::MatrixXd u =
+    0.2 + 0.3 * (3 * z.array()).floor().cwiseMin(2.0).cwiseMax(0.0);
+  ASSERT_GT((u.array() == 0.5).count(), 0);
+  auto upper = [](double x, double y) { return (x >= 0) && (y >= 0); };
+  auto lower = [](double x, double y) { return (x <= 0) && (y <= 0); };
+  const Eigen::VectorXd none;
+  const auto c = tools_select::get_c1c2(u, 0.5, none);
+  EXPECT_NEAR(c[0], quadrant_correlation(u, none, upper), 1e-12);
+  EXPECT_NEAR(c[1], quadrant_correlation(u, none, lower), 1e-12);
+
+  auto expect_near = [&](const Eigen::MatrixXd& x,
+                         double tau,
+                         const std::vector<double>& expected) {
+    const auto actual = tools_select::get_c1c2(x, tau, none);
+    EXPECT_NEAR(actual[0], expected[0], 1e-12);
+    EXPECT_NEAR(actual[1], expected[1], 1e-12);
+  };
+  // rounding errors in the median
+  Eigen::MatrixXd moved = u;
+  for (Eigen::Index i = 0; i < u.size(); ++i) {
+    moved(i) *= 1.0 + static_cast<double>(i % 5 - 2) * 2.3e-16;
+  }
+  ASSERT_GT((moved.array() != u.array()).count(), 0);
+  expect_near(moved, 0.5, c);
+  // exchanging the variables, and rotations by 180 and 90 degrees
+  expect_near(u.rowwise().reverse(), 0.5, c);
+  expect_near(1 - u.array(), 0.5, { c[1], c[0] });
+  Eigen::MatrixXd rotated = u;
+  rotated.col(0) = 1 - u.col(0).array();
+  expect_near(rotated, -0.5, { -c[0], -c[1] });
+}
+
+TEST(bicop_select, rounding_errors_in_the_median_do_not_move_the_selection)
+{
+  // the second of four levels ends at the median
+  FitControlsBicop controls({ BicopFamily::gaussian,
+                              BicopFamily::frank,
+                              BicopFamily::clayton,
+                              BicopFamily::gumbel },
+                            "itau");
+  for (int seed = 1; seed <= 10; ++seed) {
+    Bicop cop(BicopFamily::frank, 0, Eigen::VectorXd::Constant(1, 4));
+    const Eigen::ArrayXXd level =
+      (4 * cop.simulate(500, false, { seed }).array()).ceil();
+    Eigen::MatrixXd u(500, 4);
+    u << level / 4, (level - 1) / 4;
+    Bicop fit;
+    fit.set_var_types({ "d", "d" });
+    fit.select(u, controls);
+    for (double median :
+         { std::nextafter(0.5, 0.0), std::nextafter(0.5, 1.0) }) {
+      Bicop moved;
+      moved.set_var_types({ "d", "d" });
+      moved.select((u.array() == 0.5).select(median, u), controls);
+      EXPECT_EQ(moved.get_family_name(), fit.get_family_name()) << seed;
+      EXPECT_EQ(moved.get_rotation(), fit.get_rotation()) << seed;
+    }
+  }
 }
 
 TEST(bicop_select, preselection_treats_a_single_observation_as_independent)

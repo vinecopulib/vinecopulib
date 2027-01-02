@@ -15,6 +15,7 @@
 #include <cmath>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <unordered_set>
 #include <wdm/eigen.hpp>
 
@@ -51,15 +52,24 @@ calculate_criterion_clean(const Eigen::MatrixXd& data,
     } else if (tree_criterion == "cxi") {
       w = tools_stats::pairwise_cxi(data, weights);
     } else if (tree_criterion == "joe") {
-      // mutual information for Gaussian copula
-      w = wdm::wdm(tools_stats::qnorm(data), "pearson", weights)(0, 1);
-      w = -0.5 * std::log(1 - w * w);
+      // mutual information for Gaussian copula; the normal scores of 0 and 1
+      // and the information of a perfect dependence would be infinite
+      Eigen::MatrixXd u = data;
+      tools_eigen::trim(u);
+      w = wdm::wdm(tools_stats::qnorm(u), "pearson", weights)(0, 1);
+      const double eps = std::numeric_limits<double>::epsilon();
+      w = -0.5 * std::log(std::max(1 - w * w, 0.5 * eps));
     } else {
       w = wdm::wdm(data, tree_criterion, weights)(0, 1);
     }
 
     if (std::isnan(w)) {
       w = 0.0;
+    }
+    if (std::isinf(w)) {
+      throw std::runtime_error("the tree criterion \"" + tree_criterion +
+                               "\" is infinite for a pair of variables; it "
+                               "must be finite.");
     }
   }
   return std::fabs(w);
@@ -552,6 +562,19 @@ VinecopSelector::select_edges(VineTree& vine_tree)
 inline void
 VinecopSelector::select_edges_mst_prim(VineTree& vine_tree)
 {
+  // Boost rejects negative weights, which criteria above one lead to. All
+  // spanning trees have as many edges, so a shift does not change the minimum.
+  WeightMap weights = get(boost::edge_weight, vine_tree);
+  double shift = 0.0;
+  for (auto e : boost::make_iterator_range(edges(vine_tree))) {
+    shift = std::max(shift, -weights[e]);
+  }
+  if (shift > 0.0) {
+    for (auto e : boost::make_iterator_range(edges(vine_tree))) {
+      weights[e] += shift;
+    }
+  }
+
   size_t d = num_vertices(vine_tree);
   std::vector<size_t> targets(d);
   prim_minimum_spanning_tree(vine_tree, targets.data());
@@ -871,8 +894,11 @@ VinecopSelector::get_mbicv_of_tree(size_t t, double loglik)
   double log_prior = non_indeps * (std::log(psi0) - std::log(1.0 - psi0));
   double n_eff = static_cast<double>(n_);
   if (controls_.get_weights().size() > 0) {
-    n_eff = std::pow(controls_.get_weights().sum(), 2);
-    n_eff /= controls_.get_weights().array().pow(2).sum();
+    // an observation with a missing weight is discarded
+    Eigen::ArrayXd w = controls_.get_weights();
+    w = w.isNaN().select(0.0, w);
+    n_eff = std::pow(w.sum(), 2);
+    n_eff /= w.pow(2).sum();
   }
 
   return -2 * loglik + std::log(n_eff) * npars - 2 * log_prior;

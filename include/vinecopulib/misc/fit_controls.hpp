@@ -19,6 +19,8 @@ namespace vinecopulib {
 //!
 //! Maps a two-column matrix of pair-copula data and a vector of weights to a
 //! scalar dependence value. Used when `tree_criterion` is set to `"custom"`.
+//! Its absolute value counts, NaN counts as zero, and an infinite value is an
+//! error.
 //! It is always called on the thread that starts the fit, so it need not be
 //! thread safe.
 using TreeCriterionFunction =
